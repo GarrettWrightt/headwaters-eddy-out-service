@@ -41,6 +41,8 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     return app(req as any, res as any);
   } catch (err) {
     console.error("[vercel] App failed to start:", err);
-    return json(res, 500, { status: "error", message: "Headwaters failed to start. Check the function logs in Vercel (Deployments, then Logs)." });
+    // The error message (not the stack) helps diagnose setup problems such as a rejected database login.
+    const detail = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+    return json(res, 500, { status: "error", message: "Headwaters failed to start.", error: detail.slice(0, 500) });
   }
 }
