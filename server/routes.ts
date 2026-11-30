@@ -1,0 +1,2601 @@
+import type { Express, Request, Response, NextFunction } from "express";
+import { createServer, type Server } from "http";
+import { storage } from "./storage";
+import { requireAuth, requireEditor, requireAdmin, requireActiveSubscription, getOrgId } from "./middleware";
+import { insertClientSchema, insertProjectSchema, insertEmissionEntrySchema, insertDocumentSchema, insertReductionTargetSchema, insertUserSchema, updateOrganizationBrandingSchema, createCustomEmissionFactorSchema, CURRENT_TERMS_VERSION } from "@shared/schema";
+import { PLAN_TIERS, PLAN_NAMES, PLAN_LIMITS } from "@shared/plan-tiers";
+import { getAssistantReply } from "./assistant";
+import type { EmissionFactor, InsertEmissionEntry } from "@shared/schema";
+import { boundaryDecisionSchema, boundaryReportLines } from "@shared/inventory-boundary";
+import { runProjectVerification, verifyEntry } from "@shared/verification";
+import { z } from "zod";
+import passport from "passport";
+import { hashPassword } from "./auth";
+import { generateGHGReport } from "./ghg-report-generator";
+import {
+  calculateWithEmissionFactor,
+  calculateDirectCo2e,
+  calculateWithCustomFactor,
+  applyPercentageSplit,
+  type EmissionCalculationResult,
+} from "./calculations";
+import {
+  buildTelemetryImportPlan,
+  groupTelemetryPlanByLocation,
+  type TelemetryFeedRow,
+  type PriorReading,
+} from "@shared/telemetry-import";
+import multer from "multer";
+import { parsePDF } from "./pdf-parse-compat";
+import { analyzePDFBuffer, analyzePDFText } from "./pdf-analyzer";
+import { randomBytes } from "crypto";
+import { sendVerificationEmail, sendPasswordResetEmail, sendVerificationStatusEmail, sendReportGeneratedEmail, sendInvitationEmail } from "./email";
+import { getUncachableStripeClient, getStripePublishableKey } from "./stripeClient";
+import { db } from "./db";
+import { sql } from "drizzle-orm";
+import { effectivePlanTier, isApprovedBetaEmail, isBetaMode, isDemoUsername, isProduction } from "./beta";
+import { createRateLimiter, protectBrowserWrites } from "./request-protection";
+import { activityUnitsCompatible, convertActivity, isUSCountry } from "@shared/activity-units";
+import { registerLogoRoutes } from "./logo-routes";
+import { isLegacyLogo, logoStorage, LogoError } from "./logo-storage";
+import { registerFeedbackRoutes } from "./feedback";
+import { historicalReportFactor, resolveAppliedFactor, describeHistoricalBasis } from "@shared/applied-factor";
+
+// --- Billing types (used by /api/billing/* endpoints) ---
+interface StripeQueryResult<T> {
+  rows?: T[];
+}
+
+interface BillingPrice {
+  id: string;
+  unit_amount: number | null;
+  currency: string | null;
+  recurring: { interval?: "month" | "year" | "week" | "day"; interval_count?: number } | null;
+}
+
+interface BillingPlan {
+  id: string;
+  name: string;
+  description: string | null;
+  metadata: Record<string, unknown> | null;
+  prices: BillingPrice[];
+}
+
+// --- In-memory cache for /api/billing/plans ---
+const PLANS_CACHE_TTL_MS = parseInt(process.env.PLANS_CACHE_TTL_MS ?? "", 10) || 5 * 60 * 1000; // default 5 min
+let plansCacheData: BillingPlan[] | null = null;
+let plansCacheTimestamp = 0;
+
+/** Reset the plans cache — intended for tests and admin tooling. */
+export function resetPlansCache() {
+  plansCacheData = null;
+  plansCacheTimestamp = 0;
+}
+
+interface SubscriptionRow {
+  id: string;
+  status: string;
+  current_period_end: number | null;
+  cancel_at_period_end: boolean | null;
+  [key: string]: unknown;
+}
+
+// Build a trusted base URL for Stripe redirects. Prefer the configured Replit
+// public domain over request-derived headers (which can be spoofed via Host header
+// in proxied environments). Falls back to req-derived URL only if no domain is set.
+function getTrustedBaseUrl(req: Request): string {
+  const configured = process.env.APP_URL?.trim();
+  if (configured) {
+    const url = new URL(configured);
+    if (isProduction() && url.protocol !== "https:") throw new Error("APP_URL must use HTTPS in production");
+    return url.origin;
+  }
+  if (isProduction()) throw new Error("APP_URL must be configured before sending production email");
+  const replitDomains = process.env.REPLIT_DOMAINS?.split(",")[0]?.trim();
+  if (replitDomains) {
+    return `https://${replitDomains}`;
+  }
+  const publicUrl = process.env.PUBLIC_URL?.trim();
+  if (publicUrl) {
+    return publicUrl.replace(/\/+$/, "");
+  }
+  // Local/dev fallback only
+  return `${req.protocol}://${req.get("host")}`;
+}
+
+/** Format a ZodError into a structured response with per-field details. */
+function formatZodError(err: z.ZodError) {
+  const fields: Record<string, string> = {};
+  for (const issue of err.errors) {
+    const path = issue.path.join(".");
+    if (path && !fields[path]) fields[path] = issue.message;
+  }
+  const message = err.errors.map(e => {
+    const path = e.path.join(".");
+    return path ? `${path}: ${e.message}` : e.message;
+  }).join(", ");
+  return { error: "validation_error", message, fields };
+}
+
+/**
+ * Preprocess helper: coerce empty string / null to undefined, then coerce to number.
+ * Ensures optional numeric fields are either a valid finite number or absent.
+ */
+const optNum = z.preprocess(
+  (v) => (v === "" || v === null || v === undefined ? undefined : Number(v)),
+  z.number().finite("Must be a valid number").optional(),
+);
+const optNumRange = (min: number, max: number) => z.preprocess(
+  (v) => (v === "" || v === null || v === undefined ? undefined : Number(v)),
+  z.number().finite().min(min).max(max).optional(),
+);
+
+/** Schema for creating a new emission entry. */
+const createEmissionEntryBodySchema = z.object({
+  projectId: z.string().min(1, "Project ID is required"),
+  scope: z.coerce.number().int().min(1).max(3, "Scope must be 1, 2, or 3"),
+  description: z.string().min(1, "Description is required"),
+  scopeCategory: z.string().optional(),
+  activityData: optNum,
+  activityUnit: z.string().optional(),
+  emissionFactorId: z.string().optional().nullable(),
+  directCo2e: optNum,
+  directCo2eUnit: z.string().optional(),
+  customEmissionFactor: optNum,
+  customFactorSource: z.string().optional(),
+  percentageSplit: optNumRange(0, 100),
+  splitNotes: z.string().optional(),
+  cost: optNum,
+  costCurrency: z.string().optional(),
+  dataQuality: z.string().optional(),
+  evidenceReference: z.string().optional(),
+  notes: z.string().optional(),
+  verificationStatus: z.string().optional(),
+  gwpSource: z.string().optional(),
+  periodStart: z.string().optional(),
+  periodEnd: z.string().optional(),
+  totalCo2e: optNum,
+});
+
+/** Schema for patching an emission entry's factor. */
+const patchEmissionEntryBodySchema = z.object({
+  activityData: optNum,
+  activityUnit: z.string().min(1).optional(),
+  emissionFactorId: z.string().optional().nullable(),
+  customEmissionFactor: optNum,
+  customFactorSource: z.string().optional().nullable(),
+  verificationStatus: z.string().optional(),
+});
+
+// Simple in-memory rate limiter for sensitive auth endpoints
+const rateLimitStore = new Map<string, { count: number; resetAt: number }>();
+function checkRateLimit(key: string, maxRequests: number, windowMs: number): boolean {
+  const now = Date.now();
+  const entry = rateLimitStore.get(key);
+  if (!entry || now > entry.resetAt) {
+    rateLimitStore.set(key, { count: 1, resetAt: now + windowMs });
+    return true;
+  }
+  if (entry.count >= maxRequests) return false;
+  entry.count++;
+  return true;
+}
+
+const pdfUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 20 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    if (file.mimetype === "application/pdf") {
+      cb(null, true);
+    } else {
+      cb(new Error("Invalid file type. Please upload a PDF document."));
+    }
+  },
+});
+
+/** Extracts a single string from an Express route param (which may be string | string[] in @types/express v5). */
+function p(param: string | string[]): string {
+  return Array.isArray(param) ? param[0] : param;
+}
+
+async function assertProjectOwnership(projectId: string | null | undefined, orgId: string): Promise<boolean> {
+  if (!projectId || !orgId) return false;
+  const project = await storage.getProject(projectId, orgId);
+  return !!project;
+}
+
+async function notifyVerificationStatusChange(
+  orgId: string,
+  entry: { description: string; projectId: string },
+  previousStatus: string,
+  newStatus: string,
+  appUrl: string
+) {
+  try {
+    const project = await storage.getProject(entry.projectId, orgId);
+    if (!project) return;
+    const orgMembers = await storage.getOrgMembers(orgId);
+    const admins = orgMembers.filter(m => m.role === "admin");
+    for (const admin of admins) {
+      const prefs = admin.notificationPreferences ?? { verificationStatusChange: true, reportGenerated: true };
+      if (prefs.verificationStatusChange) {
+        await sendVerificationStatusEmail(admin.email || admin.username, {
+          entryDescription: entry.description,
+          previousStatus,
+          newStatus,
+          projectName: project.name,
+          projectId: project.id,
+          appUrl,
+        });
+      }
+    }
+  } catch (emailErr) {
+    console.error("[Notify] Failed to send verification status email:", emailErr);
+  }
+}
+
+export async function registerRoutes(
+  httpServer: Server,
+  app: Express
+): Promise<Server> {
+  app.use("/api", protectBrowserWrites);
+  // Test factories have their own test coverage; avoid throttling unrelated suites.
+  if (process.env.NODE_ENV !== "test") {
+    app.use(["/api/auth/login", "/api/auth/register", "/api/auth/reset-password"],
+      createRateLimiter(20, 15 * 60 * 1000));
+    const writeLimit = createRateLimiter(120, 60 * 1000);
+    app.use("/api", (req, res, next) => {
+      if (["POST", "PATCH", "PUT", "DELETE"].includes(req.method)) return writeLimit(req, res, next);
+      next();
+    });
+  }
+
+  app.get("/api/app-config", (_req, res) => {
+    res.json({ betaMode: isBetaMode(), registrationRestricted: isBetaMode() && isProduction(), previewMode: !isProduction() });
+  });
+  registerFeedbackRoutes(app);
+  app.use("/api", (req, res, next) => {
+    // Invitation/approved-address possession must be proven before customer data
+    // is accessible. Verification and recovery routes remain reachable.
+    if (isBetaMode() && isProduction() && req.isAuthenticated() &&
+        !(req.user as any).emailVerified &&
+        !req.path.startsWith("/auth/") &&
+        !["/app-config", "/health", "/billing/subscription"].includes(req.path)) {
+      return res.status(403).json({ message: "Please verify your email address before accessing the beta.", code: "EMAIL_VERIFICATION_REQUIRED" });
+    }
+    next();
+  });
+  app.use("/api/billing", (req, res, next) => {
+    if (isBetaMode() && req.method === "POST") {
+      return res.status(409).json({ message: "The beta is free. Checkout and billing changes are disabled.", code: "FREE_BETA" });
+    }
+    next();
+  });
+
+  // --- Health Check ---
+  app.get("/api/health", (_req, res) => {
+    res.json({ status: "ok", timestamp: new Date().toISOString() });
+  });
+
+  function serializeUser(user: any) {
+    return {
+      id: user.id,
+      username: user.username,
+      email: user.email ?? undefined,
+      userType: user.userType ?? "consultant",
+      companyName: user.companyName,
+      companyClientId: user.companyClientId,
+      organizationId: user.organizationId,
+      role: user.role ?? "admin",
+      emailVerified: user.emailVerified ?? false,
+      notificationPreferences: user.notificationPreferences ?? { verificationStatusChange: true, reportGenerated: true },
+      onboardingReportDoneAt: user.onboardingReportDoneAt ?? null,
+      onboardingDismissedAt: user.onboardingDismissedAt ?? null,
+      hasSeenWelcome: user.hasSeenWelcome ?? false,
+      termsAcceptedAt: user.termsAcceptedAt ?? null,
+      termsVersion: user.termsVersion ?? null,
+    };
+  }
+
+  function getAppUrl(req: Request) {
+    return getTrustedBaseUrl(req);
+  }
+
+  // --- Auth ---
+  app.get("/api/auth/me", (req, res) => {
+    if (req.isAuthenticated()) {
+      res.json(serializeUser(req.user));
+    } else {
+      res.status(401).json({ message: "Not authenticated" });
+    }
+  });
+
+  // --- Notification Preferences ---
+  app.get("/api/settings/notifications", requireAuth, async (req, res) => {
+    const currentUser = req.user as any;
+    const user = await storage.getUser(currentUser.id);
+    if (!user) return res.status(404).json({ message: "User not found" });
+    const prefs = user.notificationPreferences ?? { verificationStatusChange: true, reportGenerated: true };
+    res.json(prefs);
+  });
+
+  app.patch("/api/settings/notifications", requireAuth, async (req, res) => {
+    const currentUser = req.user as any;
+    const { verificationStatusChange, reportGenerated } = req.body;
+    if (typeof verificationStatusChange !== "boolean" || typeof reportGenerated !== "boolean") {
+      return res.status(400).json({ message: "Invalid preferences. Each field must be a boolean." });
+    }
+    const updated = await storage.updateUser(currentUser.id, {
+      notificationPreferences: { verificationStatusChange, reportGenerated },
+    });
+    (req.user as any).notificationPreferences = updated.notificationPreferences;
+    res.json(updated.notificationPreferences ?? { verificationStatusChange: true, reportGenerated: true });
+  });
+
+  app.post("/api/auth/register", async (req, res) => {
+    try {
+      const inviteToken = req.body.inviteToken as string | undefined;
+      if (req.body.agreedToTerms !== true) {
+        return res.status(400).json({ message: "You must agree to the Terms of Service to register" });
+      }
+      const parsed = insertUserSchema.parse(req.body);
+      if (isProduction() && isDemoUsername(parsed.username)) {
+        return res.status(400).json({ message: "This username is reserved." });
+      }
+      const email = parsed.email?.trim().toLowerCase();
+      if (isBetaMode() && isProduction()) {
+        if (!email || parsed.password.length < 8) {
+          return res.status(400).json({ message: "A valid email and a password of at least 8 characters are required." });
+        }
+        if (!inviteToken && !isApprovedBetaEmail(email)) {
+          return res.status(403).json({ message: "The closed beta is invitation-only. Please use your approved email address.", code: "BETA_INVITE_REQUIRED" });
+        }
+      }
+      const existing = await storage.getUserByUsername(parsed.username);
+      if (existing) return res.status(400).json({ message: "Username already taken" });
+      const hashed = await hashPassword(parsed.password);
+
+      let organizationId: string;
+      let role: "admin" | "editor" | "viewer" = "admin";
+
+      if (inviteToken) {
+        // Joining via invitation
+        const invitation = await storage.getInvitationByToken(inviteToken);
+        if (!invitation) return res.status(400).json({ message: "Invalid or expired invitation" });
+        if (invitation.acceptedAt) return res.status(400).json({ message: "Invitation already used" });
+        if (new Date() > invitation.expiresAt) return res.status(400).json({ message: "Invitation has expired" });
+        if (isBetaMode() && isProduction() && email !== invitation.email.trim().toLowerCase()) {
+          return res.status(403).json({ message: "Please register with the email address on your invitation." });
+        }
+
+        // Re-check seat cap at acceptance time — the org may have been full when this invite is redeemed.
+        const acceptOrg = await storage.getOrganization(invitation.organizationId);
+        const acceptPlanTier = effectivePlanTier(acceptOrg?.planTier);
+        const acceptLimits = PLAN_LIMITS[acceptPlanTier] ?? PLAN_LIMITS[PLAN_TIERS.FREE];
+        const acceptMembers = await storage.getOrgMembers(invitation.organizationId);
+        if (acceptMembers.length >= acceptLimits.maxTeamSeats) {
+          return res.status(403).json({
+            message: `This organization's ${PLAN_NAMES[acceptPlanTier]} plan has reached its team seat limit. Please ask the organization admin to upgrade before you can join.`,
+          });
+        }
+
+        organizationId = invitation.organizationId;
+        role = (invitation.role as "admin" | "editor" | "viewer") ?? "viewer";
+      } else {
+        // Creating a new organization
+        const orgName = parsed.companyName || `${parsed.username}'s Organization`;
+        const org = await storage.createOrganization({ name: orgName });
+        organizationId = org.id;
+        role = "admin";
+      }
+
+      const verificationToken = randomBytes(32).toString("hex");
+
+      let user = await storage.createUser({
+        username: parsed.username,
+        email,
+        password: hashed,
+        userType: parsed.userType ?? "consultant",
+        companyName: parsed.companyName,
+        organizationId,
+        role,
+        verificationToken,
+        termsAcceptedAt: new Date(),
+        termsVersion: CURRENT_TERMS_VERSION,
+      });
+
+      if (inviteToken) {
+        await storage.acceptInvitation(inviteToken, user.id);
+      }
+
+      // For business users, auto-create their company as a client
+      if (parsed.userType === "business" && parsed.companyName && !inviteToken) {
+        const companyClient = await storage.createClient({
+          name: parsed.companyName,
+          organizationId,
+          industry: "General",
+          notes: "Auto-created company for business account",
+        });
+        user = await storage.updateUser(user.id, { companyClientId: companyClient.id });
+      }
+
+      // Send verification email to the user's email address (falls back to username)
+      try {
+      await sendVerificationEmail(email || parsed.username, verificationToken, getAppUrl(req));
+      } catch (emailErr) {
+        console.error("[Register] Failed to send verification email:", emailErr);
+      }
+
+      req.login(user, (err) => {
+        if (err) return res.status(500).json({ message: "Login after register failed" });
+        res.status(201).json(serializeUser(user));
+      });
+    } catch (err: any) {
+      if (err instanceof z.ZodError) return res.status(400).json(formatZodError(err));
+      res.status(400).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/auth/login", (req, res, next) => {
+    if (isProduction() && isDemoUsername(String(req.body.username || ""))) {
+      return res.status(401).json({ message: "Invalid credentials" });
+    }
+    passport.authenticate("local", (err: any, user: any, info: any) => {
+      if (err) return next(err);
+      if (!user) return res.status(401).json({ message: info?.message || "Invalid credentials" });
+      req.login(user, (loginErr) => {
+        if (loginErr) return next(loginErr);
+        res.json(serializeUser(user));
+      });
+    })(req, res, next);
+  });
+
+  app.post("/api/auth/logout", (req, res) => {
+    req.logout(() => {
+      res.json({ message: "Logged out" });
+    });
+  });
+
+  app.post("/api/auth/dismiss-welcome", async (req, res) => {
+    if (!req.isAuthenticated()) return res.status(401).json({ message: "Not authenticated" });
+    try {
+      const user = await storage.updateUser((req.user as any).id, { hasSeenWelcome: true });
+      res.json(serializeUser(user));
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/auth/demo", async (req, res, next) => {
+    if (process.env.NODE_ENV === "production") {
+      return res.status(404).json({ message: "Not found" });
+    }
+    const user = await storage.getUserByUsername("demo");
+    if (!user) return res.status(503).json({ message: "Demo account not yet ready" });
+    req.login(user, (err) => {
+      if (err) return next(err);
+      res.json(serializeUser(user));
+    });
+  });
+
+  app.post("/api/auth/demo-smb", async (req, res, next) => {
+    if (process.env.NODE_ENV === "production") {
+      return res.status(404).json({ message: "Not found" });
+    }
+    const user = await storage.getUserByUsername("demo-smb");
+    if (!user) return res.status(503).json({ message: "SMB demo account not yet ready" });
+    req.login(user, (err) => {
+      if (err) return next(err);
+      res.json(serializeUser(user));
+    });
+  });
+
+  // --- Email Verification ---
+  app.get("/api/auth/verify-email", async (req, res) => {
+    const token = req.query.token as string;
+    if (!token) return res.status(400).json({ message: "Token is required" });
+    const user = await storage.getUserByVerificationToken(token);
+    if (!user) return res.status(400).json({ message: "Invalid or expired verification token" });
+    if (user.emailVerified) return res.json({ message: "Email already verified" });
+    await storage.updateUser(user.id, { emailVerified: true, verificationToken: null });
+    // Refresh session if this is the current user
+    if (req.isAuthenticated() && (req.user as any).id === user.id) {
+      (req.user as any).emailVerified = true;
+    }
+    res.json({ message: "Email verified successfully" });
+  });
+
+  // --- Onboarding state ---
+  async function markReportDoneForUser(userId: string) {
+    const user = await storage.getUser(userId);
+    if (user && !user.onboardingReportDoneAt) {
+      await storage.updateUser(userId, { onboardingReportDoneAt: new Date() });
+    }
+  }
+
+  app.post("/api/auth/onboarding/report-done", requireAuth, async (req, res) => {
+    const currentUser = req.user as any;
+    await markReportDoneForUser(currentUser.id);
+    const updated = await storage.getUser(currentUser.id);
+    if (!updated) return res.status(404).json({ message: "User not found" });
+    if (req.user) (req.user as any).onboardingReportDoneAt = updated.onboardingReportDoneAt;
+    res.json(serializeUser(updated));
+  });
+
+  app.patch("/api/auth/accept-terms", requireAuth, async (req, res) => {
+    const currentUser = req.user as any;
+    try {
+      const updated = await storage.updateUser(currentUser.id, {
+        termsVersion: CURRENT_TERMS_VERSION,
+        termsAcceptedAt: new Date(),
+      });
+      if (req.user) {
+        (req.user as any).termsVersion = updated.termsVersion;
+        (req.user as any).termsAcceptedAt = updated.termsAcceptedAt;
+      }
+      res.json(serializeUser(updated));
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/auth/onboarding/dismiss", requireAuth, async (req, res) => {
+    const currentUser = req.user as any;
+    const updated = await storage.updateUser(currentUser.id, { onboardingDismissedAt: new Date() });
+    if (req.user) (req.user as any).onboardingDismissedAt = updated.onboardingDismissedAt;
+    res.json(serializeUser(updated));
+  });
+
+  app.post("/api/auth/resend-verification", requireAuth, async (req, res) => {
+    const currentUser = req.user as any;
+    if (!checkRateLimit(`resend:${currentUser.id}`, 3, 10 * 60 * 1000)) {
+      return res.status(429).json({ message: "Too many requests. Please wait before requesting another verification email." });
+    }
+    if (currentUser.emailVerified) {
+      return res.status(400).json({ message: "Email is already verified" });
+    }
+    const user = await storage.getUser(currentUser.id);
+    if (!user) return res.status(404).json({ message: "User not found" });
+    let token = user.verificationToken;
+    if (!token) {
+      token = randomBytes(32).toString("hex");
+      await storage.updateUser(user.id, { verificationToken: token });
+    }
+    try {
+      await sendVerificationEmail(user.email || user.username, token, getAppUrl(req));
+    } catch (err) {
+      console.error("[Resend verification] Failed:", err);
+      return res.status(500).json({ message: "Failed to send verification email" });
+    }
+    res.json({ message: "Verification email sent" });
+  });
+
+  // --- Password Reset ---
+  app.post("/api/auth/forgot-password", async (req, res) => {
+    const ip = req.ip || "unknown";
+    if (!checkRateLimit(`forgot:${ip}`, 5, 15 * 60 * 1000)) {
+      return res.status(429).json({ message: "Too many requests. Please wait a few minutes and try again." });
+    }
+    const { username } = req.body;
+    if (!username) return res.status(400).json({ message: "Username is required" });
+    const user = await storage.getUserByUsername(username);
+    // Always respond with success to prevent user enumeration
+    if (!user) return res.json({ message: "If that account exists, a reset link has been sent" });
+    // Delete any existing tokens for this user
+    await storage.deletePasswordResetTokensByUser(user.id);
+    const token = randomBytes(32).toString("hex");
+    const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
+    await storage.createPasswordResetToken(user.id, token, expiresAt);
+    try {
+      await sendPasswordResetEmail(user.email || user.username, token, getAppUrl(req));
+    } catch (err) {
+      console.error("[Forgot password] Failed to send reset email:", err);
+    }
+    res.json({ message: "If that account exists, a reset link has been sent" });
+  });
+
+  app.post("/api/auth/reset-password", async (req, res) => {
+    const { token, password } = req.body;
+    if (!token || !password) return res.status(400).json({ message: "Token and password are required" });
+    if (password.length < 8) return res.status(400).json({ message: "Password must be at least 8 characters" });
+    const resetToken = await storage.getPasswordResetToken(token);
+    if (!resetToken) return res.status(400).json({ message: "Invalid or expired reset token" });
+    if (new Date() > resetToken.expiresAt) {
+      await storage.deletePasswordResetToken(token);
+      return res.status(400).json({ message: "Reset link has expired. Please request a new one." });
+    }
+    const hashed = await hashPassword(password);
+    await storage.updateUserPassword(resetToken.userId, hashed);
+    await storage.deletePasswordResetToken(token);
+    res.json({ message: "Password reset successfully. You can now log in." });
+  });
+
+  // --- Team Management ---
+  app.get("/api/team/members", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(400).json({ message: "No organization" });
+    const members = await storage.getOrgMembers(orgId);
+    res.json(members.map(m => ({ id: m.id, username: m.username, role: m.role, userType: m.userType })));
+  });
+
+  app.get("/api/team/invitations", requireAuth, requireAdmin, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(400).json({ message: "No organization" });
+    const invites = await storage.getOrgInvitations(orgId);
+    res.json(invites.filter(i => !i.acceptedAt && new Date() < i.expiresAt));
+  });
+
+  const inviteBodySchema = z.object({
+    email: z.string().email("Must be a valid email address"),
+    role: z.enum(["admin", "editor", "viewer"]).default("editor"),
+  });
+
+  app.post("/api/team/invite", requireAuth, requireAdmin, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(400).json({ message: "No organization" });
+
+    // Enforce per-plan team seat limit before accepting the invite.
+    // Count current members PLUS all pending (unaccepted, unexpired) invitations so
+    // admins cannot over-invite and exceed the cap via deferred acceptances.
+    const inviteOrg = await storage.getOrganization(orgId);
+    const invitePlanTier = effectivePlanTier(inviteOrg?.planTier);
+    const inviteLimits = PLAN_LIMITS[invitePlanTier] ?? PLAN_LIMITS[PLAN_TIERS.FREE];
+    const [currentMembers, existingInvites] = await Promise.all([
+      storage.getOrgMembers(orgId),
+      storage.getOrgInvitations(orgId),
+    ]);
+    const pendingCount = existingInvites.filter(i => !i.acceptedAt && new Date() < i.expiresAt).length;
+    const occupiedSeats = currentMembers.length + pendingCount;
+    if (occupiedSeats >= inviteLimits.maxTeamSeats) {
+      return res.status(403).json({
+        message: `Your ${PLAN_NAMES[invitePlanTier]} plan allows up to ${inviteLimits.maxTeamSeats} team member${inviteLimits.maxTeamSeats === 1 ? "" : "s"}. Upgrade your plan to invite more team members.`,
+      });
+    }
+
+    let email: string, role: string;
+    try {
+      const parsed = inviteBodySchema.parse(req.body);
+      email = parsed.email;
+      role = parsed.role;
+    } catch (err) {
+      if (err instanceof z.ZodError) return res.status(400).json(formatZodError(err));
+      return res.status(400).json({ message: "Invalid request" });
+    }
+    const token = randomBytes(32).toString("hex");
+    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 days
+    const invitation = await storage.createInvitation({
+      organizationId: orgId,
+      email,
+      role: role || "editor",
+      token,
+      invitedBy: (req.user as any).id,
+      expiresAt,
+    });
+    const org = await storage.getOrganization(orgId);
+    const inviteUrl = `${req.protocol}://${req.get("host")}/register?invite=${token}`;
+    const orgName = org?.name || "your organization";
+    let emailSent = false;
+    try {
+      emailSent = await sendInvitationEmail(email, orgName, inviteUrl);
+    } catch (err) {
+      console.error("[Invite] Email send failed, falling back to link-only:", err);
+    }
+    res.status(201).json({
+      id: invitation.id,
+      email: invitation.email,
+      role: invitation.role,
+      token: invitation.token,
+      inviteUrl,
+      orgName,
+      expiresAt: invitation.expiresAt,
+      emailSent,
+    });
+  });
+
+  app.patch("/api/team/members/:userId", requireAuth, requireAdmin, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(400).json({ message: "No organization" });
+    const currentUser = req.user as any;
+    if (currentUser.id === p(req.params.userId)) return res.status(403).json({ message: "Cannot change your own role" });
+    const { role } = req.body;
+    const validRoles = ["admin", "editor", "viewer"];
+    if (!validRoles.includes(role)) return res.status(400).json({ message: "Invalid role" });
+    const members = await storage.getOrgMembers(orgId);
+    const member = members.find(m => m.id === p(req.params.userId));
+    if (!member) return res.status(404).json({ message: "Member not found" });
+    // Prevent demoting the last admin
+    if (member.role === "admin" && role !== "admin") {
+      const adminCount = members.filter(m => m.role === "admin").length;
+      if (adminCount <= 1) return res.status(400).json({ message: "You must have at least one admin in the organization" });
+    }
+    const updated = await storage.updateOrgMemberRole(orgId, p(req.params.userId), role);
+    await storage.createAuditLog({
+      organizationId: orgId,
+      action: "role_changed",
+      entityType: "user",
+      entityId: updated.id,
+      previousValue: { role: member.role },
+      newValue: { role: updated.role },
+      userId: currentUser.id,
+      ipAddress: req.ip,
+      notes: `Changed role for ${updated.username} from ${member.role} to ${updated.role}`,
+    });
+    res.json({ id: updated.id, username: updated.username, role: updated.role });
+  });
+
+  app.delete("/api/team/members/:userId", requireAuth, requireAdmin, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(400).json({ message: "No organization" });
+    const currentUser = req.user as any;
+    if (currentUser.id === p(req.params.userId)) return res.status(400).json({ message: "Cannot remove yourself" });
+    const members = await storage.getOrgMembers(orgId);
+    const member = members.find(m => m.id === p(req.params.userId));
+    if (!member) return res.status(404).json({ message: "Member not found" });
+    await storage.removeOrgMember(p(req.params.userId), orgId);
+    res.status(204).send();
+  });
+
+  app.delete("/api/team/invitations/:id", requireAuth, requireAdmin, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(400).json({ message: "No organization" });
+    const invitations = await storage.getOrgInvitations(orgId);
+    const inv = invitations.find(i => i.id === p(req.params.id));
+    if (!inv) return res.status(404).json({ message: "Invitation not found" });
+    await storage.deleteInvitation(p(req.params.id));
+    res.status(204).send();
+  });
+
+  app.get("/api/team/org", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(400).json({ message: "No organization" });
+    const org = await storage.getOrganization(orgId);
+    res.json(org);
+  });
+
+  // --- Organization Branding ---
+  registerLogoRoutes(app);
+  app.get("/api/organizations/branding", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(400).json({ message: "No organization" });
+    const org = await storage.getOrganization(orgId);
+    if (!org) return res.status(404).json({ message: "Organization not found" });
+    let logoWarning: string | undefined;
+    const logoNeedsMigration = !!org.logoUrl && isLegacyLogo(org.logoUrl);
+    if (logoNeedsMigration) {
+      logoWarning = "This logo is stored locally. Move it to safe storage before republishing.";
+      try { await logoStorage.read(orgId, org.logoUrl!); }
+      catch (error) { logoWarning = error instanceof Error ? error.message : "Existing logo unavailable. Upload it again."; }
+    }
+    res.json({ firmName: org.firmName, reportPreparer: org.reportPreparer, logoUrl: org.logoUrl, name: org.name, logoNeedsMigration, logoWarning });
+  });
+
+  app.patch("/api/organizations/branding", requireAuth, requireAdmin, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(400).json({ message: "No organization" });
+
+    // Gate branding mutations behind allowBranding plan limit.
+    const brandingOrg = await storage.getOrganization(orgId);
+    const patchBrandingTier = effectivePlanTier(brandingOrg?.planTier);
+    const patchBrandingLimits = PLAN_LIMITS[patchBrandingTier] ?? PLAN_LIMITS[PLAN_TIERS.FREE];
+    if (!patchBrandingLimits.allowBranding) {
+      return res.status(403).json({
+        message: `Branding customization is not available on your ${PLAN_NAMES[patchBrandingTier]} plan. Upgrade to ${PLAN_NAMES[PLAN_TIERS.MAINSTREAM]} to enable white-label branding.`,
+      });
+    }
+
+    try {
+      const parsed = updateOrganizationBrandingSchema.parse(req.body);
+      const updated = await storage.updateOrganization(orgId, parsed);
+      res.json({ firmName: updated.firmName, reportPreparer: updated.reportPreparer, logoUrl: updated.logoUrl, name: updated.name });
+    } catch (err: any) {
+      if (err instanceof z.ZodError) return res.status(400).json({ message: err.errors.map(e => e.message).join(", ") });
+      res.status(400).json({ message: err.message });
+    }
+  });
+
+  // --- Project Report Settings ---
+  app.patch("/api/projects/:id/boundary", requireAuth, requireEditor, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const parsed = boundaryDecisionSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: parsed.error.issues.map(i => i.message).join(", ") });
+    const { target, status, reason } = parsed.data;
+    const updated = await storage.setBoundaryDecision(p(req.params.id), orgId, target, {
+      status, reason, updatedBy: (req.user as any).id, updatedAt: new Date().toISOString(),
+    }, req.ip);
+    if (!updated) return res.status(404).json({ message: "Project not found" });
+    res.json(updated);
+  });
+
+  app.patch("/api/projects/:id/report-settings", requireAuth, requireEditor, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(400).json({ message: "No organization" });
+    const project = await storage.getProject(p(req.params.id), orgId);
+    if (!project) return res.status(403).json({ message: "Access denied" });
+    const schema = z.object({
+      reportTitle: z.string().optional(),
+      preparerName: z.string().optional(),
+    });
+    try {
+      const parsed = schema.parse(req.body);
+      const updated = await storage.updateProject(p(req.params.id), parsed, orgId);
+      res.json(updated);
+    } catch (err: any) {
+      if (err instanceof z.ZodError) return res.status(400).json({ message: err.errors.map(e => e.message).join(", ") });
+      res.status(400).json({ message: err.message });
+    }
+  });
+
+  // Validate invite token (public)
+  app.get("/api/team/invite/:token", async (req, res) => {
+    const inv = await storage.getInvitationByToken(p(req.params.token));
+    if (!inv) return res.status(404).json({ message: "Invitation not found" });
+    if (inv.acceptedAt) return res.status(400).json({ message: "Invitation already used" });
+    if (new Date() > inv.expiresAt) return res.status(400).json({ message: "Invitation has expired" });
+    const org = await storage.getOrganization(inv.organizationId);
+    res.json({ email: inv.email, role: inv.role, orgName: org?.name });
+  });
+
+  // --- PDF Import ---
+  app.post("/api/import/pdf", requireEditor, requireActiveSubscription, (req, res, next) => {
+    pdfUpload.single("pdf")(req, res, (multerErr: any) => {
+      if (multerErr) {
+        if (multerErr.code === "LIMIT_FILE_SIZE") {
+          return res.status(400).json({ message: "File too large. Maximum size is 20MB." });
+        }
+        return res.status(400).json({ message: multerErr.message || "File upload error. Please try again." });
+      }
+      next();
+    });
+  }, async (req, res, next) => {
+    try {
+      if (!req.file) {
+        return res.status(400).json({ message: "No PDF file uploaded. Please select a valid PDF file." });
+      }
+
+      console.log(`[PDF Import] File received: ${req.file.originalname} (${req.file.size} bytes, ${req.file.mimetype})`);
+      console.log(`[PDF Import] Anthropic base URL set: ${!!process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL}, key set: ${!!process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY}`);
+
+      // Try to extract text with pdf-parse as a secondary signal (not required)
+      let pageCount = 1;
+      let textPreviewForResponse = "";
+      try {
+        const pdfData = await parsePDF(req.file.buffer);
+        pageCount = pdfData.numpages ?? 1;
+        textPreviewForResponse = pdfData.text?.substring(0, 400) ?? "";
+        console.log(`[PDF Import] pdf-parse extracted ${pdfData.text?.length ?? 0} chars from ${pageCount} pages`);
+      } catch {
+        console.log(`[PDF Import] pdf-parse failed — sending raw PDF to Claude instead`);
+      }
+
+      console.log(`[PDF Import] Sending PDF buffer (${req.file.size} bytes) to Claude...`);
+
+      let entries;
+      try {
+        // Send raw PDF to Claude — it reads the document directly (works with any PDF)
+        entries = await analyzePDFBuffer(req.file.buffer, req.file.originalname);
+        console.log(`[PDF Import] Claude returned ${entries.length} entries`);
+
+        // If direct PDF analysis returned nothing but we have text, try text fallback
+        if (entries.length === 0 && textPreviewForResponse.length > 50) {
+          console.log(`[PDF Import] No entries from direct PDF, trying text fallback...`);
+          const fullTextResult = await parsePDF(req.file.buffer);
+          entries = await analyzePDFText(fullTextResult.text ?? "", req.file.originalname);
+          console.log(`[PDF Import] Text fallback returned ${entries.length} entries`);
+        }
+
+        // Explicit typed error when no emission data could be identified
+        if (entries.length === 0) {
+          return res.status(422).json({
+            error: "no_data_extracted",
+            message: "No emission data could be identified in this PDF. The document may not contain recognizable GHG activity data. Try a utility bill, fuel receipt, or expense report.",
+          });
+        }
+      } catch (aiErr: any) {
+        console.error("[PDF Import] Claude API error:", aiErr?.status, aiErr?.message, JSON.stringify(aiErr?.error ?? {}));
+        const status = aiErr?.status ?? 500;
+        const msg = status === 401 || status === 403
+          ? "AI service authentication failed. Please re-check the Anthropic integration."
+          : status === 429
+          ? "AI service is busy right now. Please wait a moment and try again."
+          : `AI analysis failed: ${aiErr?.message ?? "Unknown error"}`;
+        return res.status(503).json({ message: msg });
+      }
+
+      res.json({
+        entries,
+        pageCount,
+        fileName: req.file.originalname,
+        textPreview: textPreviewForResponse,
+      });
+    } catch (err: any) {
+      console.error("[PDF Import] Unexpected error:", err);
+      next(err);
+    }
+  });
+
+  // --- Subscription enforcement on org-scoped data routes ---
+  // Applies to all methods (GET/POST/PATCH/DELETE) under these prefixes.
+  // Auth, billing, team, settings, and import routes are NOT included so users can always
+  // manage their billing and account when their subscription is inactive.
+  app.use("/api/clients", requireActiveSubscription);
+  app.use("/api/projects", requireActiveSubscription);
+  app.use("/api/emission-entries", requireActiveSubscription);
+  app.use("/api/documents", requireActiveSubscription);
+  app.use("/api/reduction-targets", requireActiveSubscription);
+  app.use("/api/audit-logs", requireActiveSubscription);
+  app.use("/api/export-all", requireActiveSubscription);
+
+  // --- Clients ---
+  app.get("/api/clients", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const user = (req as any).user as any;
+    let clientList = await storage.getClients(orgId);
+    // Consultants manage external clients only — filter out their own firm
+    // if it was ever auto-created as a client (e.g. from a userType change).
+    if (user?.userType === "consultant" && user?.companyClientId) {
+      clientList = clientList.filter((c) => c.id !== user.companyClientId);
+    }
+    res.json(clientList);
+  });
+
+  app.get("/api/clients/:id", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const client = await storage.getClient(p(req.params.id), orgId);
+    if (!client) return res.status(404).json({ message: "Client not found" });
+    res.json(client);
+  });
+
+  app.post("/api/clients", requireEditor, requireActiveSubscription, async (req, res) => {
+    try {
+      const orgId = getOrgId(req);
+      if (!orgId) return res.status(403).json({ message: "No organization" });
+
+      // Enforce per-plan client limits (based on lifetime clients created, not current count).
+      // Deleting a client does NOT free a slot — the limit is on total ever created.
+      const org = await storage.getOrganization(orgId);
+      const planTier = effectivePlanTier(org?.planTier);
+      const planLimit = PLAN_LIMITS[planTier]?.maxClients ?? Infinity;
+      const slotsUsed = org?.clientsCreatedTotal ?? 0;
+      if (slotsUsed >= planLimit) {
+        return res.status(403).json({
+          message: `Your ${PLAN_NAMES[planTier]} plan includes up to ${planLimit} client account${planLimit === 1 ? "" : "s"}. You have used all ${planLimit} slots (slots are not freed when a client is deleted). Upgrade to add more clients.`,
+        });
+      }
+
+      const parsed = insertClientSchema.parse({ ...req.body, organizationId: orgId });
+      const client = await storage.createClient(parsed);
+
+      // Increment the lifetime counter (never decremented on delete).
+      await storage.incrementClientsCreatedTotal(orgId);
+
+      await storage.createAuditLog({
+        organizationId: orgId,
+        projectId: undefined,
+        action: "create_client",
+        entityType: "client",
+        entityId: client.id,
+        newValue: client,
+        notes: `Created client: ${client.name}`,
+      });
+      res.status(201).json(client);
+    } catch (err: any) {
+      if (err instanceof z.ZodError) {
+        return res.status(400).json(formatZodError(err));
+      }
+      res.status(400).json({ message: err.message });
+    }
+  });
+
+  app.patch("/api/clients/:id", requireEditor, requireActiveSubscription, async (req, res) => {
+    try {
+      const orgId = getOrgId(req);
+      if (!orgId) return res.status(403).json({ message: "No organization" });
+      const client = await storage.getClient(p(req.params.id), orgId);
+      if (!client) return res.status(404).json({ message: "Client not found" });
+
+      const updated = await storage.updateClient(p(req.params.id), req.body, orgId);
+      await storage.createAuditLog({
+        organizationId: orgId,
+        projectId: undefined,
+        action: "update_client",
+        entityType: "client",
+        entityId: client.id,
+        previousValue: client,
+        newValue: updated,
+        notes: `Updated client details: ${client.name}`,
+      });
+      res.json(updated);
+    } catch (err: any) {
+      if (err instanceof z.ZodError) {
+        return res.status(400).json(formatZodError(err));
+      }
+      res.status(400).json({ message: err.message });
+    }
+  });
+
+  app.delete("/api/clients/:id", requireAdmin, requireActiveSubscription, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const client = await storage.getClient(p(req.params.id), orgId);
+    if (!client) return res.status(404).json({ message: "Client not found" });
+
+    // Check if client has projects
+    const projects = await storage.getProjects(orgId);
+    const clientProjects = projects.filter(p => p.clientId === client.id);
+    if (clientProjects.length > 0) {
+      return res.status(400).json({
+        message: "Cannot delete client with active projects. Delete the projects first."
+      });
+    }
+
+    await storage.deleteClient(p(req.params.id), orgId);
+    await storage.createAuditLog({
+      organizationId: orgId,
+      projectId: undefined,
+      action: "delete_client",
+      entityType: "client",
+      entityId: p(req.params.id),
+      previousValue: client,
+      notes: `Deleted client: ${client.name}`,
+    });
+    res.status(204).send();
+  });
+
+  // --- Projects ---
+  app.get("/api/projects", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const projects = await storage.getProjects(orgId);
+    res.json(projects);
+  });
+
+  app.get("/api/projects/:id", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const project = await storage.getProject(p(req.params.id), orgId);
+    if (!project) return res.status(404).json({ message: "Project not found" });
+    res.json(project);
+  });
+
+  app.post("/api/projects", requireEditor, requireActiveSubscription, async (req, res) => {
+    try {
+      const orgId = getOrgId(req);
+      if (!orgId) return res.status(403).json({ message: "No organization" });
+      const parsed = insertProjectSchema.parse({ ...req.body, organizationId: orgId });
+      // Ensure the referenced client belongs to the caller's organization to
+      // prevent creating projects against another org's clients.
+      const owningClient = await storage.getClient(parsed.clientId, orgId);
+      if (!owningClient) {
+        return res.status(403).json({ message: "Access denied: client is not in your organization" });
+      }
+      const project = await storage.createProject(parsed);
+      await storage.createAuditLog({
+        organizationId: orgId,
+        projectId: project.id,
+        action: "create_project",
+        entityType: "project",
+        entityId: project.id,
+        newValue: project,
+        notes: `Created project: ${project.name}`,
+      });
+      res.status(201).json(project);
+    } catch (err: any) {
+      if (err instanceof z.ZodError) {
+        return res.status(400).json(formatZodError(err));
+      }
+      res.status(400).json({ message: err.message });
+    }
+  });
+
+  app.patch("/api/projects/:id", requireEditor, requireActiveSubscription, async (req, res) => {
+    try {
+      const orgId = getOrgId(req);
+      if (!orgId) return res.status(403).json({ message: "No organization" });
+      const project = await storage.getProject(p(req.params.id), orgId);
+      if (!project) return res.status(404).json({ message: "Project not found" });
+
+      if ("inventoryBoundary" in req.body) return res.status(400).json({ message: "Use reporting boundary decisions to preserve the audit trail" });
+      const projectPatch = insertProjectSchema.omit({ organizationId: true }).partial().parse(req.body);
+      if (projectPatch.clientId && !await storage.getClient(projectPatch.clientId, orgId)) {
+        return res.status(403).json({ message: "Access denied: client is not in your organization" });
+      }
+      const updated = await storage.updateProject(p(req.params.id), projectPatch, orgId);
+      await storage.createAuditLog({
+        organizationId: orgId,
+        projectId: updated.id,
+        action: "update_project",
+        entityType: "project",
+        entityId: project.id,
+        previousValue: project,
+        newValue: updated,
+        notes: `Updated project details: ${project.name}`,
+      });
+      res.json(updated);
+    } catch (err: any) {
+      if (err instanceof z.ZodError) {
+        return res.status(400).json(formatZodError(err));
+      }
+      res.status(400).json({ message: err.message });
+    }
+  });
+
+  app.delete("/api/projects/:id", requireAdmin, requireActiveSubscription, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const project = await storage.getProject(p(req.params.id), orgId);
+    if (!project) return res.status(404).json({ message: "Project not found" });
+
+    await storage.deleteProject(p(req.params.id), orgId);
+    await storage.createAuditLog({
+      organizationId: orgId,
+      projectId: null,
+      action: "delete_project",
+      entityType: "project",
+      entityId: p(req.params.id),
+      previousValue: project,
+      notes: `Deleted project: ${project.name}`,
+    });
+    res.status(204).send();
+  });
+
+  // --- Emission Factors ---
+  app.get("/api/emission-factors", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const factors = await storage.getEmissionFactors(orgId);
+    res.json(factors);
+  });
+
+  // Best-match factor endpoint: returns the most location-specific factor for a given category + country
+  app.get("/api/emission-factors/best-match", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const { category, country, unit, activity } = req.query as { category?: string; country?: string; unit?: string; activity?: string };
+    if (!category) return res.status(400).json({ message: "category is required" });
+
+    const allFactors = await storage.getEmissionFactors(orgId);
+
+    // Filter by scopeCategory
+    let candidates = allFactors.filter(f => f.scopeCategory === category);
+    if (candidates.length === 0) {
+      // Fall back to broad category match
+      candidates = allFactors.filter(f =>
+        f.category?.toLowerCase().includes(category.toLowerCase()) ||
+        f.activityType?.toLowerCase().includes(category.toLowerCase())
+      );
+    }
+
+    if (unit) candidates = candidates.filter(f => activityUnitsCompatible(unit, f.unit));
+    if (activity) {
+      const terms = activity.toLowerCase().split(",").map(s => s.trim()).filter(Boolean);
+      candidates = candidates.filter(f => terms.some(term => f.activityType.toLowerCase().includes(term)));
+    }
+    if (candidates.length === 0) {
+      // No factors matched — return a null-factor response so callers can fall back gracefully
+      return res.json({ factor: null, matchType: "global" });
+    }
+
+    // Rank by specificity: exact country match > regional > global
+    const countryLower = (country || "").toLowerCase();
+    const scored = candidates.map(f => {
+      let score = 0;
+      const fCountry = (f.country || "").toLowerCase();
+      const fRegion = (f.region || "").toLowerCase();
+      if (countryLower && fCountry && (fCountry === countryLower || (isUSCountry(country) && isUSCountry(fCountry)))) score += 30;
+      else if (countryLower && (isUSCountry(country) ? /\b(us|usa|united states)\b/.test(fRegion) : fRegion.includes(countryLower))) score += 20;
+      else if (countryLower && !isUSCountry(country) && fCountry.includes(countryLower)) score += 20;
+      // Prefer non-market-based for guided estimates
+      if (!f.isMarketBased) score += 5;
+      // Prefer location-based
+      if (f.isLocationBased) score += 3;
+      // Prefer more recent source years
+      const year = parseInt(f.sourceYear || "2000");
+      if (!isNaN(year)) score += Math.max(0, year - 2018);
+      return { f, score };
+    });
+
+    scored.sort((a, b) => b.score - a.score);
+    const best = scored[0].f;
+
+    res.json({
+      factor: best,
+      matchType: (() => {
+        const fc = (best.country || "").toLowerCase();
+        const fr = (best.region || "").toLowerCase();
+        if (countryLower && (fc === countryLower || fc.includes(countryLower))) return "country";
+        if (countryLower && fr.includes(countryLower)) return "regional";
+        return "global";
+      })(),
+    });
+  });
+
+  // Create a user-defined custom emission factor (scoped to the org).
+  app.post("/api/emission-factors", requireEditor, async (req, res) => {
+    try {
+      const parsed = createCustomEmissionFactorSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json(formatZodError(parsed.error));
+      }
+      const orgId = getOrgId(req);
+      if (!orgId) return res.status(403).json({ message: "No organization" });
+
+      // Enforce per-plan custom emission factor limit.
+      const orgForLimits = await storage.getOrganization(orgId);
+      const efPlanTier = effectivePlanTier(orgForLimits?.planTier);
+      const efLimits = PLAN_LIMITS[efPlanTier] ?? PLAN_LIMITS[PLAN_TIERS.FREE];
+      if (efLimits.maxCustomFactors !== Infinity) {
+        const allFactors = await storage.getEmissionFactors(orgId);
+        const customCount = allFactors.filter(f => f.isCustom && f.organizationId === orgId).length;
+        if (customCount >= efLimits.maxCustomFactors) {
+          return res.status(403).json({
+            message: `Your ${PLAN_NAMES[efPlanTier]} plan allows up to ${efLimits.maxCustomFactors} custom emission factor${efLimits.maxCustomFactors === 1 ? "" : "s"}. Upgrade your plan to add more.`,
+          });
+        }
+      }
+
+      const d = parsed.data;
+      const created = await storage.createEmissionFactor({
+        category: d.category,
+        subcategory: d.subcategory || null,
+        scope: d.scope,
+        scopeCategory: d.scopeCategory || null,
+        activityType: d.activityType,
+        unit: d.unit,
+        co2Factor: d.co2eFactor,
+        ch4Factor: 0,
+        n2oFactor: 0,
+        co2eFactor: d.co2eFactor,
+        region: d.region || "Custom",
+        country: d.country || null,
+        source: d.source,
+        sourceYear: d.sourceYear || null,
+        methodology: d.methodology || null,
+        notes: d.notes || null,
+        organizationId: orgId,
+        isCustom: true,
+      } as any);
+      await storage.createAuditLog({
+        organizationId: orgId,
+        action: "create_emission_factor",
+        entityType: "emission_factor",
+        entityId: created.id,
+        newValue: created,
+        userId: (req.user as any).id,
+        notes: `Added custom emission factor: ${created.activityType} (${created.co2eFactor} kgCO2e/${created.unit})`,
+      });
+      res.status(201).json(created);
+    } catch (err: any) {
+      if (err instanceof z.ZodError) return res.status(400).json(formatZodError(err));
+      res.status(400).json({ error: "server_error", message: err.message });
+    }
+  });
+
+  app.delete("/api/emission-factors/:id", requireEditor, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const deleted = await storage.deleteEmissionFactor(p(req.params.id), orgId);
+    if (!deleted) return res.status(404).json({ message: "Custom factor not found" });
+    await storage.createAuditLog({
+      organizationId: orgId,
+      action: "delete_emission_factor",
+      entityType: "emission_factor",
+      entityId: p(req.params.id),
+      userId: (req.user as any).id,
+      notes: `Deleted custom emission factor ${p(req.params.id)}`,
+    });
+    res.status(204).send();
+  });
+
+  // --- AI Assistant (FAQ chatbot + help) ---
+  app.post("/api/assistant/chat", requireAuth, async (req, res) => {
+    try {
+      const schema = z.object({
+        messages: z.array(z.object({
+          role: z.enum(["user", "assistant"]),
+          content: z.string().min(1).max(4000),
+        })).min(1).max(40),
+      });
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json(formatZodError(parsed.error));
+      const reply = await getAssistantReply(parsed.data.messages);
+      res.json({ reply });
+    } catch (err: any) {
+      console.error("[Assistant] error:", err?.message || err);
+      res.status(503).json({ message: "The assistant is unavailable right now. Please try again in a moment." });
+    }
+  });
+
+  // --- Emission Entries ---
+  const listProjectEntries = async (req: Request, res: Response) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const project = await storage.getProject(p(req.params.id), orgId);
+    if (!project) return res.status(403).json({ message: "Access denied" });
+    const entries = await storage.getEmissionEntriesByProject(p(req.params.id), orgId);
+    res.json(entries);
+  };
+  app.get("/api/projects/:id/emission-entries", requireAuth, listProjectEntries);
+  // Convenience alias used by the UI and integration tests.
+  app.get("/api/projects/:id/entries", requireAuth, listProjectEntries);
+
+  // Automated data verification ("double-check") for every entry in a project.
+  // Single source of truth: re-validates the actual entered data (math,
+  // completeness, evidence, plausibility, factor suitability) across all scopes.
+  app.get("/api/projects/:id/verification", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const project = await storage.getProject(p(req.params.id), orgId);
+    if (!project) return res.status(403).json({ message: "Access denied" });
+
+    const [entries, factors, documents] = await Promise.all([
+      storage.getEmissionEntriesByProject(p(req.params.id), orgId),
+      storage.getEmissionFactors(orgId),
+      storage.getDocumentsByProject(p(req.params.id)),
+    ]);
+
+    const evidenceCountByEntry: Record<string, number> = {};
+    for (const doc of documents) {
+      if (doc.entryId) {
+        evidenceCountByEntry[doc.entryId] = (evidenceCountByEntry[doc.entryId] || 0) + 1;
+      }
+    }
+
+    res.json(runProjectVerification(entries, factors, evidenceCountByEntry));
+  });
+
+  // List ALL emission entries for the current org (used by the dashboard overview).
+  app.get("/api/emission-entries", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const entries = await storage.getEmissionEntries(orgId);
+    res.json(entries);
+  });
+
+  app.post("/api/emission-entries", requireEditor, requireActiveSubscription, async (req, res) => {
+    try {
+      const parsed = createEmissionEntryBodySchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json(formatZodError(parsed.error));
+      }
+      const orgId = getOrgId(req);
+      if (!orgId) return res.status(403).json({ message: "No organization" });
+      const projectOwned = await assertProjectOwnership(parsed.data.projectId, orgId);
+      if (!projectOwned) return res.status(403).json({ message: "Project not found in your organization" });
+
+      // Use validated + coerced data from schema parse, not raw req.body
+      const data = parsed.data;
+      let calc: EmissionCalculationResult = {
+        co2_kg: 0, ch4_kg: 0, n2o_kg: 0, co2e_kg: 0,
+        calcMethod: "", methodologyRef: "", gwpUsed: "AR5",
+      };
+
+      if (data.emissionFactorId) {
+        const ef = await storage.getEmissionFactor(data.emissionFactorId);
+        if (!ef || (ef.organizationId && ef.organizationId !== orgId)) {
+          return res.status(400).json({ message: "Emission factor not found in your factor library." });
+        }
+        if (ef) {
+          calc = calculateWithEmissionFactor(Number(data.activityData), data.activityUnit || "", ef as any);
+        }
+      } else if (data.directCo2e !== undefined && data.directCo2e !== null && String(data.directCo2e) !== "") {
+        const unit = (data.directCo2eUnit === "tCO2e" ? "tCO2e" : "kgCO2e") as "kgCO2e" | "tCO2e";
+        calc = calculateDirectCo2e(Number(data.directCo2e), unit, data.customFactorSource);
+      } else if (data.totalCo2e !== undefined && data.totalCo2e !== null && String(data.totalCo2e) !== "") {
+        calc = calculateDirectCo2e(Number(data.totalCo2e), "kgCO2e", data.customFactorSource);
+      } else if (data.customEmissionFactor !== undefined) {
+        calc = calculateWithCustomFactor(
+          Number(data.activityData), data.activityUnit || "",
+          Number(data.customEmissionFactor), data.customFactorSource
+        );
+      }
+
+      if (data.percentageSplit && Number(data.percentageSplit) < 100 && Number(data.percentageSplit) > 0) {
+        calc = applyPercentageSplit(calc, Number(data.percentageSplit), data.splitNotes);
+      }
+
+      if (!calc.factorSnapshot) return res.status(400).json({ message: "Provide a library factor, custom factor, or direct emissions total." });
+      const { co2_kg, ch4_kg, n2o_kg, co2e_kg, calcMethod, methodologyRef, gwpUsed } = calc;
+
+      const entryData: any = {
+        projectId: data.projectId,
+        scope: Number(data.scope),
+        scopeCategory: data.scopeCategory,
+        description: data.description,
+        activityData: Number(data.activityData),
+        activityUnit: data.activityUnit,
+        emissionFactorId: data.emissionFactorId || undefined,
+        customEmissionFactor: data.customEmissionFactor !== undefined ? Number(data.customEmissionFactor) : undefined,
+        customFactorSource: data.customFactorSource || undefined,
+        co2Emissions: co2_kg,
+        ch4Emissions: ch4_kg,
+        n2oEmissions: n2o_kg,
+        totalCo2e: co2e_kg,
+        percentageSplit: data.percentageSplit ? Number(data.percentageSplit) : undefined,
+        splitNotes: data.splitNotes || undefined,
+        cost: data.cost ? Number(data.cost) : undefined,
+        costCurrency: data.costCurrency || "USD",
+        dataQuality: data.dataQuality || "measured",
+        evidenceReference: data.evidenceReference || undefined,
+        notes: data.notes || undefined,
+        calculationMethod: calcMethod,
+        factorSnapshot: calc.factorSnapshot,
+        verificationStatus: data.verificationStatus || "unverified",
+        methodologyReference: methodologyRef || undefined,
+        gwpSource: gwpUsed,
+      };
+
+      const entry = await storage.createEmissionEntry(entryData);
+
+      await storage.createAuditLog({
+        organizationId: orgId,
+        projectId: entry.projectId,
+        action: "create_emission_entry",
+        entityType: "emission_entry",
+        entityId: entry.id,
+        newValue: entry,
+        userId: (req.user as any).id,
+        notes: `Added emission entry: ${entry.description} = ${co2e_kg.toFixed(4)} kgCO2e. Calculation: ${calcMethod}`,
+      });
+
+      res.status(201).json(entry);
+    } catch (err: any) {
+      if (err instanceof z.ZodError) return res.status(400).json(formatZodError(err));
+      res.status(400).json({ error: "server_error", message: err.message });
+    }
+  });
+
+  // Bulk import — accepts up to 1 000 entries, processes in parallel batches of 20
+  app.post("/api/emission-entries/bulk", requireEditor, requireActiveSubscription, async (req, res) => {
+    try {
+      const bulkSchema = z.object({
+        entries: z.array(createEmissionEntryBodySchema).min(1).max(1000),
+      });
+      const parsed = bulkSchema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json(formatZodError(parsed.error));
+
+      const orgId = getOrgId(req);
+      if (!orgId) return res.status(403).json({ message: "No organization" });
+      const userId = (req.user as any).id;
+
+      // Verify every referenced project belongs to this org (deduplicated)
+      const projectIds = Array.from(new Set(parsed.data.entries.map(e => e.projectId)));
+      for (const pid of projectIds) {
+        const owned = await assertProjectOwnership(pid, orgId);
+        if (!owned) return res.status(403).json({ message: `Project ${pid} not found in your organization` });
+      }
+
+      let imported = 0;
+      const errors: { row: number; message: string }[] = [];
+      const BATCH_SIZE = 20;
+
+      for (let i = 0; i < parsed.data.entries.length; i += BATCH_SIZE) {
+        const batch = parsed.data.entries.slice(i, i + BATCH_SIZE);
+        await Promise.all(batch.map(async (data, batchIdx) => {
+          const rowNum = i + batchIdx + 1;
+          try {
+            let calc: EmissionCalculationResult = {
+              co2_kg: 0, ch4_kg: 0, n2o_kg: 0, co2e_kg: 0,
+              calcMethod: "", methodologyRef: "", gwpUsed: "AR5",
+            };
+
+            if (data.emissionFactorId) {
+              const ef = await storage.getEmissionFactor(data.emissionFactorId);
+              if (!ef || (ef.organizationId && ef.organizationId !== orgId)) throw new Error("Emission factor not found in your factor library.");
+              calc = calculateWithEmissionFactor(Number(data.activityData), data.activityUnit || "", ef as any);
+            } else if (data.directCo2e !== undefined && data.directCo2e !== null && String(data.directCo2e) !== "") {
+              const unit = (data.directCo2eUnit === "tCO2e" ? "tCO2e" : "kgCO2e") as "kgCO2e" | "tCO2e";
+              calc = calculateDirectCo2e(Number(data.directCo2e), unit, data.customFactorSource);
+            } else if (data.totalCo2e !== undefined && data.totalCo2e !== null && String(data.totalCo2e) !== "") {
+              calc = calculateDirectCo2e(Number(data.totalCo2e), "kgCO2e", data.customFactorSource);
+            } else if (data.customEmissionFactor !== undefined) {
+              calc = calculateWithCustomFactor(
+                Number(data.activityData), data.activityUnit || "",
+                Number(data.customEmissionFactor), data.customFactorSource
+              );
+            }
+
+            if (data.percentageSplit && Number(data.percentageSplit) < 100 && Number(data.percentageSplit) > 0) {
+              calc = applyPercentageSplit(calc, Number(data.percentageSplit), data.splitNotes);
+            }
+
+            const { co2_kg, ch4_kg, n2o_kg, co2e_kg, calcMethod, methodologyRef, gwpUsed } = calc;
+            if (!calc.factorSnapshot) throw new Error("Provide a library factor, custom factor, or direct emissions total.");
+            const entry = await storage.createEmissionEntry({
+              projectId: data.projectId,
+              scope: Number(data.scope),
+              scopeCategory: data.scopeCategory,
+              description: data.description,
+              activityData: Number(data.activityData),
+              activityUnit: data.activityUnit,
+              emissionFactorId: data.emissionFactorId || undefined,
+              customEmissionFactor: data.customEmissionFactor !== undefined ? Number(data.customEmissionFactor) : undefined,
+              customFactorSource: data.customFactorSource || undefined,
+              co2Emissions: co2_kg,
+              ch4Emissions: ch4_kg,
+              n2oEmissions: n2o_kg,
+              totalCo2e: co2e_kg,
+              percentageSplit: data.percentageSplit ? Number(data.percentageSplit) : undefined,
+              splitNotes: data.splitNotes || undefined,
+              cost: data.cost ? Number(data.cost) : undefined,
+              costCurrency: data.costCurrency || "USD",
+              dataQuality: data.dataQuality || "measured",
+              evidenceReference: data.evidenceReference || undefined,
+              notes: data.notes || undefined,
+              calculationMethod: calcMethod,
+              factorSnapshot: calc.factorSnapshot,
+              verificationStatus: data.verificationStatus || "unverified",
+              methodologyReference: methodologyRef || undefined,
+              gwpSource: gwpUsed,
+            } as any);
+
+            await storage.createAuditLog({
+              organizationId: orgId,
+              projectId: entry.projectId,
+              action: "create_emission_entry",
+              entityType: "emission_entry",
+              entityId: entry.id,
+              newValue: entry,
+              userId,
+              notes: `Bulk import: ${entry.description} = ${co2e_kg.toFixed(4)} kgCO2e. ${calcMethod}`,
+            });
+
+            imported++;
+          } catch (err: any) {
+            errors.push({ row: rowNum, message: err.message || "Unknown error" });
+          }
+        }));
+      }
+
+      res.json({ imported, errors });
+    } catch (err: any) {
+      if (err instanceof z.ZodError) return res.status(400).json(formatZodError(err));
+      res.status(400).json({ error: "server_error", message: err.message });
+    }
+  });
+
+  // Import a "sequenced" IoT telemetry feed (e.g. pulseCHECKER long-format
+  // sensor export). Auto-matches/creates a client+project per (company_name,
+  // location_name), diffs cumulative meter readings against the last stored
+  // reading for that sensor, creates a Scope 1 mobile-combustion emission
+  // entry for fuel-used deltas, and tracks engine-hours deltas for
+  // utilization only (no emission entry).
+  app.post("/api/telemetry-import", requireEditor, requireActiveSubscription, async (req, res) => {
+    try {
+      const telemetryRowSchema = z.object({
+        company_name: z.string().min(1),
+        location_name: z.string().min(1),
+        device_id: z.string().default(""),
+        device_name: z.string().default(""),
+        timestamp: z.union([z.number(), z.string()]),
+        sensor_id: z.string().default(""),
+        name: z.string().default(""),
+        channel: z.union([z.string(), z.number()]).optional(),
+        type: z.string().default(""),
+        unit: z.string().default(""),
+        value: z.union([z.number(), z.string()]),
+      }).passthrough();
+      const bodySchema = z.object({ rows: z.array(telemetryRowSchema).min(1).max(20000) });
+      const parsed = bodySchema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json(formatZodError(parsed.error));
+
+      const orgId = getOrgId(req);
+      if (!orgId) return res.status(403).json({ message: "No organization" });
+      const userId = (req.user as any).id;
+
+      const feedRows = parsed.data.rows as TelemetryFeedRow[];
+
+      // Load prior readings for every sensor referenced in this feed.
+      const sensorIds = Array.from(new Set(feedRows.map(r => r.sensor_id).filter((id): id is string => !!id)));
+      const priorReadings = new Map<string, PriorReading>();
+      for (const sensorId of sensorIds) {
+        const existing = await storage.getTelemetryReading(orgId, sensorId);
+        if (existing) {
+          priorReadings.set(sensorId, { lastValue: existing.lastValue, lastTimestamp: existing.lastTimestamp.getTime() });
+        }
+      }
+
+      const plan = buildTelemetryImportPlan(feedRows, priorReadings);
+      const groups = groupTelemetryPlanByLocation(plan);
+
+      const existingClients = await storage.getClients(orgId);
+      const summary = {
+        clientsCreated: 0,
+        projectsCreated: 0,
+        entriesCreated: 0,
+        totalFuelLitres: 0,
+        utilizationUpdates: [] as { device: string; sensor: string; deltaHours: number }[],
+        baselinesEstablished: 0,
+        warnings: [] as string[],
+      };
+
+      // Best-available diesel emission factor for converted-to-litres fuel deltas.
+      const allFactors = await storage.getEmissionFactors(orgId);
+      const dieselFactor = allFactors.find(f =>
+        f.category?.toLowerCase().includes("mobile combustion") &&
+        f.activityType?.toLowerCase().includes("diesel") &&
+        f.unit?.toLowerCase().includes("litre")
+      ) || allFactors.find(f => f.activityType?.toLowerCase().includes("diesel") && f.unit?.toLowerCase().includes("litre"));
+
+      for (const group of groups) {
+        let client = existingClients.find(c => c.name.trim().toLowerCase() === group.companyName.trim().toLowerCase());
+        if (!client) {
+          client = await storage.createClient({
+            organizationId: orgId,
+            name: group.companyName,
+          } as any);
+          existingClients.push(client);
+          summary.clientsCreated++;
+          await storage.createAuditLog({
+            organizationId: orgId,
+            projectId: null,
+            action: "create_client",
+            entityType: "client",
+            entityId: client.id,
+            newValue: client,
+            userId,
+            notes: `Auto-created from telemetry import (company_name: ${group.companyName})`,
+          } as any);
+        }
+
+        const clientProjects = await storage.getProjectsByClient(client.id, orgId);
+        let project = clientProjects.find(p => p.name.trim().toLowerCase() === group.locationName.trim().toLowerCase());
+        if (!project) {
+          const year = new Date(group.rows[0]?.timestamp || Date.now()).getFullYear();
+          project = await storage.createProject({
+            organizationId: orgId,
+            clientId: client.id,
+            name: group.locationName,
+            reportingPeriodStart: `${year}-01-01`,
+            reportingPeriodEnd: `${year}-12-31`,
+            projectType: "Telemetry Import",
+            status: "active",
+            notes: "Auto-created from an IoT telemetry feed import (pulseCHECKER-style).",
+          } as any);
+          summary.projectsCreated++;
+          await storage.createAuditLog({
+            organizationId: orgId,
+            projectId: project.id,
+            action: "create_project",
+            entityType: "project",
+            entityId: project.id,
+            newValue: project,
+            userId,
+            notes: `Auto-created from telemetry import (location_name: ${group.locationName})`,
+          } as any);
+        }
+
+        for (const row of group.rows) {
+          if (row.warning) summary.warnings.push(`${row.deviceName} / ${row.sensorName}: ${row.warning}`);
+          if (row.isBaseline) summary.baselinesEstablished++;
+
+          if (row.purpose === "fuel" && row.deltaLitres !== null && row.deltaLitres > 0) {
+            let calc: EmissionCalculationResult;
+            let emissionFactorId: string | undefined;
+            if (dieselFactor) {
+              calc = calculateWithEmissionFactor(row.deltaLitres, "litres", dieselFactor as any);
+              emissionFactorId = dieselFactor.id;
+            } else {
+              // No litre-based diesel factor in the library — fall back to a documented custom factor.
+              calc = calculateWithCustomFactor(row.deltaLitres, "litres", 2.5349, "Diesel combustion (IPCC 2006 default, no matching library factor)");
+            }
+
+            const entry = await storage.createEmissionEntry({
+              projectId: project.id,
+              scope: 1,
+              scopeCategory: "mobile_combustion",
+              description: `${row.deviceName} — ${row.sensorName} (telemetry fuel-used delta)`,
+              activityData: row.deltaLitres,
+              activityUnit: "litres",
+              emissionFactorId,
+              customEmissionFactor: emissionFactorId ? undefined : 2.5349,
+              customFactorSource: emissionFactorId ? undefined : "Diesel combustion (IPCC 2006 default)",
+              co2Emissions: calc.co2_kg,
+              ch4Emissions: calc.ch4_kg,
+              n2oEmissions: calc.n2o_kg,
+              totalCo2e: calc.co2e_kg,
+              dataQuality: "measured",
+              evidenceReference: `pulseCHECKER telemetry — sensor ${row.sensorId}`,
+              notes: `Fuel used: ${row.delta?.toFixed(3)} ${row.unit} (${row.deltaLitres.toFixed(3)} litres) since last reading.`,
+              calculationMethod: calc.calcMethod,
+              factorSnapshot: calc.factorSnapshot,
+              verificationStatus: "unverified",
+              methodologyReference: calc.methodologyRef,
+              gwpSource: calc.gwpUsed,
+            } as any);
+
+            summary.entriesCreated++;
+            summary.totalFuelLitres += row.deltaLitres;
+
+            await storage.createAuditLog({
+              organizationId: orgId,
+              projectId: project.id,
+              action: "create_emission_entry",
+              entityType: "emission_entry",
+              entityId: entry.id,
+              newValue: entry,
+              userId,
+              notes: `Telemetry import: ${entry.description} = ${calc.co2e_kg.toFixed(4)} kgCO2e`,
+            } as any);
+          }
+
+          if (row.purpose === "utilization" && row.delta !== null && row.delta > 0) {
+            summary.utilizationUpdates.push({ device: row.deviceName, sensor: row.sensorName, deltaHours: row.delta });
+          }
+
+          // Update the stored reading for this sensor regardless of outcome, so the next
+          // import diffs against the latest known value.
+          await storage.upsertTelemetryReading({
+            organizationId: orgId,
+            projectId: project.id,
+            sensorId: row.sensorId,
+            deviceId: row.deviceId,
+            deviceName: row.deviceName,
+            sensorName: row.sensorName,
+            channel: row.channel || null,
+            sensorType: row.sensorType,
+            unit: row.unit,
+            purpose: row.purpose,
+            lastValue: row.value,
+            lastTimestamp: new Date(row.timestamp),
+          } as any);
+        }
+      }
+
+      res.json(summary);
+    } catch (err: any) {
+      if (err instanceof z.ZodError) return res.status(400).json(formatZodError(err));
+      res.status(400).json({ error: "server_error", message: err.message });
+    }
+  });
+
+  // Latest telemetry readings for a project (fuel + utilization meters).
+  app.get("/api/projects/:id/telemetry-readings", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const owned = await assertProjectOwnership(p(req.params.id), orgId);
+    if (!owned) return res.status(404).json({ message: "Project not found" });
+    const readings = await storage.getTelemetryReadingsByProject(p(req.params.id), orgId);
+    res.json(readings);
+  });
+
+  app.patch("/api/emission-entries/:id", requireEditor, requireActiveSubscription, async (req, res) => {
+    try {
+      const parsedPatch = patchEmissionEntryBodySchema.safeParse(req.body);
+      if (!parsedPatch.success) {
+        return res.status(400).json(formatZodError(parsedPatch.error));
+      }
+      const orgId = getOrgId(req);
+      if (!orgId) return res.status(403).json({ message: "No organization" });
+      const prev = await storage.getEmissionEntry(p(req.params.id), orgId);
+      if (!prev) return res.status(404).json({ message: "Entry not found" });
+
+      const { emissionFactorId, customEmissionFactor, customFactorSource, verificationStatus: newVerificationStatus } = parsedPatch.data;
+
+      let calc: EmissionCalculationResult = {
+        co2_kg: prev.co2Emissions ?? 0,
+        ch4_kg: prev.ch4Emissions ?? 0,
+        n2o_kg: prev.n2oEmissions ?? 0,
+        co2e_kg: prev.totalCo2e ?? 0,
+        calcMethod: prev.calculationMethod ?? "",
+        methodologyRef: prev.methodologyReference ?? "",
+        gwpUsed: prev.gwpSource ?? "AR5",
+        factorSnapshot: prev.factorSnapshot,
+      };
+
+      const activity = parsedPatch.data.activityData ?? Number(prev.activityData);
+      const activityUnit = parsedPatch.data.activityUnit ?? prev.activityUnit;
+      const changingQuantity = parsedPatch.data.activityData !== undefined || parsedPatch.data.activityUnit !== undefined;
+      const nextFactorId = emissionFactorId === undefined ? prev.emissionFactorId : emissionFactorId;
+      let recalculated = false;
+
+      if (nextFactorId && (emissionFactorId !== undefined || changingQuantity)) {
+        const ef = await storage.getEmissionFactor(nextFactorId);
+        if (!ef || (ef.organizationId && ef.organizationId !== orgId)) return res.status(404).json({ message: "Emission factor not found" });
+        calc = calculateWithEmissionFactor(activity, activityUnit || "", ef as any);
+        recalculated = true;
+      } else if (!nextFactorId && (changingQuantity || customEmissionFactor !== undefined)) {
+        const factor = customEmissionFactor ?? prev.customEmissionFactor;
+        if (factor == null || (prev.calculationMethod || "").startsWith("Direct entry")) {
+          return res.status(400).json({ message: "This record has no quantity-based factor. Edit its source data rather than reinterpreting a direct emissions total." });
+        }
+        if (activityUnit !== prev.activityUnit && !activityUnitsCompatible(activityUnit || "", prev.activityUnit || "")) {
+          return res.status(400).json({ message: "The new unit is incompatible with this custom factor. Choose a factor with a documented unit." });
+        }
+        // An inline custom factor is per the saved unit. Preserve that basis
+        // when editing the entered quantity's unit.
+        const adaptedFactor = Number(factor) * convertActivity(1, activityUnit || "", prev.activityUnit || "");
+        calc = calculateWithCustomFactor(activity, activityUnit || "", adaptedFactor, customFactorSource || prev.customFactorSource || undefined);
+        recalculated = true;
+      }
+
+      if (recalculated && prev.percentageSplit && Number(prev.percentageSplit) < 100 && Number(prev.percentageSplit) > 0) {
+        calc = applyPercentageSplit(calc, Number(prev.percentageSplit));
+      }
+
+      const { co2_kg, ch4_kg, n2o_kg, co2e_kg, calcMethod, methodologyRef, gwpUsed } = calc;
+
+      const validVerificationStatuses = ["unverified", "internal_review", "third_party_verified", "assured"];
+      const verificationUpdate: any = {};
+      if (newVerificationStatus && validVerificationStatuses.includes(newVerificationStatus)) {
+        verificationUpdate.verificationStatus = newVerificationStatus;
+        verificationUpdate.verifiedBy = (req.user as any).username;
+        verificationUpdate.verifiedAt = new Date();
+      }
+
+      const updates: any = {
+        activityData: activity,
+        activityUnit,
+        emissionFactorId: nextFactorId,
+        customEmissionFactor: nextFactorId ? null : (changingQuantity && activityUnit !== prev.activityUnit && prev.customEmissionFactor != null
+          ? Number(customEmissionFactor ?? prev.customEmissionFactor) * convertActivity(1, activityUnit || "", prev.activityUnit || "")
+          : (customEmissionFactor ?? prev.customEmissionFactor)),
+        customFactorSource: nextFactorId ? null : (customFactorSource ?? prev.customFactorSource),
+        co2Emissions: co2_kg,
+        ch4Emissions: ch4_kg,
+        n2oEmissions: n2o_kg,
+        totalCo2e: co2e_kg,
+        calculationMethod: calcMethod,
+        factorSnapshot: calc.factorSnapshot,
+        methodologyReference: methodologyRef || undefined,
+        gwpSource: gwpUsed,
+        ...verificationUpdate,
+      };
+
+      const updated = await storage.updateEmissionEntry(p(req.params.id), updates);
+
+      await storage.createAuditLog({
+        organizationId: orgId,
+        projectId: prev.projectId,
+        action: "update_emission_entry",
+        entityType: "emission_entry",
+        entityId: prev.id,
+        previousValue: prev,
+        newValue: updated,
+        userId: (req.user as any).id,
+        notes: `Updated emission factor on "${prev.description}". New totalCo2e: ${co2e_kg.toFixed(4)} kgCO2e`,
+      });
+
+      // Notify org admins if verification status changed
+      const previousStatus = prev.verificationStatus || "unverified";
+      if (newVerificationStatus && validVerificationStatuses.includes(newVerificationStatus) && previousStatus !== newVerificationStatus) {
+        await notifyVerificationStatusChange(orgId, prev, previousStatus, newVerificationStatus, getAppUrl(req));
+      }
+
+      res.json(updated);
+    } catch (err: any) {
+      if (err instanceof z.ZodError) return res.status(400).json(formatZodError(err));
+      res.status(400).json({ error: "server_error", message: err.message });
+    }
+  });
+
+  app.patch("/api/emission-entries/:id/verify", requireEditor, requireActiveSubscription, async (req, res) => {
+    try {
+      const orgId = getOrgId(req);
+      if (!orgId) return res.status(403).json({ message: "No organization" });
+      const entry = await storage.getEmissionEntry(p(req.params.id), orgId);
+      if (!entry) return res.status(404).json({ message: "Entry not found" });
+
+      const { verificationStatus } = req.body;
+      const validStatuses = ["unverified", "internal_review", "third_party_verified", "assured"];
+      if (!validStatuses.includes(verificationStatus)) {
+        return res.status(400).json({ message: "Invalid verification status" });
+      }
+
+      // Gate escalation on the automated double-check: an entry whose data fails
+      // the checks cannot be marked verified until the failures are resolved.
+      if (verificationStatus !== "unverified") {
+        const factor = entry.emissionFactorId
+          ? (await storage.getEmissionFactors(orgId)).find((f) => f.id === entry.emissionFactorId) ?? null
+          : null;
+        const docs = await storage.getDocumentsByProject(entry.projectId);
+        const evidenceCount = docs.filter((d) => d.entryId === entry.id).length;
+        const check = verifyEntry(entry, { factor, evidenceCount });
+        if (check.failed > 0) {
+          return res.status(422).json({
+            error: "double_check_failed",
+            message: "This entry can't be verified until it passes the data double-check.",
+            failingChecks: check.checks.filter((c) => c.status === "fail"),
+          });
+        }
+      }
+
+      const previousStatus = entry.verificationStatus || "unverified";
+      const updated = await storage.updateEmissionEntry(p(req.params.id), {
+        verificationStatus,
+        verifiedBy: (req.user as any).username,
+        verifiedAt: new Date(),
+      });
+
+      await storage.createAuditLog({
+        organizationId: orgId,
+        projectId: entry.projectId,
+        action: "update_verification_status",
+        entityType: "emission_entry",
+        entityId: entry.id,
+        previousValue: { verificationStatus: previousStatus },
+        newValue: { verificationStatus },
+        userId: (req.user as any).id,
+        notes: `Changed verification status of "${entry.description}" from "${previousStatus}" to "${verificationStatus}"`,
+      });
+
+      // Notify org admins if status actually changed
+      if (previousStatus !== verificationStatus) {
+        await notifyVerificationStatusChange(orgId, entry, previousStatus, verificationStatus, getAppUrl(req));
+      }
+
+      res.json(updated);
+    } catch (err: any) {
+      res.status(400).json({ message: err.message });
+    }
+  });
+  app.delete("/api/emission-entries/:id", requireEditor, requireActiveSubscription, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const entry = await storage.getEmissionEntry(p(req.params.id), orgId);
+    if (!entry) return res.status(404).json({ message: "Entry not found" });
+
+    await storage.deleteEmissionEntry(p(req.params.id));
+    await storage.createAuditLog({
+      organizationId: orgId,
+      projectId: entry.projectId,
+      action: "delete_emission_entry",
+      entityType: "emission_entry",
+      entityId: p(req.params.id),
+      previousValue: entry,
+      userId: (req.user as any).id,
+      notes: `Deleted emission entry: ${entry.description} (was ${(entry.totalCo2e || 0).toFixed(4)} kgCO2e)`,
+    });
+    res.status(204).send();
+  });
+
+  // --- Audit Logs ---
+  app.get("/api/audit-logs", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const logs = await storage.getAuditLogs(orgId);
+    res.json(logs);
+  });
+
+  app.get("/api/projects/:id/audit-logs", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const project = await storage.getProject(p(req.params.id), orgId);
+    if (!project) return res.status(403).json({ message: "Access denied" });
+    const logs = await storage.getAuditLogsByProject(p(req.params.id), orgId);
+    res.json(logs);
+  });
+
+  app.get("/api/audit-logs/export", requireAuth, requireEditor, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const logs = await storage.getAuditLogs(orgId);
+    const csv = generateAuditCSV(logs);
+    res.setHeader("Content-Type", "text/csv");
+    res.setHeader("Content-Disposition", "attachment; filename=audit_trail.csv");
+    res.send(csv);
+  });
+
+  // --- Reports / Export ---
+  app.get("/api/projects/:id/report", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const project = await storage.getProject(p(req.params.id), orgId);
+    if (!project) return res.status(403).json({ message: "Access denied" });
+    const entries = await storage.getEmissionEntriesByProject(p(req.params.id), orgId);
+    const factors = await storage.getEmissionFactors();
+
+    const csv = generateReportCSV(entries, factors, project);
+    await markReportDoneForUser((req.user as any).id);
+    res.setHeader("Content-Type", "text/csv");
+    res.setHeader("Content-Disposition", `attachment; filename=${encodeURIComponent(project.name)}_report.csv`);
+    res.send(csv);
+  });
+
+  app.get("/api/projects/:id/audit-report", requireAuth, requireEditor, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const project = await storage.getProject(p(req.params.id), orgId);
+    if (!project) return res.status(403).json({ message: "Access denied" });
+    const logs = await storage.getAuditLogsByProject(p(req.params.id), orgId);
+    const csv = generateAuditCSV(logs);
+    res.setHeader("Content-Type", "text/csv");
+    res.setHeader("Content-Disposition", "attachment; filename=audit_trail.csv");
+    res.send(csv);
+  });
+
+  app.get("/api/projects/:id/report/docx", requireAuth, async (req, res) => {
+    try {
+      const orgId = getOrgId(req);
+      if (!orgId) return res.status(403).json({ message: "No organization" });
+      const project = await storage.getProject(p(req.params.id), orgId);
+      if (!project) return res.status(403).json({ message: "Access denied" });
+
+      const [client, org, entries, factors, auditLogs, targets] = await Promise.all([
+        project.clientId ? storage.getClient(project.clientId, orgId) : Promise.resolve(null),
+        storage.getOrganization(orgId),
+        storage.getEmissionEntriesByProject(p(req.params.id), orgId),
+        storage.getEmissionFactors(),
+        storage.getAuditLogsByProject(p(req.params.id)),
+        storage.getReductionTargetsByProject(p(req.params.id)),
+      ]);
+
+      const scope1 = entries.filter(e => e.scope === 1);
+      const scope2 = entries.filter(e => e.scope === 2);
+      const scope3 = entries.filter(e => e.scope === 3);
+
+      const scope1Total = scope1.reduce((s, e) => s + (e.totalCo2e || 0), 0);
+      const scope2Total = scope2.reduce((s, e) => s + (e.totalCo2e || 0), 0);
+      const scope3Total = scope3.reduce((s, e) => s + (e.totalCo2e || 0), 0);
+      const grandTotal = scope1Total + scope2Total + scope3Total;
+
+      // Summarise emission factor sources used
+      const usedFactors = entries.map(e => historicalReportFactor(e, factors.find(f => f.id === e.emissionFactorId)));
+      const efSourceMap = new Map<string, { source: string; count: number; year: string | null; coverage: string }>();
+      usedFactors.forEach(f => {
+        const key = `${f.source}|${f.sourceYear}|${f.gwpSource}`;
+        if (!efSourceMap.has(key)) efSourceMap.set(key, { source: f.source, count: 0, year: f.sourceYear, coverage: f.category || "" });
+        efSourceMap.get(key)!.count++;
+      });
+
+      // Data quality breakdown
+      const total = entries.length || 1;
+      const measuredCount = entries.filter(e => ["measured", "calculated"].includes(e.dataQuality || "")).length;
+      const verifiedPct = Math.round((measuredCount / total) * 100);
+
+      // Primary reduction target
+      const primaryTarget = targets?.[0] || null;
+
+      const buffer = await generateGHGReport({
+        company: {
+          name: client?.name || "Unknown Company",
+          industry: client?.industry || undefined,
+          country: client?.country || undefined,
+          contactName: client?.contactName || undefined,
+          contactEmail: client?.contactEmail || undefined,
+        },
+        project: {
+          name: project.name,
+          reportingPeriodStart: project.reportingPeriodStart,
+          reportingPeriodEnd: project.reportingPeriodEnd,
+          baselineYear: project.baselineYear || undefined,
+          methodology: project.methodology || undefined,
+          inventoryBoundary: project.inventoryBoundary,
+        },
+        emissions: {
+          scope1: scope1.map(e => ({ scopeCategory: e.scopeCategory, totalCo2e: e.totalCo2e || 0, description: e.description })),
+          scope2: scope2.map(e => ({ scopeCategory: e.scopeCategory, totalCo2e: e.totalCo2e || 0, description: e.description })),
+          scope3: scope3.map(e => ({ scopeCategory: e.scopeCategory, totalCo2e: e.totalCo2e || 0, description: e.description })),
+        },
+        totals: { scope1Total, scope2Total, scope3Total, grandTotal },
+        scope2Method: scope2.some(e => historicalReportFactor(e, factors.find(f => f.id === e.emissionFactorId)).isMarketBased) ? "both" : "location",
+        emissionFactors: Array.from(efSourceMap.values()).map(s => ({ source: s.source, count: s.count, year: s.year || undefined, coverage: s.coverage })),
+        calculationRecords: entries.map(e => ({ description: e.description, basis: describeHistoricalBasis(e, factors.find(f => f.id === e.emissionFactorId)) })),
+        targets: primaryTarget ? {
+          targetYear: primaryTarget.targetYear ? Number(primaryTarget.targetYear) : undefined,
+          baselineYear: primaryTarget.baselineYear || undefined,
+          baselineEmissions: primaryTarget.baselineEmissions || undefined,
+          targetReductionPct: primaryTarget.targetReductionPct || undefined,
+          methodology: primaryTarget.methodology || undefined,
+        } : null,
+        auditLog: auditLogs.map(l => ({ timestamp: l.timestamp?.toString(), action: l.action, entityType: l.entityType, entityId: l.entityId || undefined, notes: l.notes || undefined })),
+        dataQuality: { verifiedPct, estimatedPct: 100 - verifiedPct },
+        reportTitle: project.reportTitle || undefined,
+        preparedBy: {
+          name: project.preparerName || org?.reportPreparer || org?.firmName || "Sustainability Consultant",
+          title: "Sustainability Consultant",
+          organization: org?.firmName || "Headwaters Carbon Accounting",
+          date: new Date().toISOString().split("T")[0],
+        },
+        logoImage: org?.logoUrl ? await logoStorage.read(orgId, org.logoUrl) : undefined,
+      });
+
+      await markReportDoneForUser((req.user as any).id);
+      const filename = `${project.name.replace(/[^a-z0-9]/gi, "_")}_GHG_Report.docx`;
+      res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+      res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+      res.send(buffer);
+
+      // Send notification email to requesting user if they have that pref enabled
+      try {
+        const requestingUser = req.user as any;
+        const user = await storage.getUser(requestingUser.id);
+        if (user) {
+          const prefs = user.notificationPreferences ?? { verificationStatusChange: true, reportGenerated: true };
+          if (prefs.reportGenerated) {
+            await sendReportGeneratedEmail(user.email || user.username, {
+              projectName: project.name,
+              projectId: project.id,
+              appUrl: getAppUrl(req),
+            });
+          }
+        }
+      } catch (emailErr) {
+        console.error("[Notify] Failed to send report generated email:", emailErr);
+      }
+    } catch (err) {
+      console.error("DOCX generation error:", err);
+      if (err instanceof LogoError) return res.status(err.status).json({ message: err.message });
+      res.status(500).json({ message: "Failed to generate report" });
+    }
+  });
+
+  app.get("/api/export-all", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const entries = await storage.getEmissionEntries(orgId);
+    const factors = await storage.getEmissionFactors();
+    const csv = generateReportCSV(entries, factors);
+    res.setHeader("Content-Type", "text/csv");
+    res.setHeader("Content-Disposition", "attachment; filename=all_emissions_report.csv");
+    res.send(csv);
+  });
+
+  // --- Documents ---
+  app.get("/api/documents", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const docs = await storage.getDocuments(orgId);
+    res.json(docs);
+  });
+
+  app.post("/api/documents", requireEditor, requireActiveSubscription, async (req, res) => {
+    try {
+      const orgId = getOrgId(req);
+      if (!orgId) return res.status(403).json({ message: "No organization" });
+      const projectOwned = await assertProjectOwnership(req.body.projectId, orgId);
+      if (!projectOwned) return res.status(403).json({ message: "Project not found in your organization" });
+      const parsed = insertDocumentSchema.parse(req.body);
+      const doc = await storage.createDocument(parsed);
+      await storage.createAuditLog({
+        organizationId: orgId,
+        projectId: doc.projectId || undefined,
+        action: "upload_document",
+        entityType: "document",
+        entityId: doc.id,
+        newValue: doc,
+        userId: (req.user as any).id,
+        notes: `Uploaded document: ${doc.name}`,
+      });
+      res.status(201).json(doc);
+    } catch (err: any) {
+      if (err instanceof z.ZodError) {
+        return res.status(400).json(formatZodError(err));
+      }
+      res.status(400).json({ message: err.message });
+    }
+  });
+
+  // --- Reduction Targets ---
+  app.get("/api/reduction-targets", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const targets = await storage.getReductionTargets(orgId);
+    res.json(targets);
+  });
+
+  app.get("/api/projects/:id/targets", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const project = await storage.getProject(p(req.params.id), orgId);
+    if (!project) return res.status(403).json({ message: "Access denied" });
+    const targets = await storage.getReductionTargetsByProject(p(req.params.id));
+    res.json(targets);
+  });
+
+  app.post("/api/reduction-targets", requireEditor, requireActiveSubscription, async (req, res) => {
+    try {
+      const orgId = getOrgId(req);
+      if (!orgId) return res.status(403).json({ message: "No organization" });
+      const projectOwned = await assertProjectOwnership(req.body.projectId, orgId);
+      if (!projectOwned) return res.status(403).json({ message: "Project not found in your organization" });
+      const parsed = insertReductionTargetSchema.parse(req.body);
+      const target = await storage.createReductionTarget(parsed);
+      await storage.createAuditLog({
+        organizationId: orgId,
+        projectId: target.projectId,
+        action: "create_reduction_target",
+        entityType: "reduction_target",
+        entityId: target.id,
+        newValue: target,
+        userId: (req.user as any).id,
+        notes: `Set reduction target: ${target.targetReductionPct}% by ${target.targetYear} from ${target.baselineYear} baseline`,
+      });
+      res.status(201).json(target);
+    } catch (err: any) {
+      if (err instanceof z.ZodError) {
+        return res.status(400).json(formatZodError(err));
+      }
+      res.status(400).json({ message: err.message });
+    }
+  });
+
+  app.delete("/api/reduction-targets/:id", requireEditor, requireActiveSubscription, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const target = await storage.getReductionTarget(p(req.params.id));
+    if (!target) return res.status(404).json({ message: "Reduction target not found" });
+    const projectOwned = await assertProjectOwnership(target.projectId, orgId);
+    if (!projectOwned) return res.status(403).json({ message: "Target not found in your organization" });
+    await storage.deleteReductionTarget(p(req.params.id));
+    res.status(204).send();
+  });
+
+  app.delete("/api/documents/:id", requireEditor, requireActiveSubscription, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const doc = await storage.getDocument(p(req.params.id));
+    if (!doc) return res.status(404).json({ message: "Document not found" });
+    const projectOwned = await assertProjectOwnership(doc.projectId, orgId);
+    if (!projectOwned) return res.status(403).json({ message: "Document not found in your organization" });
+    await storage.deleteDocument(p(req.params.id));
+    await storage.createAuditLog({
+      organizationId: orgId,
+      projectId: doc.projectId || undefined,
+      action: "delete_document",
+      entityType: "document",
+      entityId: p(req.params.id),
+      previousValue: doc,
+      userId: (req.user as any).id,
+      notes: `Deleted document: ${doc.name}`,
+    });
+    res.status(204).send();
+  });
+
+  // --- Billing ---
+
+  // Get publishable key (public)
+  app.get("/api/billing/publishable-key", async (_req, res) => {
+    if (isBetaMode()) return res.status(409).json({ message: "Billing is disabled during the free beta." });
+    try {
+      const key = await getStripePublishableKey();
+      res.json({ publishableKey: key });
+    } catch (err: any) {
+      res.status(503).json({ message: "Stripe not configured" });
+    }
+  });
+
+  // Get available plans from Stripe. Results are cached in-memory for
+  // PLANS_CACHE_TTL_MS (default 5 min) to keep the pricing page fast and
+  // reduce Stripe API round-trips. The cache is cleared on server restart.
+  app.get("/api/billing/plans", async (_req, res) => {
+    if (isBetaMode()) return res.json({ plans: [], betaMode: true });
+    try {
+      const now = Date.now();
+      if (plansCacheData && now - plansCacheTimestamp < PLANS_CACHE_TTL_MS) {
+        return res.json({ plans: plansCacheData });
+      }
+
+      const stripe = await getUncachableStripeClient();
+
+      // Fetch all active products (list is immediately consistent, unlike search).
+      // Paginate to handle accounts with more than 100 products.
+      let productsPage = await stripe.products.list({ active: true, limit: 100 });
+      const products = [...productsPage.data];
+      while (productsPage.has_more) {
+        productsPage = await stripe.products.list({
+          active: true, limit: 100,
+          starting_after: productsPage.data[productsPage.data.length - 1].id,
+        });
+        products.push(...productsPage.data);
+      }
+
+      const plans: BillingPlan[] = await Promise.all(
+        products.map(async (product) => {
+          const pricesPage = await stripe.prices.list({
+            product: product.id,
+            active: true,
+            limit: 10,
+          });
+          return {
+            id: product.id,
+            name: product.name,
+            description: product.description ?? null,
+            metadata: (product.metadata as Record<string, unknown>) ?? null,
+            prices: pricesPage.data.map((pr) => ({
+              id: pr.id,
+              unit_amount: pr.unit_amount,
+              currency: pr.currency,
+              recurring: pr.recurring
+                ? {
+                    interval: pr.recurring.interval as "month" | "year" | "week" | "day",
+                    interval_count: pr.recurring.interval_count,
+                  }
+                : null,
+            })),
+          };
+        })
+      );
+
+      plansCacheData = plans;
+      plansCacheTimestamp = Date.now();
+
+      res.json({ plans });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error("[Billing] Plans error:", message);
+      res.json({ plans: [] });
+    }
+  });
+
+  // Get current subscription for the org
+  app.get("/api/billing/subscription", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(400).json({ message: "No organization" });
+    const org = await storage.getOrganization(orgId);
+    if (!org) return res.status(404).json({ message: "Organization not found" });
+
+    let subscriptionDetails: SubscriptionRow | null = null;
+    if (org.stripeSubscriptionId && !isBetaMode()) {
+      try {
+        const result = (await db.execute(sql`
+          SELECT * FROM stripe.subscriptions WHERE id = ${org.stripeSubscriptionId}
+        `)) as unknown as StripeQueryResult<SubscriptionRow>;
+        subscriptionDetails = result.rows?.[0] ?? null;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        console.warn("[Billing] Subscription lookup failed:", message);
+      }
+    }
+
+    const planTier = effectivePlanTier(org.planTier);
+    const planLimits = PLAN_LIMITS[planTier];
+
+    const [orgMembers, customFactorCount] = await Promise.all([
+      storage.getOrgMembers(orgId),
+      storage.getCustomEmissionFactorCount(orgId),
+    ]);
+
+    res.json({
+      planTier,
+      betaAccess: isBetaMode(),
+      subscriptionStatus: org.subscriptionStatus ?? "inactive",
+      stripeCustomerId: org.stripeCustomerId,
+      stripeSubscriptionId: org.stripeSubscriptionId,
+      clientsCreatedTotal: org.clientsCreatedTotal ?? 0,
+      subscription: subscriptionDetails,
+      usage: {
+        seatCount: orgMembers.length,
+        customFactorCount,
+        hasLogo: !!org.logoUrl,
+      },
+      limits: {
+        // Infinity is not JSON-serializable; use null to mean "unlimited"
+        maxTeamSeats: isFinite(planLimits.maxTeamSeats) ? planLimits.maxTeamSeats : null,
+        maxCustomFactors: isFinite(planLimits.maxCustomFactors) ? planLimits.maxCustomFactors : null,
+        allowBranding: planLimits.allowBranding,
+      },
+    });
+  });
+
+  // Create Stripe checkout session
+  app.post("/api/billing/create-checkout-session", requireAuth, requireAdmin, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(400).json({ message: "No organization" });
+    const { priceId } = req.body;
+    if (!priceId) return res.status(400).json({ message: "priceId is required" });
+
+    try {
+      const stripe = await getUncachableStripeClient();
+      const org = await storage.getOrganization(orgId);
+      if (!org) return res.status(404).json({ message: "Organization not found" });
+
+      let customerId = org.stripeCustomerId;
+      if (!customerId) {
+        const customer = await stripe.customers.create({
+          name: org.name,
+          metadata: { organizationId: orgId },
+        });
+        customerId = customer.id;
+        await storage.updateOrganizationStripe(orgId, { stripeCustomerId: customerId });
+      }
+
+      const baseUrl = getTrustedBaseUrl(req);
+      const session = await stripe.checkout.sessions.create({
+        customer: customerId,
+        payment_method_types: ["card"],
+        line_items: [{ price: priceId, quantity: 1 }],
+        mode: "subscription",
+        subscription_data: { trial_period_days: 7 },
+        payment_method_collection: "always",
+        success_url: `${baseUrl}/settings/billing?success=1`,
+        cancel_url: `${baseUrl}/pricing?canceled=1`,
+        metadata: { organizationId: orgId },
+      });
+
+      res.json({ url: session.url });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error("[Billing] Checkout error:", message);
+      res.status(500).json({ message });
+    }
+  });
+
+  // Create Stripe customer portal session
+  app.post("/api/billing/create-portal-session", requireAuth, requireAdmin, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(400).json({ message: "No organization" });
+
+    try {
+      const org = await storage.getOrganization(orgId);
+      if (!org?.stripeCustomerId) {
+        return res.status(400).json({ message: "No Stripe customer found. Please subscribe first." });
+      }
+
+      const stripe = await getUncachableStripeClient();
+      const baseUrl = getTrustedBaseUrl(req);
+      const portalSession = await stripe.billingPortal.sessions.create({
+        customer: org.stripeCustomerId,
+        return_url: `${baseUrl}/settings/billing`,
+      });
+
+      res.json({ url: portalSession.url });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error("[Billing] Portal error:", message);
+      res.status(500).json({ message });
+    }
+  });
+
+  // --- Global error handler ---
+  // Must be last middleware (4-arg signature) to catch all unhandled errors
+  app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
+    console.error("[Global Error Handler]", err?.message ?? err);
+
+    if (err instanceof z.ZodError) {
+      return res.status(400).json(formatZodError(err));
+    }
+
+    // Multer errors
+    if (err?.code === "LIMIT_FILE_SIZE") {
+      return res.status(400).json({ message: "File too large. Maximum size is 20MB." });
+    }
+
+    const status = err?.status ?? err?.statusCode ?? 500;
+    const message = status < 500
+      ? (err?.message ?? "Bad request")
+      : "An unexpected error occurred. Please try again.";
+
+    res.status(status).json({ error: "server_error", message });
+  });
+
+  return httpServer;
+}
+
+function escapeCSV(val: any): string {
+  if (val === null || val === undefined) return "";
+  const str = String(val);
+  if (str.includes(",") || str.includes('"') || str.includes("\n") || str.includes("\r")) {
+    return '"' + str.replace(/"/g, '""') + '"';
+  }
+  return str;
+}
+
+function generateReportCSV(entries: any[], factors: EmissionFactor[], project?: any): string {
+  const headers = [
+    "Entry ID",
+    "Project",
+    "Scope",
+    "Category",
+    "Description",
+    "Activity Data",
+    "Unit",
+    "Emission Factor ID",
+    "Emission Factor Value (kgCO2e/unit)",
+    "Emission Factor Source",
+    "Emission Factor Year",
+    "Emission Factor Methodology",
+    "Market/Location Based",
+    "GWP Source",
+    "CO2 (kg)",
+    "CH4 (kgCO2e)",
+    "N2O (kgCO2e)",
+    "Total CO2e (kg)",
+    "Calculation Method (full trace)",
+    "Data Quality Tier",
+    "Verification Status",
+    "Methodology Reference",
+    "% Split",
+    "Split Notes",
+    "Cost",
+    "Currency",
+    "Evidence Reference",
+    "Uncertainty %",
+    "Notes",
+    "Created At",
+    "Updated At",
+    "Historical Basis",
+    "Original Factor Version",
+    "Factor Geography",
+    "Applied Factor Unit",
+    "Historical Snapshot (JSON)",
+    "Reporting Boundary and Exclusions (management assessment)",
+  ];
+
+  let csv = headers.map(h => escapeCSV(h)).join(",") + "\n";
+
+  for (const e of entries) {
+    const ef = historicalReportFactor(e, factors.find((f) => f.id === e.emissionFactorId));
+    const applied = resolveAppliedFactor(e, factors.find((f) => f.id === e.emissionFactorId));
+    const row = [
+      e.id,
+      project?.name || e.projectId,
+      `Scope ${e.scope}`,
+      e.scopeCategory,
+      e.description || "",
+      e.activityData,
+      e.activityUnit,
+      e.emissionFactorId || (e.customEmissionFactor ? "CUSTOM" : ""),
+      applied.kind === "direct" ? "" : applied.value ?? "",
+      ef ? `${ef.source}` : (e.customFactorSource || "Custom"),
+      ef ? (ef.sourceYear || "") : "",
+      ef ? (ef.methodology || "") : (e.customFactorSource || ""),
+      ef ? (ef.isMarketBased ? "Market-based" : "Location-based") : "",
+      e.factorSnapshot?.gwp || e.gwpSource || "Not recorded",
+      (e.co2Emissions || 0).toFixed(6),
+      (e.ch4Emissions || 0).toFixed(6),
+      (e.n2oEmissions || 0).toFixed(6),
+      (e.totalCo2e || 0).toFixed(6),
+      e.calculationMethod || "",
+      e.dataQuality || "measured",
+      e.verificationStatus || "unverified",
+      e.methodologyReference || "",
+      e.percentageSplit || 100,
+      e.splitNotes || "",
+      e.cost || "",
+      e.costCurrency || "",
+      e.evidenceReference || "",
+      e.uncertaintyPct || "",
+      e.notes || "",
+      e.createdAt || "",
+      e.updatedAt || "",
+      applied.basis,
+      e.factorSnapshot?.factorVersion || "Not recorded",
+      applied.geography,
+      applied.unit || "",
+      e.factorSnapshot ? JSON.stringify(e.factorSnapshot) : "Legacy record: no structured historical snapshot",
+      project ? boundaryReportLines(project.inventoryBoundary).join("\n") : "See project report for reporting-boundary decisions",
+    ];
+    csv += row.map(v => escapeCSV(v)).join(",") + "\n";
+  }
+
+  return csv;
+}
+
+function generateAuditCSV(logs: any[]): string {
+  const headers = [
+    "Audit ID",
+    "Timestamp (UTC)",
+    "Action",
+    "Entity Type",
+    "Entity ID",
+    "Project ID",
+    "User ID",
+    "IP Address",
+    "Previous Value (JSON)",
+    "New Value (JSON)",
+    "Notes",
+  ];
+  let csv = headers.map(h => escapeCSV(h)).join(",") + "\n";
+
+  for (const l of logs) {
+    const row = [
+      l.id || "",
+      l.timestamp || "",
+      l.action,
+      l.entityType,
+      l.entityId || "",
+      l.projectId || "",
+      l.userId || "",
+      l.ipAddress || "",
+      l.previousValue ? JSON.stringify(l.previousValue) : "",
+      l.newValue ? JSON.stringify(l.newValue) : "",
+      l.notes || "",
+    ];
+    csv += row.map(v => escapeCSV(v)).join(",") + "\n";
+  }
+
+  return csv;
+}

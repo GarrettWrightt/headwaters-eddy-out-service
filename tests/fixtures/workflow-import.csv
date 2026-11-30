@@ -1,0 +1,2 @@
+Description,Scope,ScopeCategory,ActivityData,ActivityUnit,CustomEmissionFactor,CustomFactorSource,DataQuality,EvidenceReference
+Workflow electricity,2,purchased_electricity,100,kWh,0.4,Documented test supplier factor,measured,Workflow test invoice

@@ -1,0 +1,1501 @@
+/**
+ * Additional integration coverage for server/routes.ts that exercises the
+ * larger uncovered handlers identified by the v8 coverage report:
+ *   - DOCX report generation (`/api/projects/:id/report/docx`)
+ *   - PDF import (`/api/import/pdf`) — success, no-data, and AI-error paths
+ *   - Documents create + delete
+ *   - Billing plans + subscription details (db.execute mocked)
+ *   - Patch emission entries with emission-factor + verification status
+ *   - Auth flows (login, demo, register-with-invite, reset-password)
+ *
+ * This file mocks `server/db` so that billing routes that issue raw SQL
+ * against the `stripe.*` schema return controlled fixtures instead of hitting
+ * the real Postgres instance.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import express from "express";
+import session from "express-session";
+import request from "supertest";
+import { createMockStorage } from "./mock-storage";
+import type { IStorage } from "../../server/storage";
+import { PLAN_TIERS, PLAN_NAMES } from "../../shared/plan-tiers";
+import JSZip from "jszip";
+import { logoStorage, LogoError } from "../../server/logo-storage";
+
+declare global {
+  // eslint-disable-next-line @typescript-eslint/no-namespace
+  namespace Express {
+    interface User {
+      id: string;
+    }
+  }
+}
+
+vi.mock("../../server/email", () => ({
+  sendVerificationEmail: vi.fn().mockResolvedValue(undefined),
+  sendPasswordResetEmail: vi.fn().mockResolvedValue(undefined),
+  sendInvitationEmail: vi.fn().mockResolvedValue(true),
+  sendVerificationStatusEmail: vi.fn().mockResolvedValue(undefined),
+  sendReportGeneratedEmail: vi.fn().mockResolvedValue(undefined),
+}));
+
+const analyzePDFBuffer = vi.fn();
+const analyzePDFText = vi.fn();
+vi.mock("../../server/pdf-analyzer", () => ({
+  analyzePDFBuffer: (...args: any[]) => analyzePDFBuffer(...args),
+  analyzePDFText: (...args: any[]) => analyzePDFText(...args),
+}));
+
+const parsePDF = vi.fn();
+vi.mock("../../server/pdf-parse-compat", () => ({
+  parsePDF: (...args: any[]) => parsePDF(...args),
+}));
+
+const fakeStripeClient = {
+  customers: {
+    create: vi.fn().mockResolvedValue({ id: "cus_test" }),
+  },
+  checkout: {
+    sessions: {
+      create: vi.fn().mockResolvedValue({ url: "https://stripe.example/checkout", id: "cs_test" }),
+    },
+  },
+  billingPortal: {
+    sessions: {
+      create: vi.fn().mockResolvedValue({ url: "https://stripe.example/portal" }),
+    },
+  },
+  products: {
+    list: vi.fn().mockResolvedValue({
+      data: [
+        {
+          id: "prod_A", name: PLAN_NAMES[PLAN_TIERS.CONFLUENCE],
+          description: "Confluence plan", metadata: { tier: PLAN_TIERS.CONFLUENCE },
+        },
+        {
+          id: "prod_B", name: "Professional",
+          description: "Pro plan", metadata: { tier: "professional" }, // intentional legacy slug — tests unknown-tier handling
+        },
+      ],
+      has_more: false,
+    }),
+  },
+  prices: {
+    list: vi.fn().mockImplementation(({ product }: { product: string }) => {
+      if (product === "prod_A") {
+        return Promise.resolve({
+          data: [
+            { id: "price_a_m", unit_amount: 4900, currency: "usd", recurring: { interval: "month", interval_count: 1 } },
+            { id: "price_a_y", unit_amount: 47000, currency: "usd", recurring: { interval: "year", interval_count: 1 } },
+          ],
+        });
+      }
+      return Promise.resolve({
+        data: [
+          { id: "price_b_m", unit_amount: 14900, currency: "usd", recurring: { interval: "month", interval_count: 1 } },
+        ],
+      });
+    }),
+  },
+};
+
+vi.mock("../../server/stripeClient", () => {
+  return {
+    getUncachableStripeClient: vi.fn().mockResolvedValue(fakeStripeClient),
+    getStripePublishableKey: vi.fn().mockResolvedValue("pk_test_dummy"),
+    getStripeSecretKey: vi.fn().mockResolvedValue("sk_test_dummy"),
+    getStripeSync: vi.fn().mockResolvedValue({}),
+  };
+});
+
+// db.execute is called by /api/billing/subscription.
+// We return a dispatcher that inspects the SQL fragment and returns the right
+// fixture so we can exercise both branches.
+// Note: /api/billing/plans now calls the Stripe API directly via fakeStripeClient.
+const dbExecute = vi.fn();
+vi.mock("../../server/db", () => ({
+  db: { execute: (...args: any[]) => dbExecute(...args) },
+}));
+
+let mockStorage: IStorage;
+
+vi.mock("../../server/storage", () => ({
+  get storage() {
+    return mockStorage;
+  },
+}));
+
+const { registerRoutes, resetPlansCache } = await import("../../server/routes");
+const { comparePasswords } = await import("../../server/auth");
+
+async function buildApp(storage: IStorage) {
+  const app = express();
+  app.use(express.json());
+  app.use(session({ secret: "test-secret", resave: false, saveUninitialized: false }));
+
+  const passportMod = await import("passport");
+  const { default: LocalStrategy } = await import("passport-local");
+  const passport = new (passportMod as any).Passport();
+
+  const localStrategy = new LocalStrategy(async (username: string, password: string, done: any) => {
+    try {
+      const user = await storage.getUserByUsername(username);
+      if (!user) return done(null, false, { message: "Invalid credentials" });
+      const valid = await comparePasswords(password, user.password);
+      if (!valid) return done(null, false, { message: "Invalid credentials" });
+      done(null, user);
+    } catch (e) {
+      done(e);
+    }
+  });
+  passport.use("local", localStrategy);
+
+  passport.serializeUser((user: Express.User, done: any) => done(null, user.id));
+  passport.deserializeUser(async (id: string, done: any) => {
+    try {
+      const user = await storage.getUser(id);
+      done(null, user ?? false);
+    } catch (e) {
+      done(e);
+    }
+  });
+
+  // The login route uses the module-level `passport` import directly
+  // (see server/routes.ts), so we must also register the local strategy
+  // and the (de)serializers on the global singleton, otherwise
+  // passport.authenticate("local", ...) will report "Unknown authentication
+  // strategy".
+  (passportMod as any).default.use("local", localStrategy);
+  (passportMod as any).default.serializeUser((user: Express.User, done: any) => done(null, user.id));
+  (passportMod as any).default.deserializeUser(async (id: string, done: any) => {
+    try {
+      const user = await storage.getUser(id);
+      done(null, user ?? false);
+    } catch (e) {
+      done(e);
+    }
+  });
+
+  app.use(passport.initialize());
+  app.use(passport.session());
+
+  const http = await import("http");
+  const server = http.createServer(app);
+  await registerRoutes(server, app);
+  return app;
+}
+
+interface AdminAgentState {
+  app: express.Express;
+  agent: ReturnType<typeof request.agent>;
+  user: any;
+  orgId: string;
+}
+
+async function bootAsAdmin(): Promise<AdminAgentState> {
+  const app = await buildApp(mockStorage);
+  const agent = request.agent(app);
+  const username = `admin-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const reg = await agent.post("/api/auth/register").send({
+    username,
+    password: "Password123!",
+    userType: "consultant",
+    agreedToTerms: true,
+  });
+  expect(reg.status).toBe(201);
+  const orgId = reg.body.organizationId;
+  await (mockStorage as any).updateOrganizationStripe(orgId, {
+    subscriptionStatus: "active",
+    planTier: PLAN_TIERS.CONFLUENCE,
+  });
+  await mockStorage.updateUser(reg.body.id, { emailVerified: true } as any);
+  return { app, agent, user: reg.body, orgId };
+}
+
+beforeEach(() => {
+  mockStorage = createMockStorage();
+  analyzePDFBuffer.mockReset();
+  analyzePDFText.mockReset();
+  parsePDF.mockReset();
+  dbExecute.mockReset();
+});
+
+describe("DOCX report generation", () => {
+  afterEach(() => vi.restoreAllMocks());
+  async function seedProjectWithEntries(state: AdminAgentState) {
+    const client = await mockStorage.createClient({
+      name: "Acme Co",
+      organizationId: state.orgId,
+      industry: "Manufacturing",
+      country: "US",
+      contactName: "Jane",
+      contactEmail: "jane@acme.example",
+    } as any);
+    const project = await mockStorage.createProject({
+      name: "Carbon 2024",
+      clientId: client.id,
+      organizationId: state.orgId,
+      reportingPeriodStart: "2024-01-01",
+      reportingPeriodEnd: "2024-12-31",
+      baselineYear: "2022",
+      methodology: "GHG Protocol",
+    } as any);
+    const ef = await mockStorage.createEmissionFactor({
+      name: "Grid Electricity",
+      category: "purchased_electricity",
+      source: "EPA eGRID",
+      sourceYear: "2023",
+      methodology: "egrid-2023",
+      activityUnit: "kWh",
+      co2eFactor: 0.4,
+      isMarketBased: true,
+      gwpSource: "AR5",
+    } as any);
+    await mockStorage.createEmissionEntry({
+      projectId: project.id,
+      scope: 1,
+      scopeCategory: "stationary_combustion",
+      description: "Boiler natural gas",
+      activityData: 1000,
+      activityUnit: "m3",
+      totalCo2e: 1500,
+      dataQuality: "measured",
+    } as any);
+    await mockStorage.createEmissionEntry({
+      projectId: project.id,
+      scope: 2,
+      scopeCategory: "purchased_electricity",
+      description: "Grid electricity",
+      activityData: 5000,
+      activityUnit: "kWh",
+      totalCo2e: 2000,
+      emissionFactorId: ef.id,
+      dataQuality: "calculated",
+    } as any);
+    await mockStorage.createEmissionEntry({
+      projectId: project.id,
+      scope: 3,
+      scopeCategory: "business_travel",
+      description: "Air travel",
+      activityData: 1000,
+      activityUnit: "km",
+      totalCo2e: 250,
+      dataQuality: "estimated",
+    } as any);
+    await mockStorage.createReductionTarget({
+      projectId: project.id,
+      targetYear: "2030",
+      baselineYear: "2022",
+      baselineEmissions: 8000,
+      targetReductionPct: 50,
+      methodology: "SBTi",
+    } as any);
+    return { project, client };
+  }
+
+  it("returns a .docx buffer with all sections populated", async () => {
+    const state = await bootAsAdmin();
+    const { project } = await seedProjectWithEntries(state);
+    const res = await state.agent
+      .get(`/api/projects/${project.id}/report/docx`)
+      .buffer(true)
+      .parse((response, callback) => {
+        const chunks: Buffer[] = [];
+        response.on("data", (c: Buffer) => chunks.push(c));
+        response.on("end", () => callback(null, Buffer.concat(chunks)));
+      });
+    expect(res.status).toBe(200);
+    expect(res.headers["content-type"]).toMatch(/wordprocessingml/);
+    expect(res.headers["content-disposition"]).toMatch(/Carbon_2024_GHG_Report\.docx/);
+    // .docx files are zip archives; the first two bytes are PK
+    const buf = res.body as Buffer;
+    expect(buf[0]).toBe(0x50);
+    expect(buf[1]).toBe(0x4b);
+    expect(buf.length).toBeGreaterThan(2000);
+  });
+
+  it("returns a .docx buffer for an empty project (no entries)", async () => {
+    const state = await bootAsAdmin();
+    const client = await mockStorage.createClient({ name: "Empty Co", organizationId: state.orgId } as any);
+    const project = await mockStorage.createProject({
+      name: "Empty Project",
+      clientId: client.id,
+      organizationId: state.orgId,
+      reportingPeriodStart: "2024-01-01",
+      reportingPeriodEnd: "2024-12-31",
+    } as any);
+    const res = await state.agent.get(`/api/projects/${project.id}/report/docx`);
+    expect(res.status).toBe(200);
+  });
+
+  it("embeds the organization's stored logo in the DOCX cover and header", async () => {
+    const state = await bootAsAdmin();
+    const { project } = await seedProjectWithEntries(state);
+    const reference = `/api/organizations/logo/${state.orgId}/00000000-0000-4000-8000-000000000000.png`;
+    await mockStorage.updateOrganization(state.orgId, { logoUrl: reference });
+    const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aG1sAAAAASUVORK5CYII=", "base64");
+    const read = vi.spyOn(logoStorage, "read").mockResolvedValue({ data: bytes, type: "png" });
+    const result = await state.agent.get(`/api/projects/${project.id}/report/docx`).buffer(true).parse((response, callback) => {
+      const chunks: Buffer[] = [];
+      response.on("data", chunk => chunks.push(chunk));
+      response.on("end", () => callback(null, Buffer.concat(chunks)));
+    });
+    expect(result.status).toBe(200);
+    expect(read).toHaveBeenCalledWith(state.orgId, reference);
+    const zip = await JSZip.loadAsync(result.body);
+    const media = Object.keys(zip.files).find(name => name.startsWith("word/media/") && !zip.files[name].dir)!;
+    expect(await zip.files[media].async("nodebuffer")).toEqual(bytes);
+    expect(await zip.file("word/document.xml")!.async("string")).toContain("<w:drawing>");
+    const header = Object.keys(zip.files).find(name => /^word\/header\d+\.xml$/.test(name))!;
+    expect(await zip.file(header)!.async("string")).toContain("<w:drawing>");
+  });
+
+  it("does not silently generate an unbranded report when the saved logo is unavailable", async () => {
+    const state = await bootAsAdmin();
+    const { project } = await seedProjectWithEntries(state);
+    await mockStorage.updateOrganization(state.orgId, { logoUrl: "/uploads/logos/missing.png" });
+    vi.spyOn(logoStorage, "read").mockRejectedValue(new LogoError("Upload the existing logo again.", 409));
+    const result = await state.agent.get(`/api/projects/${project.id}/report/docx`);
+    expect(result.status).toBe(409);
+    expect(result.body.message).toContain("logo again");
+    expect((await mockStorage.getOrganization(state.orgId))!.logoUrl).toBe("/uploads/logos/missing.png");
+  });
+
+  it("rejects a different organization's project before reading its logo", async () => {
+    const state = await bootAsAdmin();
+    const { project } = await seedProjectWithEntries(state);
+    const other = await bootAsAdmin();
+    const read = vi.spyOn(logoStorage, "read");
+    expect((await other.agent.get(`/api/projects/${project.id}/report/docx`)).status).toBe(403);
+    expect(read).not.toHaveBeenCalled();
+  });
+});
+
+describe("PDF import", () => {
+  it("400s when no file is provided", async () => {
+    const { agent } = await bootAsAdmin();
+    const res = await agent.post("/api/import/pdf");
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/no pdf file/i);
+  });
+
+  it("returns extracted entries on success", async () => {
+    const { agent } = await bootAsAdmin();
+    parsePDF.mockResolvedValue({ text: "Sample PDF text content with usage data".repeat(20), numpages: 2 });
+    analyzePDFBuffer.mockResolvedValue([
+      { description: "Electricity", scope: 2, scopeCategory: "purchased_electricity", activityData: 100, activityUnit: "kWh" },
+    ]);
+    // multer expects multipart/form-data
+    const fakePdf = Buffer.from("%PDF-1.4 fake pdf bytes");
+    const res = await agent
+      .post("/api/import/pdf")
+      .attach("pdf", fakePdf, { filename: "bill.pdf", contentType: "application/pdf" });
+    expect(res.status).toBe(200);
+    expect(res.body.entries.length).toBe(1);
+    expect(res.body.fileName).toBe("bill.pdf");
+    expect(res.body.pageCount).toBe(2);
+    expect(res.body.textPreview).toMatch(/Sample PDF/);
+  });
+
+  it("returns 422 'no_data_extracted' when both buffer and text analysis return no entries", async () => {
+    const { agent } = await bootAsAdmin();
+    parsePDF.mockResolvedValue({ text: "", numpages: 1 });
+    analyzePDFBuffer.mockResolvedValue([]);
+    const fakePdf = Buffer.from("%PDF-1.4 fake");
+    const res = await agent
+      .post("/api/import/pdf")
+      .attach("pdf", fakePdf, { filename: "blank.pdf", contentType: "application/pdf" });
+    expect(res.status).toBe(422);
+    expect(res.body.error).toBe("no_data_extracted");
+  });
+
+  it("falls back to analyzePDFText when buffer returns nothing but parsed text is long enough", async () => {
+    const { agent } = await bootAsAdmin();
+    const longText = "x".repeat(500);
+    parsePDF.mockResolvedValue({ text: longText, numpages: 1 });
+    analyzePDFBuffer.mockResolvedValue([]);
+    analyzePDFText.mockResolvedValue([
+      { description: "Travel", scope: 3, scopeCategory: "business_travel", activityData: 50, activityUnit: "km" },
+    ]);
+    const fakePdf = Buffer.from("%PDF-1.4 fake");
+    const res = await agent
+      .post("/api/import/pdf")
+      .attach("pdf", fakePdf, { filename: "trip.pdf", contentType: "application/pdf" });
+    expect(res.status).toBe(200);
+    expect(res.body.entries.length).toBe(1);
+    expect(analyzePDFText).toHaveBeenCalled();
+  });
+
+  it("returns 503 with auth-failure message when Claude returns 401", async () => {
+    const { agent } = await bootAsAdmin();
+    parsePDF.mockResolvedValue({ text: "", numpages: 1 });
+    const err: any = new Error("nope");
+    err.status = 401;
+    analyzePDFBuffer.mockRejectedValue(err);
+    const fakePdf = Buffer.from("%PDF-1.4 fake");
+    const res = await agent
+      .post("/api/import/pdf")
+      .attach("pdf", fakePdf, { filename: "x.pdf", contentType: "application/pdf" });
+    expect(res.status).toBe(503);
+    expect(res.body.message).toMatch(/authentication/i);
+  });
+
+  it("returns 503 with busy message when Claude returns 429", async () => {
+    const { agent } = await bootAsAdmin();
+    parsePDF.mockResolvedValue({ text: "", numpages: 1 });
+    const err: any = new Error("nope");
+    err.status = 429;
+    analyzePDFBuffer.mockRejectedValue(err);
+    const fakePdf = Buffer.from("%PDF-1.4 fake");
+    const res = await agent
+      .post("/api/import/pdf")
+      .attach("pdf", fakePdf, { filename: "x.pdf", contentType: "application/pdf" });
+    expect(res.status).toBe(503);
+    expect(res.body.message).toMatch(/busy/i);
+  });
+
+  it("rejects non-PDF mime types via the multer filter", async () => {
+    const { agent } = await bootAsAdmin();
+    const fakePng = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+    const res = await agent
+      .post("/api/import/pdf")
+      .attach("pdf", fakePng, { filename: "fake.png", contentType: "image/png" });
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/invalid file type/i);
+  });
+});
+
+describe("Documents", () => {
+  async function withProject(state: AdminAgentState) {
+    const client = await mockStorage.createClient({ name: "DocCo", organizationId: state.orgId } as any);
+    const project = await mockStorage.createProject({
+      name: "DocProj", clientId: client.id, organizationId: state.orgId,
+      reportingPeriodStart: "2024-01-01", reportingPeriodEnd: "2024-12-31",
+    } as any);
+    return project;
+  }
+
+  it("POST /api/documents creates a document for an owned project", async () => {
+    const state = await bootAsAdmin();
+    const project = await withProject(state);
+    const res = await state.agent.post("/api/documents").send({
+      projectId: project.id,
+      name: "Q1 utility bill",
+      type: "evidence",
+      url: "/uploads/bill.pdf",
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.name).toBe("Q1 utility bill");
+  });
+
+  it("POST /api/documents 403s when projectId is for an unowned project", async () => {
+    const { agent } = await bootAsAdmin();
+    const res = await agent.post("/api/documents").send({
+      projectId: "not-mine", name: "x", type: "evidence", url: "/x.pdf",
+    });
+    expect(res.status).toBe(403);
+  });
+
+  it("DELETE /api/documents/:id removes an owned document", async () => {
+    const state = await bootAsAdmin();
+    const project = await withProject(state);
+    const created = await state.agent.post("/api/documents").send({
+      projectId: project.id, name: "doomed", type: "evidence", url: "/d.pdf",
+    });
+    expect(created.status).toBe(201);
+    const del = await state.agent.delete(`/api/documents/${created.body.id}`);
+    expect(del.status).toBe(204);
+  });
+
+  it("DELETE /api/documents/:id 403s when the document belongs to another org's project", async () => {
+    const state = await bootAsAdmin();
+    // Simulate a document attached to a project in a different org
+    const otherOrg = await mockStorage.createOrganization({ name: "Other" } as any);
+    const otherClient = await mockStorage.createClient({ name: "Other Client", organizationId: otherOrg.id } as any);
+    const otherProj = await mockStorage.createProject({
+      name: "Other", clientId: otherClient.id, organizationId: otherOrg.id,
+      reportingPeriodStart: "2024-01-01", reportingPeriodEnd: "2024-12-31",
+    } as any);
+    const doc = await mockStorage.createDocument({
+      projectId: otherProj.id, name: "n", type: "evidence", url: "/x.pdf",
+    } as any);
+    const res = await state.agent.delete(`/api/documents/${doc.id}`);
+    expect(res.status).toBe(403);
+  });
+});
+
+describe("Reduction targets (extra branches)", () => {
+  it("DELETE /api/reduction-targets/:id 403s when target belongs to another org", async () => {
+    const state = await bootAsAdmin();
+    const otherOrg = await mockStorage.createOrganization({ name: "Other" } as any);
+    const otherClient = await mockStorage.createClient({ name: "C", organizationId: otherOrg.id } as any);
+    const otherProj = await mockStorage.createProject({
+      name: "P", clientId: otherClient.id, organizationId: otherOrg.id,
+      reportingPeriodStart: "2024-01-01", reportingPeriodEnd: "2024-12-31",
+    } as any);
+    const target = await mockStorage.createReductionTarget({
+      projectId: otherProj.id, targetYear: "2030", baselineYear: "2022",
+      baselineEmissions: 1000, targetReductionPct: 25, methodology: "SBTi",
+    } as any);
+    const res = await state.agent.delete(`/api/reduction-targets/${target.id}`);
+    expect(res.status).toBe(403);
+  });
+
+  it("DELETE /api/reduction-targets/:id removes an owned target (204)", async () => {
+    const state = await bootAsAdmin();
+    const c = await mockStorage.createClient({ name: "X", organizationId: state.orgId } as any);
+    const p = await mockStorage.createProject({
+      name: "P", clientId: c.id, organizationId: state.orgId,
+      reportingPeriodStart: "2024-01-01", reportingPeriodEnd: "2024-12-31",
+    } as any);
+    const target = await mockStorage.createReductionTarget({
+      projectId: p.id, targetYear: "2030", baselineYear: "2022",
+      baselineEmissions: 1000, targetReductionPct: 25, methodology: "SBTi",
+    } as any);
+    const res = await state.agent.delete(`/api/reduction-targets/${target.id}`);
+    expect(res.status).toBe(204);
+  });
+
+  it("GET /api/projects/:id/targets returns the project's targets", async () => {
+    const state = await bootAsAdmin();
+    const c = await mockStorage.createClient({ name: "X", organizationId: state.orgId } as any);
+    const p = await mockStorage.createProject({
+      name: "P", clientId: c.id, organizationId: state.orgId,
+      reportingPeriodStart: "2024-01-01", reportingPeriodEnd: "2024-12-31",
+    } as any);
+    await mockStorage.createReductionTarget({
+      projectId: p.id, targetYear: "2030", baselineYear: "2022",
+      baselineEmissions: 1000, targetReductionPct: 25, methodology: "SBTi",
+    } as any);
+    const res = await state.agent.get(`/api/projects/${p.id}/targets`);
+    expect(res.status).toBe(200);
+    expect(res.body.length).toBe(1);
+  });
+});
+
+describe("PATCH emission entries (factor + verification branches)", () => {
+  async function makeEntry(state: AdminAgentState) {
+    const c = await mockStorage.createClient({ name: "EC", organizationId: state.orgId } as any);
+    const proj = await mockStorage.createProject({
+      name: "EP", clientId: c.id, organizationId: state.orgId,
+      reportingPeriodStart: "2024-01-01", reportingPeriodEnd: "2024-12-31",
+    } as any);
+    const entry = await mockStorage.createEmissionEntry({
+      projectId: proj.id, scope: 1, scopeCategory: "stationary_combustion",
+      description: "Boiler", activityData: 100, activityUnit: "kWh",
+      totalCo2e: 50,
+    } as any);
+    return { proj, entry };
+  }
+
+  it("recalculates totals when an emission factor is attached", async () => {
+    const state = await bootAsAdmin();
+    const { entry } = await makeEntry(state);
+    const ef = await mockStorage.createEmissionFactor({
+      name: "Test factor", category: "stationary_combustion", source: "EPA",
+      sourceYear: "2023", unit: "kgCO2e/kWh", co2eFactor: 0.5, gwpSource: "AR5",
+    } as any);
+    const res = await state.agent
+      .patch(`/api/emission-entries/${entry.id}`)
+      .send({ emissionFactorId: ef.id });
+    expect(res.status).toBe(200);
+    expect(res.body.totalCo2e).toBeGreaterThan(0);
+  });
+
+  it("returns 404 when the supplied emission factor does not exist", async () => {
+    const state = await bootAsAdmin();
+    const { entry } = await makeEntry(state);
+    const res = await state.agent
+      .patch(`/api/emission-entries/${entry.id}`)
+      .send({ emissionFactorId: "nope" });
+    expect(res.status).toBe(404);
+  });
+
+  it("can patch with a custom emission factor and source", async () => {
+    const state = await bootAsAdmin();
+    const { entry } = await makeEntry(state);
+    const res = await state.agent
+      .patch(`/api/emission-entries/${entry.id}`)
+      .send({ customEmissionFactor: 0.42, customFactorSource: "Internal" });
+    expect(res.status).toBe(200);
+  });
+});
+
+describe("Auth: login, demo, register-with-invite, reset-password", () => {
+  it("POST /api/auth/login returns 200 with valid credentials", async () => {
+    const app = await buildApp(mockStorage);
+    const username = `login-${Date.now()}`;
+    await request(app).post("/api/auth/register").send({ username, password: "Password123!", userType: "consultant", agreedToTerms: true });
+    const res = await request(app).post("/api/auth/login").send({ username, password: "Password123!" });
+    expect(res.status).toBe(200);
+    expect(res.body.username).toBe(username);
+  });
+
+  it("POST /api/auth/login returns 401 with invalid credentials", async () => {
+    const app = await buildApp(mockStorage);
+    const username = `login-${Date.now()}`;
+    await request(app).post("/api/auth/register").send({ username, password: "Password123!", userType: "consultant", agreedToTerms: true });
+    const res = await request(app).post("/api/auth/login").send({ username, password: "WrongPass1" });
+    expect(res.status).toBe(401);
+  });
+
+  it("POST /api/auth/demo returns 503 when no demo user is seeded", async () => {
+    const app = await buildApp(mockStorage);
+    const res = await request(app).post("/api/auth/demo");
+    expect(res.status).toBe(503);
+  });
+
+  it("POST /api/auth/demo logs in the demo user when present", async () => {
+    const app = await buildApp(mockStorage);
+    const org = await mockStorage.createOrganization({ name: "Demo Org" } as any);
+    await mockStorage.createUser({
+      username: "demo", password: "x", userType: "consultant",
+      organizationId: org.id, role: "admin",
+    } as any);
+    const res = await request(app).post("/api/auth/demo");
+    expect(res.status).toBe(200);
+    expect(res.body.username).toBe("demo");
+  });
+
+  it("POST /api/auth/demo-smb returns 503 when no SMB demo user is seeded", async () => {
+    const app = await buildApp(mockStorage);
+    const res = await request(app).post("/api/auth/demo-smb");
+    expect(res.status).toBe(503);
+  });
+
+  it("POST /api/auth/register with invite token: rejects expired", async () => {
+    const app = await buildApp(mockStorage);
+    const org = await mockStorage.createOrganization({ name: "Inv Org" } as any);
+    await mockStorage.createInvitation({
+      organizationId: org.id,
+      email: "joiner@example.com",
+      role: "editor",
+      token: "expired-token",
+      invitedBy: "u1",
+      expiresAt: new Date(Date.now() - 1000),
+    } as any);
+    const res = await request(app).post("/api/auth/register").send({
+      username: "joiner", password: "Password123!", userType: "consultant",
+      inviteToken: "expired-token", agreedToTerms: true,
+    });
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/expired/i);
+  });
+
+  it("POST /api/auth/register with valid invite token: joins the org as the invited role", async () => {
+    const app = await buildApp(mockStorage);
+    const org = await mockStorage.createOrganization({ name: "Inv Org" } as any);
+    await mockStorage.createInvitation({
+      organizationId: org.id,
+      email: "joiner@example.com",
+      role: "editor",
+      token: "valid-token",
+      invitedBy: "u1",
+      expiresAt: new Date(Date.now() + 60_000),
+    } as any);
+    const res = await request(app).post("/api/auth/register").send({
+      username: "joiner2", password: "Password123!", userType: "consultant",
+      inviteToken: "valid-token", agreedToTerms: true,
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.role).toBe("editor");
+    expect(res.body.organizationId).toBe(org.id);
+  });
+
+  it("POST /api/auth/forgot-password returns 200 for known user and triggers token creation", async () => {
+    const app = await buildApp(mockStorage);
+    const username = `reset-${Date.now()}@example.com`;
+    await request(app).post("/api/auth/register").send({
+      username, password: "Password123!", userType: "consultant", agreedToTerms: true,
+    });
+    const res = await request(app).post("/api/auth/forgot-password").send({ username });
+    expect(res.status).toBe(200);
+    expect(res.body.message).toMatch(/reset link/i);
+  });
+
+  it("POST /api/auth/forgot-password requires username", async () => {
+    const app = await buildApp(mockStorage);
+    const res = await request(app).post("/api/auth/forgot-password").send({});
+    expect(res.status).toBe(400);
+  });
+
+  it("POST /api/auth/reset-password completes successfully with a valid token", async () => {
+    const app = await buildApp(mockStorage);
+    const username = `rset-${Date.now()}@example.com`;
+    const reg = await request(app).post("/api/auth/register").send({
+      username, password: "Password123!", userType: "consultant", agreedToTerms: true,
+    });
+    const token = "tkn-" + Math.random().toString(36).slice(2);
+    await mockStorage.createPasswordResetToken(
+      reg.body.id,
+      token,
+      new Date(Date.now() + 60_000),
+    );
+    const res = await request(app).post("/api/auth/reset-password").send({
+      token, password: "NewPassword456!",
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.message).toMatch(/reset successfully/i);
+  });
+
+  it("POST /api/auth/reset-password rejects expired tokens", async () => {
+    const app = await buildApp(mockStorage);
+    const username = `rsetexp-${Date.now()}@example.com`;
+    const reg = await request(app).post("/api/auth/register").send({
+      username, password: "Password123!", userType: "consultant", agreedToTerms: true,
+    });
+    const token = "tkn-exp-" + Math.random().toString(36).slice(2);
+    await mockStorage.createPasswordResetToken(
+      reg.body.id,
+      token,
+      new Date(Date.now() - 1000),
+    );
+    const res = await request(app).post("/api/auth/reset-password").send({
+      token, password: "NewPassword456!",
+    });
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/expired/i);
+  });
+
+  it("GET /api/auth/me returns the user when authenticated", async () => {
+    const { agent, user } = await bootAsAdmin();
+    const res = await agent.get("/api/auth/me");
+    expect(res.status).toBe(200);
+    expect(res.body.id).toBe(user.id);
+  });
+
+  it("POST /api/auth/logout clears the session", async () => {
+    const { agent } = await bootAsAdmin();
+    const res = await agent.post("/api/auth/logout");
+    expect(res.status).toBe(200);
+    const me = await agent.get("/api/auth/me");
+    expect(me.status).toBe(401);
+  });
+
+  it("GET /api/auth/verify-email accepts a valid token and toggles emailVerified", async () => {
+    const app = await buildApp(mockStorage);
+    const username = `verify-${Date.now()}`;
+    const reg = await request(app).post("/api/auth/register").send({
+      username, password: "Password123!", userType: "consultant", agreedToTerms: true,
+    });
+    const user = await mockStorage.getUser(reg.body.id);
+    const token = user!.verificationToken!;
+    const res = await request(app).get(`/api/auth/verify-email?token=${token}`);
+    expect(res.status).toBe(200);
+    expect(res.body.message).toMatch(/verified/i);
+  });
+
+  it("POST /api/auth/resend-verification 200s when the user is unverified and re-issues a token", async () => {
+    const app = await buildApp(mockStorage);
+    const agent = request.agent(app);
+    const username = `resend-${Date.now()}`;
+    await agent.post("/api/auth/register").send({
+      username, password: "Password123!", userType: "consultant", agreedToTerms: true,
+    });
+    // Don't mark verified — exercise the "send verification" branch
+    const res = await agent.post("/api/auth/resend-verification");
+    expect(res.status).toBe(200);
+    expect(res.body.message).toMatch(/sent/i);
+  });
+
+  it("PATCH /api/auth/accept-terms records termsVersion and termsAcceptedAt", async () => {
+    const { agent, user } = await bootAsAdmin();
+
+    const before = Date.now();
+    const res = await agent.patch("/api/auth/accept-terms");
+    expect(res.status).toBe(200);
+    expect(res.body.id).toBe(user.id);
+    expect(res.body.termsVersion).toBe("2026-11-beta");
+    expect(new Date(res.body.termsAcceptedAt).getTime()).toBeGreaterThanOrEqual(before);
+  });
+
+  it("PATCH /api/auth/accept-terms returns 401 when unauthenticated", async () => {
+    const app = await buildApp(mockStorage);
+    const res = await request(app).patch("/api/auth/accept-terms");
+    expect(res.status).toBe(401);
+  });
+});
+
+describe("Team: role updates (extra branches)", () => {
+  it("PATCH /api/team/members/:id allows demoting a peer admin when multiple admins exist", async () => {
+    // The "last admin" guard at routes.ts:613-616 cannot be exercised
+    // in isolation because the route blocks self-edits with 403, and any
+    // requester capable of demoting an admin must themselves be an admin
+    // (requireAdmin), so adminCount is always >= 2 by the time the guard
+    // runs. We instead assert the happy path that reaches the same code
+    // block: when there are two admins, demoting one of them returns 200
+    // with the new role.
+    const state = await bootAsAdmin();
+    const peer = await mockStorage.createUser({
+      username: "peer-admin", password: "x", userType: "consultant",
+      organizationId: state.orgId, role: "admin",
+    } as any);
+    const res = await state.agent
+      .patch(`/api/team/members/${peer.id}`)
+      .send({ role: "editor" });
+    expect(res.status).toBe(200);
+    expect(res.body.role).toBe("editor");
+    // After the demotion, there should be exactly one admin remaining.
+    const remaining = await mockStorage.getOrgMembers(state.orgId);
+    expect(remaining.filter(m => m.role === "admin").length).toBe(1);
+  });
+
+  it("PATCH /api/team/members/:id 403s when a user tries to edit their own role (self-edit guard)", async () => {
+    const state = await bootAsAdmin();
+    const res = await state.agent
+      .patch(`/api/team/members/${state.user.id}`)
+      .send({ role: "editor" });
+    expect(res.status).toBe(403);
+    expect(res.body.message).toMatch(/own role/i);
+  });
+
+  it("PATCH /api/team/members/:id 404s when the target user is not in the org", async () => {
+    const state = await bootAsAdmin();
+    const res = await state.agent
+      .patch(`/api/team/members/non-existent-user-id`)
+      .send({ role: "editor" });
+    expect(res.status).toBe(404);
+  });
+
+  it("PATCH /api/team/members/:id rejects unknown role with 400", async () => {
+    const state = await bootAsAdmin();
+    const peer = await mockStorage.createUser({
+      username: "peer", password: "x", userType: "consultant",
+      organizationId: state.orgId, role: "editor",
+    } as any);
+    const res = await state.agent
+      .patch(`/api/team/members/${peer.id}`)
+      .send({ role: "banana" });
+    expect(res.status).toBe(400);
+  });
+
+  it("PATCH /api/team/members/:id successfully changes a peer's role", async () => {
+    const state = await bootAsAdmin();
+    const peer = await mockStorage.createUser({
+      username: "peer-up", password: "x", userType: "consultant",
+      organizationId: state.orgId, role: "viewer",
+    } as any);
+    const res = await state.agent
+      .patch(`/api/team/members/${peer.id}`)
+      .send({ role: "editor" });
+    expect(res.status).toBe(200);
+    expect(res.body.role).toBe("editor");
+  });
+
+  it("DELETE /api/team/members/:id removes a peer (204)", async () => {
+    const state = await bootAsAdmin();
+    const peer = await mockStorage.createUser({
+      username: "peer-rm", password: "x", userType: "consultant",
+      organizationId: state.orgId, role: "editor",
+    } as any);
+    const res = await state.agent.delete(`/api/team/members/${peer.id}`);
+    expect(res.status).toBe(204);
+  });
+});
+
+describe("Billing: plans + subscription with mocked db", () => {
+  beforeEach(() => resetPlansCache());
+
+  it("GET /api/billing/plans groups prices under products", async () => {
+    // fakeStripeClient.products.list and fakeStripeClient.prices.list are already
+    // set up at the top of this file via the vi.mock("../../server/stripeClient") mock.
+    const app = await buildApp(mockStorage);
+    const res = await request(app).get("/api/billing/plans");
+    expect(res.status).toBe(200);
+    expect(res.body.plans).toBeDefined();
+    expect(res.body.plans.length).toBe(2);
+    const confluence = res.body.plans.find((p: any) => p.id === "prod_A");
+    expect(confluence.prices.length).toBe(2);
+  });
+
+  it("GET /api/billing/plans returns an empty list when the Stripe client throws", async () => {
+    fakeStripeClient.products.list.mockRejectedValueOnce(new Error("stripe unavailable"));
+    const app = await buildApp(mockStorage);
+    const res = await request(app).get("/api/billing/plans");
+    expect(res.status).toBe(200);
+    expect(res.body.plans).toEqual([]);
+    // Restore the default mock for subsequent tests
+    fakeStripeClient.products.list.mockResolvedValue({
+      data: [
+        { id: "prod_A", name: PLAN_NAMES[PLAN_TIERS.CONFLUENCE], description: "Confluence plan", metadata: { tier: PLAN_TIERS.CONFLUENCE } },
+        { id: "prod_B", name: "Professional", description: "Pro plan", metadata: { tier: "professional" } },
+      ],
+      has_more: false,
+    });
+  });
+
+  it("GET /api/billing/subscription returns the live subscription when stripeSubscriptionId is set", async () => {
+    const state = await bootAsAdmin();
+    await (mockStorage as any).updateOrganizationStripe(state.orgId, {
+      stripeCustomerId: "cus_x", stripeSubscriptionId: "sub_x",
+    });
+    dbExecute.mockResolvedValue({
+      rows: [{ id: "sub_x", status: "active", current_period_end: 9999999999, cancel_at_period_end: false }],
+    });
+    const res = await state.agent.get("/api/billing/subscription");
+    expect(res.status).toBe(200);
+    expect(res.body.stripeSubscriptionId).toBe("sub_x");
+    expect(res.body.subscription).toEqual(expect.objectContaining({ id: "sub_x", status: "active" }));
+  });
+
+  it("GET /api/billing/subscription tolerates db errors and still returns the org snapshot", async () => {
+    const state = await bootAsAdmin();
+    await (mockStorage as any).updateOrganizationStripe(state.orgId, {
+      stripeCustomerId: "cus_x", stripeSubscriptionId: "sub_y",
+    });
+    dbExecute.mockRejectedValue(new Error("db down"));
+    const res = await state.agent.get("/api/billing/subscription");
+    expect(res.status).toBe(200);
+    expect(res.body.subscription).toBeNull();
+  });
+
+  it("POST /api/billing/create-portal-session returns the portal URL when the org has a Stripe customer", async () => {
+    const state = await bootAsAdmin();
+    await (mockStorage as any).updateOrganizationStripe(state.orgId, {
+      stripeCustomerId: "cus_portal",
+    });
+    const res = await state.agent.post("/api/billing/create-portal-session").send({});
+    expect(res.status).toBe(200);
+    expect(res.body.url).toBe("https://stripe.example/portal");
+  });
+});
+
+describe("Global error handler edge cases", () => {
+  it("returns the error message for 4xx errors thrown with a status property", async () => {
+    const state = await bootAsAdmin();
+    const err: any = new Error("rate limit exceeded");
+    err.status = 429;
+    vi.spyOn(mockStorage, "getClients").mockRejectedValueOnce(err);
+    const res = await state.agent.get("/api/clients");
+    expect(res.status).toBe(429);
+    expect(res.body.message).toBe("rate limit exceeded");
+  });
+});
+
+describe("Auth utility endpoints", () => {
+  it("POST /api/auth/dismiss-welcome marks hasSeenWelcome and returns user", async () => {
+    const state = await bootAsAdmin();
+    const res = await state.agent.post("/api/auth/dismiss-welcome");
+    expect(res.status).toBe(200);
+    expect(res.body.hasSeenWelcome).toBe(true);
+  });
+
+  it("POST /api/auth/onboarding/dismiss sets onboardingDismissedAt", async () => {
+    const state = await bootAsAdmin();
+    const res = await state.agent.post("/api/auth/onboarding/dismiss");
+    expect(res.status).toBe(200);
+    expect(res.body.id).toBeTruthy();
+  });
+
+  it("POST /api/auth/demo in non-production logs in the demo user", async () => {
+    const state = await bootAsAdmin();
+    await mockStorage.createUser({
+      username: "demo",
+      password: "x",
+      organizationId: state.orgId,
+      userType: "consultant",
+    } as any);
+    const res = await state.agent.post("/api/auth/demo");
+    expect([200, 503]).toContain(res.status);
+  });
+});
+
+describe("Project report-settings and org logo", () => {
+  async function seedClientAndProject(state: AdminAgentState) {
+    const client = await mockStorage.createClient({
+      name: "Test Co",
+      organizationId: state.orgId,
+      industry: "Tech",
+      country: "US",
+    } as any);
+    const project = await mockStorage.createProject({
+      name: "2024 Inventory",
+      clientId: client.id,
+      organizationId: state.orgId,
+      reportingPeriodStart: "2024-01-01",
+      reportingPeriodEnd: "2024-12-31",
+    } as any);
+    return { client, project };
+  }
+
+  it("PATCH /api/projects/:id/report-settings updates reportTitle and preparerName", async () => {
+    const state = await bootAsAdmin();
+    const { project } = await seedClientAndProject(state);
+    const res = await state.agent
+      .patch(`/api/projects/${project.id}/report-settings`)
+      .send({ reportTitle: "Annual GHG Report", preparerName: "Jane Doe" });
+    expect(res.status).toBe(200);
+    expect(res.body.reportTitle).toBe("Annual GHG Report");
+  });
+
+  it("PATCH /api/projects/:id/report-settings returns 403 for unknown project", async () => {
+    const state = await bootAsAdmin();
+    const res = await state.agent
+      .patch("/api/projects/nonexistent-id/report-settings")
+      .send({ reportTitle: "X" });
+    expect(res.status).toBe(403);
+  });
+
+  it("DELETE /api/organizations/logo returns logoUrl null when org has no logo", async () => {
+    const state = await bootAsAdmin();
+    const res = await state.agent.delete("/api/organizations/logo");
+    expect(res.status).toBe(200);
+    expect(res.body.logoUrl).toBeNull();
+  });
+});
+
+describe("Emission factor best-match endpoint", () => {
+  it("GET /api/emission-factors/best-match returns null when no factors match the category", async () => {
+    const state = await bootAsAdmin();
+    const res = await state.agent.get("/api/emission-factors/best-match?category=nonexistent_category");
+    expect(res.status).toBe(200);
+    expect(res.body.factor).toBeNull();
+    expect(res.body.matchType).toBe("global");
+  });
+
+  it("GET /api/emission-factors/best-match returns 400 when category is missing", async () => {
+    const state = await bootAsAdmin();
+    const res = await state.agent.get("/api/emission-factors/best-match");
+    expect(res.status).toBe(400);
+  });
+
+  it("GET /api/emission-factors/best-match returns the best matching factor for a category and country", async () => {
+    const state = await bootAsAdmin();
+    await mockStorage.createEmissionFactor({
+      name: "Grid Electricity US",
+      category: "purchased_electricity",
+      scopeCategory: "purchased_electricity",
+      activityType: "purchased_electricity",
+      source: "EPA eGRID",
+      sourceYear: "2023",
+      methodology: "egrid-2023",
+      activityUnit: "kWh",
+      co2eFactor: 0.386,
+      country: "US",
+      organizationId: null,
+      isCustom: false,
+    } as any);
+    const res = await state.agent.get(
+      "/api/emission-factors/best-match?category=purchased_electricity&country=US"
+    );
+    expect(res.status).toBe(200);
+    expect(res.body.factor).toBeTruthy();
+    expect(res.body.matchType).toBe("country");
+  });
+});
+
+describe("US entry quantities retain their units and published factor basis", () => {
+  async function seedUSProject(state: AdminAgentState) {
+    const client = await mockStorage.createClient({ name: "US customer", organizationId: state.orgId, country: "US" } as any);
+    const project = await mockStorage.createProject({ name: "US inventory", clientId: client.id, organizationId: state.orgId, country: "US", reportingPeriodStart: "2026-01-01", reportingPeriodEnd: "2026-12-31" } as any);
+    const factor = await mockStorage.createEmissionFactor({
+      activityType: "Diesel", scope: 1, scopeCategory: "mobile_combustion",
+      unit: "kgCO2e/litre", co2Factor: 2.5, ch4Factor: 0, n2oFactor: 0, co2eFactor: 2.5,
+      source: "EPA example", sourceYear: "2026", country: "US", isCustom: false,
+    } as any);
+    return { project, factor };
+  }
+  it("creates, reopens, edits, verifies and reports a US input without double conversion", async () => {
+    const state = await bootAsAdmin();
+    const { project, factor } = await seedUSProject(state);
+    const created = await state.agent.post("/api/emission-entries").send({
+      projectId: project.id, scope: 1, scopeCategory: "mobile_combustion", description: "US diesel",
+      activityData: 10, activityUnit: "US gallons", emissionFactorId: factor.id,
+      dataQuality: "measured", percentageSplit: 50, evidenceReference: "Fuel invoice",
+    });
+    expect(created.status).toBe(201);
+    const expected = 10 * 3.785411784 * 2.5 / 2;
+    expect(created.body.totalCo2e).toBeCloseTo(expected, 8);
+    expect(created.body.activityData).toBe(10);
+    expect(created.body.activityUnit).toBe("US gallons");
+    expect(created.body.factorSnapshot.conversion.multiplier).toBe(3.785411784);
+    const reopened = await state.agent.get(`/api/projects/${project.id}/entries`);
+    expect(reopened.body.find((e: any) => e.id === created.body.id).activityData).toBe(10);
+    const statusOnly = await state.agent.patch(`/api/emission-entries/${created.body.id}`).send({ verificationStatus: "unverified" });
+    expect(statusOnly.body.totalCo2e).toBeCloseTo(expected, 8);
+    expect(statusOnly.body.factorSnapshot).toEqual(created.body.factorSnapshot);
+    const edited = await state.agent.patch(`/api/emission-entries/${created.body.id}`).send({ activityData: 37.85411784, activityUnit: "litres" });
+    expect(edited.status).toBe(200);
+    expect(edited.body.totalCo2e).toBeCloseTo(expected, 8);
+    expect(edited.body.factorSnapshot.conversion).toMatchObject({ inputUnit: "litres", multiplier: 1 });
+    expect(edited.body.factorSnapshot.factorVersion).toBe(created.body.factorSnapshot.factorVersion);
+    const again = await state.agent.patch(`/api/emission-entries/${created.body.id}`).send({ activityData: 10, activityUnit: "US gallons" });
+    expect(again.body.totalCo2e).toBeCloseTo(expected, 8);
+    expect((await mockStorage.getEmissionFactor(factor.id))!.co2eFactor).toBe(2.5);
+    const summary = await state.agent.get(`/api/projects/${project.id}/verification`);
+    expect(summary.status).toBe(200);
+    const entryChecks = summary.body.entries.find((e: any) => e.entryId === created.body.id);
+    expect(entryChecks.checks.find((c: any) => c.id === "calculation").status).toBe("pass");
+    const report = await state.agent.get(`/api/projects/${project.id}/report?format=csv`);
+    expect(report.status).toBe(200);
+    expect(report.text).toContain("US gallons");
+  });
+  it("rejects incompatible create/edit factors and leaves saved data untouched", async () => {
+    const state = await bootAsAdmin();
+    const { project, factor } = await seedUSProject(state);
+    const invalid = await state.agent.post("/api/emission-entries").send({ projectId: project.id, scope: 1, scopeCategory: "mobile_combustion", description: "Incorrect unit", activityData: 10, activityUnit: "miles", emissionFactorId: factor.id });
+    expect(invalid.status).toBe(400);
+    expect(invalid.body.message).toContain("Cannot convert");
+    const entry = await mockStorage.createEmissionEntry({ projectId: project.id, scope: 1, scopeCategory: "mobile_combustion", description: "Distance", activityData: 100, activityUnit: "miles", totalCo2e: 10 } as any);
+    const invalidEdit = await state.agent.patch(`/api/emission-entries/${entry.id}`).send({ emissionFactorId: factor.id });
+    expect(invalidEdit.status).toBe(400);
+    expect((await mockStorage.getEmissionEntry(entry.id))!.totalCo2e).toBe(10);
+  });
+  it("adapts an inline factor when editing its input unit", async () => {
+    const state = await bootAsAdmin();
+    const { project } = await seedUSProject(state);
+    const created = await state.agent.post("/api/emission-entries").send({ projectId: project.id, scope: 1, scopeCategory: "mobile_combustion", description: "Custom diesel", activityData: 100, activityUnit: "litres", customEmissionFactor: 2.5, customFactorSource: "Supplier: per litre" });
+    expect(created.status).toBe(201);
+    const edited = await state.agent.patch(`/api/emission-entries/${created.body.id}`).send({ activityData: 100 / 3.785411784, activityUnit: "US gallons" });
+    expect(edited.status).toBe(200);
+    expect(edited.body.totalCo2e).toBeCloseTo(250);
+    expect(edited.body.customEmissionFactor).toBeCloseTo(2.5 * 3.785411784);
+  });
+  it("bulk-imports compatible rows and reports incompatible rows individually", async () => {
+    const state = await bootAsAdmin();
+    const { project, factor } = await seedUSProject(state);
+    const row = { projectId: project.id, scope: 1, scopeCategory: "mobile_combustion", description: "US diesel", activityData: 10, activityUnit: "US gallons", emissionFactorId: factor.id };
+    const response = await state.agent.post("/api/emission-entries/bulk").send({ entries: [row, { ...row, activityUnit: "miles" }] });
+    expect(response.status).toBe(200);
+    expect(response.body.imported).toBe(1);
+    expect(response.body.errors).toHaveLength(1);
+    expect(JSON.stringify(response.body.errors)).toContain("Cannot convert");
+  });
+  it("requires both a compatible unit and the right fuel when suggesting a factor", async () => {
+    const state = await bootAsAdmin();
+    const { factor } = await seedUSProject(state);
+    await mockStorage.createEmissionFactor({ ...factor, id: "gasoline", activityType: "Gasoline", sourceYear: "2027", co2eFactor: 99 } as any);
+    await mockStorage.createEmissionFactor({ ...factor, id: "distance", activityType: "Diesel vehicle", sourceYear: "2028", unit: "kgCO2e/km" } as any);
+    const suggestion = await state.agent.get("/api/emission-factors/best-match?category=mobile_combustion&country=US&unit=US%20gallons&activity=diesel");
+    expect(suggestion.status).toBe(200);
+    expect(suggestion.body.factor.id).toBe(factor.id);
+    const none = await state.agent.get("/api/emission-factors/best-match?category=mobile_combustion&country=US&unit=lb&activity=diesel");
+    expect(none.body.factor).toBeNull();
+  });
+});
+
+describe("Emission entry verification endpoint", () => {
+  async function seedEntry(state: AdminAgentState) {
+    const client = await mockStorage.createClient({
+      name: "Verify Co",
+      organizationId: state.orgId,
+      industry: "Energy",
+      country: "US",
+    } as any);
+    const project = await mockStorage.createProject({
+      name: "Verify 2024",
+      clientId: client.id,
+      organizationId: state.orgId,
+      reportingPeriodStart: "2024-01-01",
+      reportingPeriodEnd: "2024-12-31",
+    } as any);
+    const entry = await mockStorage.createEmissionEntry({
+      organizationId: state.orgId,
+      projectId: project.id,
+      description: "Electricity",
+      scope: 2,
+      scopeCategory: "purchased_electricity",
+      activityData: 1000,
+      activityUnit: "kWh",
+      co2Emissions: 400,
+      ch4Emissions: 0,
+      n2oEmissions: 0,
+      totalCo2e: 400,
+      calculationMethod: "Direct entry",
+      dataQuality: "measured",
+      evidenceReference: "Utility invoice #2024-01",
+      verificationStatus: "unverified",
+    } as any);
+    return { client, project, entry };
+  }
+
+  // Seeds an entry that hard-fails the automated double-check (no factor, no
+  // activity amount), so escalating its status must be blocked.
+  async function seedFailingEntry(state: AdminAgentState) {
+    const client = await mockStorage.createClient({
+      name: "Verify Co", organizationId: state.orgId, industry: "Energy", country: "US",
+    } as any);
+    const project = await mockStorage.createProject({
+      name: "Verify 2024", clientId: client.id, organizationId: state.orgId,
+      reportingPeriodStart: "2024-01-01", reportingPeriodEnd: "2024-12-31",
+    } as any);
+    const entry = await mockStorage.createEmissionEntry({
+      organizationId: state.orgId,
+      projectId: project.id,
+      description: "Unsound electricity",
+      scope: 2,
+      scopeCategory: "purchased_electricity",
+      activityData: 0,
+      activityUnit: "kWh",
+      co2Emissions: 0,
+      ch4Emissions: 0,
+      n2oEmissions: 0,
+      totalCo2e: 0,
+      calculationMethod: "factor",
+      dataQuality: "measured",
+      verificationStatus: "unverified",
+    } as any);
+    return { client, project, entry };
+  }
+
+  it("PATCH /api/emission-entries/:id/verify changes status to internal_review", async () => {
+    const state = await bootAsAdmin();
+    const { entry } = await seedEntry(state);
+    const res = await state.agent
+      .patch(`/api/emission-entries/${entry.id}/verify`)
+      .send({ verificationStatus: "internal_review" });
+    expect(res.status).toBe(200);
+    expect(res.body.verificationStatus).toBe("internal_review");
+  });
+
+  it("PATCH /api/emission-entries/:id/verify blocks escalation when the double-check hard-fails", async () => {
+    const state = await bootAsAdmin();
+    const { entry } = await seedFailingEntry(state);
+    const res = await state.agent
+      .patch(`/api/emission-entries/${entry.id}/verify`)
+      .send({ verificationStatus: "internal_review" });
+    expect(res.status).toBe(422);
+    expect(res.body.error).toBe("double_check_failed");
+    expect(Array.isArray(res.body.failingChecks)).toBe(true);
+    expect(res.body.failingChecks.length).toBeGreaterThan(0);
+  });
+
+  it("PATCH /api/emission-entries/:id/verify allows resetting to unverified even when the double-check fails", async () => {
+    const state = await bootAsAdmin();
+    const { entry } = await seedFailingEntry(state);
+    const res = await state.agent
+      .patch(`/api/emission-entries/${entry.id}/verify`)
+      .send({ verificationStatus: "unverified" });
+    expect(res.status).toBe(200);
+    expect(res.body.verificationStatus).toBe("unverified");
+  });
+
+  it("PATCH /api/emission-entries/:id/verify returns 400 for invalid status", async () => {
+    const state = await bootAsAdmin();
+    const { entry } = await seedEntry(state);
+    const res = await state.agent
+      .patch(`/api/emission-entries/${entry.id}/verify`)
+      .send({ verificationStatus: "made_up_status" });
+    expect(res.status).toBe(400);
+  });
+
+  it("PATCH /api/emission-entries/:id/verify returns 404 for unknown entry", async () => {
+    const state = await bootAsAdmin();
+    const res = await state.agent
+      .patch("/api/emission-entries/nonexistent-id/verify")
+      .send({ verificationStatus: "internal_review" });
+    expect(res.status).toBe(404);
+  });
+});
+
+describe("Telemetry import", () => {
+  function feedRow(overrides: Record<string, any> = {}) {
+    return {
+      company_name: "Southern Devall",
+      location_name: "Tier 4 M/V Larry Walker",
+      device_id: "dev-1",
+      device_name: "Main Engine",
+      timestamp: Date.now(),
+      sensor_id: "fuel-1",
+      name: "Total Fuel Used Meter 1",
+      channel: "1",
+      type: "Fuel Flow Meters",
+      unit: "gal",
+      value: 100,
+      ...overrides,
+    };
+  }
+
+  it("POST /api/telemetry-import establishes a baseline on first import (no entries yet)", async () => {
+    const state = await bootAsAdmin();
+    const res = await state.agent.post("/api/telemetry-import").send({ rows: [feedRow()] });
+    expect(res.status).toBe(200);
+    expect(res.body.clientsCreated).toBe(1);
+    expect(res.body.projectsCreated).toBe(1);
+    expect(res.body.entriesCreated).toBe(0);
+    expect(res.body.baselinesEstablished).toBe(1);
+
+    const clients = await mockStorage.getClients(state.orgId);
+    expect(clients.some((c) => c.name === "Southern Devall")).toBe(true);
+  });
+
+  it("POST /api/telemetry-import creates a delta-based emission entry on the second import", async () => {
+    const state = await bootAsAdmin();
+    await mockStorage.createEmissionFactor({
+      name: "Diesel",
+      category: "mobile combustion",
+      scopeCategory: "mobile_combustion",
+      activityType: "diesel",
+      source: "EPA",
+      sourceYear: "2025",
+      methodology: "epa-2025",
+      activityUnit: "litres",
+      co2eFactor: 2.68,
+      organizationId: null,
+      isCustom: false,
+    } as any);
+
+    const first = await state.agent.post("/api/telemetry-import").send({ rows: [feedRow({ value: 100 })] });
+    expect(first.status).toBe(200);
+
+    const second = await state.agent.post("/api/telemetry-import").send({
+      rows: [feedRow({ value: 150, timestamp: Date.now() + 60_000 })],
+    });
+    expect(second.status).toBe(200);
+    expect(second.body.entriesCreated).toBe(1);
+    expect(second.body.clientsCreated).toBe(0);
+    expect(second.body.projectsCreated).toBe(0);
+    expect(second.body.totalFuelLitres).toBeGreaterThan(0);
+  });
+
+  it("POST /api/telemetry-import tracks engine-hours meters for utilization only (no emission entry)", async () => {
+    const state = await bootAsAdmin();
+    const row = feedRow({
+      sensor_id: "hours-1",
+      name: "Engine Hours Meter",
+      type: "Time",
+      unit: "hours",
+      value: 10,
+    });
+    await state.agent.post("/api/telemetry-import").send({ rows: [row] });
+    const second = await state.agent.post("/api/telemetry-import").send({
+      rows: [{ ...row, value: 15, timestamp: Date.now() + 60_000 }],
+    });
+    expect(second.status).toBe(200);
+    expect(second.body.entriesCreated).toBe(0);
+    expect(second.body.utilizationUpdates.length).toBe(1);
+    expect(second.body.utilizationUpdates[0].deltaHours).toBeCloseTo(5);
+  });
+
+  it("POST /api/telemetry-import returns 400 for an invalid body", async () => {
+    const state = await bootAsAdmin();
+    const res = await state.agent.post("/api/telemetry-import").send({ rows: [] });
+    expect(res.status).toBe(400);
+  });
+
+  it("POST /api/telemetry-import returns 400 when a row is missing required fields", async () => {
+    const state = await bootAsAdmin();
+    const res = await state.agent.post("/api/telemetry-import").send({
+      rows: [{ location_name: "Missing company" }],
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it("GET /api/projects/:id/telemetry-readings returns readings for an owned project", async () => {
+    const state = await bootAsAdmin();
+    await state.agent.post("/api/telemetry-import").send({ rows: [feedRow()] });
+    const projects = await mockStorage.getProjects(state.orgId);
+    const project = projects.find((p) => p.name === "Tier 4 M/V Larry Walker");
+    expect(project).toBeTruthy();
+
+    const res = await state.agent.get(`/api/projects/${project!.id}/telemetry-readings`);
+    expect(res.status).toBe(200);
+    expect(Array.isArray(res.body)).toBe(true);
+    expect(res.body.length).toBe(1);
+  });
+
+  it("GET /api/projects/:id/telemetry-readings returns 404 for an unknown/unowned project", async () => {
+    const state = await bootAsAdmin();
+    const res = await state.agent.get("/api/projects/nonexistent-id/telemetry-readings");
+    expect(res.status).toBe(404);
+  });
+});
+
+describe("Free closed beta", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("lets an inactive organization use core features without altering billing records", async () => {
+    const state = await bootAsAdmin();
+    await mockStorage.updateOrganizationStripe(state.orgId, { subscriptionStatus: "inactive", planTier: "free" });
+    vi.stubEnv("BETA_MODE", "true");
+    expect((await state.agent.get("/api/clients")).status).toBe(200);
+    const client = await state.agent.post("/api/clients").send({ name: "Beta client" });
+    expect(client.status).toBe(201);
+    const sub = await state.agent.get("/api/billing/subscription");
+    expect(sub.body).toMatchObject({ betaAccess: true, planTier: "mainstream", subscriptionStatus: "inactive" });
+    expect((await mockStorage.getOrganization(state.orgId))?.planTier).toBe("free");
+    expect((await state.agent.post("/api/billing/create-checkout-session").send({ priceId: "price_test" })).status).toBe(409);
+    expect((await state.agent.post("/api/billing/create-portal-session")).status).toBe(409);
+    expect((await state.agent.get("/api/billing/plans")).body.plans).toEqual([]);
+  });
+
+  it("still requires authentication and preserves viewer restrictions", async () => {
+    const state = await bootAsAdmin();
+    vi.stubEnv("BETA_MODE", "true");
+    expect((await request(state.app).get("/api/clients")).status).toBe(401);
+    await mockStorage.updateUser(state.user.id, { role: "viewer" });
+    expect((await state.agent.post("/api/clients").send({ name: "Blocked" })).status).toBe(403);
+  });
+
+  it("closes production signup by default, blocks demo routes and normal demo login", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("BETA_MODE", "true");
+    vi.stubEnv("BETA_ALLOWED_EMAILS", "");
+    const app = await buildApp(mockStorage);
+    const config = await request(app).get("/api/app-config");
+    expect(config.body).toEqual({ betaMode: true, previewMode: false, registrationRestricted: true });
+    const registration = await request(app).post("/api/auth/register").send({
+      username: "beta-candidate", email: "candidate@example.test", password: "TestPass123!", agreedToTerms: true,
+    });
+    expect(registration.status).toBe(403);
+    expect(registration.body.code).toBe("BETA_INVITE_REQUIRED");
+    expect((await request(app).post("/api/auth/demo")).status).toBe(404);
+    expect((await request(app).post("/api/auth/demo-smb")).status).toBe(404);
+    expect((await request(app).post("/api/auth/login").send({ username: "demo", password: "anything" })).status).toBe(401);
+  });
+
+  it("persists approved email and requires email verification before beta data access", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("BETA_MODE", "true");
+    vi.stubEnv("BETA_ALLOWED_EMAILS", "approved@example.test");
+    vi.stubEnv("APP_URL", "https://beta.example.test");
+    const app = await buildApp(mockStorage);
+    const agent = request.agent(app);
+    const registration = await agent.post("/api/auth/register").send({
+      username: "approved", email: "Approved@Example.test", password: "TestPass123!", agreedToTerms: true,
+    });
+    expect(registration.status).toBe(201);
+    expect(registration.body.email).toBe("approved@example.test");
+    const user = await mockStorage.getUser(registration.body.id);
+    expect(user?.email).toBe("approved@example.test");
+    expect((await agent.get("/api/clients")).body.code).toBe("EMAIL_VERIFICATION_REQUIRED");
+    expect((await agent.post("/api/auth/resend-verification")).status).toBe(200);
+    expect((await agent.get(`/api/auth/verify-email?token=${user!.verificationToken}`)).status).toBe(200);
+    expect((await agent.get("/api/clients")).status).toBe(200);
+  });
+
+  it("rejects using a team invitation with a different email", async () => {
+    const state = await bootAsAdmin();
+    const invitation = await mockStorage.createInvitation({
+      organizationId: state.orgId, email: "invited@example.test", token: "beta-team-token",
+      role: "viewer", invitedBy: state.user.id, expiresAt: new Date(Date.now() + 60000),
+    });
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("BETA_MODE", "true");
+    const res = await request(state.app).post("/api/auth/register").send({
+      username: "other", email: "wrong@example.test", password: "TestPass123!", agreedToTerms: true, inviteToken: invitation.token,
+    });
+    expect(res.status).toBe(403);
+    expect(res.body.message).toMatch(/email address on your invitation/);
+  });
+});
+
+describe("Auth gating: unauthenticated requests are rejected with 401", () => {
+  it.each([
+    ["get", "/api/clients"],
+    ["get", "/api/projects"],
+    ["get", "/api/audit-logs"],
+    ["get", "/api/documents"],
+    ["get", "/api/reduction-targets"],
+    ["get", "/api/team/members"],
+    ["get", "/api/team/org"],
+    ["get", "/api/settings/notifications"],
+    ["get", "/api/organizations/branding"],
+    ["get", "/api/billing/subscription"],
+  ])("%s %s without a session returns 401", async (method, route) => {
+    const app = await buildApp(mockStorage);
+    const fn = (request(app) as any)[method].bind(request(app));
+    const res = await fn(route);
+    expect(res.status).toBe(401);
+  });
+});

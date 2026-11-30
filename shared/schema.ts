@@ -1,0 +1,373 @@
+import { sql } from "drizzle-orm";
+import { pgTable, text, varchar, integer, real, timestamp, boolean, jsonb, json, index } from "drizzle-orm/pg-core";
+import { createInsertSchema } from "drizzle-zod";
+import { z } from "zod";
+import { PLAN_TIERS } from "./plan-tiers";
+import type { FactorSnapshot } from "./factor-snapshot";
+import type { InventoryBoundary } from "./inventory-boundary";
+
+export const sessions = pgTable(
+  "sessions",
+  {
+    sid: varchar("sid").primaryKey(),
+    sess: json("sess").notNull(),
+    expire: timestamp("expire").notNull(),
+  },
+  (table) => ({
+    expireIdx: index("IDX_session_expire").on(table.expire),
+  }),
+);
+
+export const organizations = pgTable("organizations", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: text("name").notNull(),
+  // Authenticated organization-logo route, or a legacy /uploads/logos reference.
+  // Never a public bucket URL, signed URL, or arbitrary filesystem path.
+  logoUrl: text("logo_url"),
+  firmName: text("firm_name"),
+  reportPreparer: text("report_preparer"),
+  createdAt: timestamp("created_at").defaultNow(),
+  stripeCustomerId: text("stripe_customer_id"),
+  stripeSubscriptionId: text("stripe_subscription_id"),
+  planTier: text("plan_tier").default(PLAN_TIERS.FREE),
+  subscriptionStatus: text("subscription_status").default("inactive"),
+  clientsCreatedTotal: integer("clients_created_total").default(0),
+});
+
+export const insertOrganizationSchema = createInsertSchema(organizations).omit({ id: true, createdAt: true });
+export type InsertOrganization = z.infer<typeof insertOrganizationSchema>;
+export type Organization = typeof organizations.$inferSelect;
+
+export const updateOrganizationBrandingSchema = z.object({
+  firmName: z.string().optional(),
+  reportPreparer: z.string().optional(),
+});
+
+export const users = pgTable("users", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  username: text("username").notNull().unique(),
+  password: text("password").notNull(),
+  email: text("email"),
+  userType: text("user_type").notNull().default("consultant"),
+  companyName: text("company_name"),
+  companyClientId: varchar("company_client_id"),
+  organizationId: varchar("organization_id").references(() => organizations.id),
+  role: text("role").notNull().default("admin"),
+  emailVerified: boolean("email_verified").notNull().default(false),
+  verificationToken: text("verification_token").unique(),
+  notificationPreferences: jsonb("notification_preferences").$type<NotificationPreferences>(),
+  onboardingReportDoneAt: timestamp("onboarding_report_done_at"),
+  onboardingDismissedAt: timestamp("onboarding_dismissed_at"),
+  hasSeenWelcome: boolean("has_seen_welcome").notNull().default(false),
+  termsAcceptedAt: timestamp("terms_accepted_at"),
+  termsVersion: text("terms_version"),
+});
+
+export type NotificationPreferences = {
+  verificationStatusChange: boolean;
+  reportGenerated: boolean;
+};
+
+export const passwordResetTokens = pgTable("password_reset_tokens", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull().references(() => users.id),
+  token: text("token").notNull().unique(),
+  expiresAt: timestamp("expires_at").notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export type PasswordResetToken = typeof passwordResetTokens.$inferSelect;
+
+export const CURRENT_TERMS_VERSION = "2026-11-beta";
+
+export const insertUserSchema = createInsertSchema(users).pick({
+  username: true,
+  password: true,
+}).extend({
+  email: z.string().email("Please enter a valid email address").optional(),
+  userType: z.enum(["consultant", "business"]).default("consultant"),
+  companyName: z.string().optional(),
+  role: z.enum(["admin", "editor", "viewer"]).default("admin"),
+});
+export type InsertUser = z.infer<typeof insertUserSchema>;
+export type User = typeof users.$inferSelect;
+
+export const invitations = pgTable("invitations", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  organizationId: varchar("organization_id").notNull().references(() => organizations.id),
+  email: text("email").notNull(),
+  role: text("role").notNull().default("editor"),
+  token: text("token").notNull().unique(),
+  invitedBy: varchar("invited_by").references(() => users.id),
+  acceptedAt: timestamp("accepted_at"),
+  expiresAt: timestamp("expires_at").notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const insertInvitationSchema = createInsertSchema(invitations).omit({ id: true, createdAt: true, acceptedAt: true });
+export type InsertInvitation = z.infer<typeof insertInvitationSchema>;
+export type Invitation = typeof invitations.$inferSelect;
+
+export const clients = pgTable("clients", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  organizationId: varchar("organization_id").references(() => organizations.id),
+  name: text("name").notNull(),
+  industry: text("industry"),
+  country: text("country"),
+  contactEmail: text("contact_email"),
+  contactName: text("contact_name"),
+  notes: text("notes"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const insertClientSchema = createInsertSchema(clients).omit({ id: true, createdAt: true });
+export type InsertClient = z.infer<typeof insertClientSchema>;
+export type Client = typeof clients.$inferSelect;
+
+export const projects = pgTable("projects", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  organizationId: varchar("organization_id").references(() => organizations.id),
+  clientId: varchar("client_id").notNull().references(() => clients.id),
+  name: text("name").notNull(),
+  reportingPeriodStart: text("reporting_period_start").notNull(),
+  reportingPeriodEnd: text("reporting_period_end").notNull(),
+  baselineYear: text("baseline_year"),
+  methodology: text("methodology").default("GHG Protocol Corporate Standard"),
+  status: text("status").default("active"),
+  notes: text("notes"),
+  projectType: text("project_type"),
+  reportTitle: text("report_title"),
+  preparerName: text("preparer_name"),
+  country: text("country"),
+  inventoryBoundary: jsonb("inventory_boundary").$type<InventoryBoundary>().notNull().default({}),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const insertProjectSchema = createInsertSchema(projects).omit({ id: true, createdAt: true, inventoryBoundary: true });
+export type InsertProject = z.infer<typeof insertProjectSchema>;
+export type Project = typeof projects.$inferSelect;
+
+export const emissionFactors = pgTable("emission_factors", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  category: text("category").notNull(),
+  subcategory: text("subcategory"),
+  scope: integer("scope").notNull(),
+  scopeCategory: text("scope_category"),
+  activityType: text("activity_type").notNull(),
+  unit: text("unit").notNull(),
+  co2Factor: real("co2_factor").notNull(),
+  ch4Factor: real("ch4_factor").default(0),
+  n2oFactor: real("n2o_factor").default(0),
+  co2eFactor: real("co2e_factor").notNull(),
+  region: text("region").notNull(),
+  country: text("country"),
+  source: text("source").notNull(),
+  sourceYear: text("source_year"),
+  methodology: text("methodology"),
+  isMarketBased: boolean("is_market_based").default(false),
+  isLocationBased: boolean("is_location_based").default(true),
+  gwpSource: text("gwp_source").default("AR5"),
+  notes: text("notes"),
+  organizationId: varchar("organization_id"),
+  isCustom: boolean("is_custom").default(false),
+});
+
+export const insertEmissionFactorSchema = createInsertSchema(emissionFactors).omit({ id: true });
+export type InsertEmissionFactor = z.infer<typeof insertEmissionFactorSchema>;
+export type EmissionFactor = typeof emissionFactors.$inferSelect;
+
+// Body schema for user-created custom emission factors (org-scoped).
+export const createCustomEmissionFactorSchema = z.object({
+  category: z.string().min(1, "Category is required"),
+  subcategory: z.string().optional(),
+  scope: z.coerce.number().int().min(1).max(3),
+  scopeCategory: z.string().optional(),
+  activityType: z.string().min(1, "Activity type is required"),
+  unit: z.string().min(1, "Unit is required"),
+  co2eFactor: z.coerce.number().positive("Emission factor must be greater than 0"),
+  region: z.string().min(1).default("Custom"),
+  country: z.string().optional(),
+  source: z.string().min(1, "Source is required"),
+  sourceYear: z.string().optional(),
+  methodology: z.string().optional(),
+  notes: z.string().optional(),
+});
+export type CreateCustomEmissionFactor = z.infer<typeof createCustomEmissionFactorSchema>;
+
+export const emissionEntries = pgTable("emission_entries", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  projectId: varchar("project_id").notNull().references(() => projects.id),
+  scope: integer("scope").notNull(),
+  scopeCategory: text("scope_category").notNull(),
+  description: text("description").notNull(),
+  activityData: real("activity_data").notNull(),
+  activityUnit: text("activity_unit").notNull(),
+  emissionFactorId: varchar("emission_factor_id").references(() => emissionFactors.id),
+  customEmissionFactor: real("custom_emission_factor"),
+  customFactorSource: text("custom_factor_source"),
+  co2Emissions: real("co2_emissions"),
+  ch4Emissions: real("ch4_emissions"),
+  n2oEmissions: real("n2o_emissions"),
+  totalCo2e: real("total_co2e"),
+  percentageSplit: real("percentage_split"),
+  splitNotes: text("split_notes"),
+  cost: real("cost"),
+  costCurrency: text("cost_currency").default("USD"),
+  dataQuality: text("data_quality").default("measured"),
+  evidenceReference: text("evidence_reference"),
+  notes: text("notes"),
+  calculationMethod: text("calculation_method"),
+  factorSnapshot: jsonb("factor_snapshot").$type<FactorSnapshot>(),
+  verificationStatus: text("verification_status").default("unverified"),
+  verifiedBy: text("verified_by"),
+  verifiedAt: timestamp("verified_at"),
+  methodologyReference: text("methodology_reference"),
+  gwpSource: text("gwp_source").default("AR5"),
+  uncertaintyPct: real("uncertainty_pct"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export const insertEmissionEntrySchema = createInsertSchema(emissionEntries).omit({ id: true, createdAt: true, updatedAt: true });
+export type InsertEmissionEntry = z.infer<typeof insertEmissionEntrySchema>;
+export type EmissionEntry = typeof emissionEntries.$inferSelect;
+
+export const auditLogs = pgTable("audit_logs", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  organizationId: varchar("organization_id"),
+  projectId: varchar("project_id").references(() => projects.id),
+  action: text("action").notNull(),
+  entityType: text("entity_type").notNull(),
+  entityId: varchar("entity_id"),
+  previousValue: jsonb("previous_value"),
+  newValue: jsonb("new_value"),
+  userId: varchar("user_id"),
+  ipAddress: text("ip_address"),
+  timestamp: timestamp("timestamp").defaultNow(),
+  notes: text("notes"),
+});
+
+export const insertAuditLogSchema = createInsertSchema(auditLogs).omit({ id: true, timestamp: true });
+export type InsertAuditLog = z.infer<typeof insertAuditLogSchema>;
+export type AuditLog = typeof auditLogs.$inferSelect;
+
+export const documents = pgTable("documents", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  projectId: varchar("project_id").references(() => projects.id),
+  entryId: varchar("entry_id").references(() => emissionEntries.id),
+  name: text("name").notNull(),
+  type: text("type"),
+  url: text("url"),
+  description: text("description"),
+  uploadedAt: timestamp("uploaded_at").defaultNow(),
+});
+
+export const insertDocumentSchema = createInsertSchema(documents).omit({ id: true, uploadedAt: true });
+export type InsertDocument = z.infer<typeof insertDocumentSchema>;
+export type Document = typeof documents.$inferSelect;
+
+export const reductionTargets = pgTable("reduction_targets", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  projectId: varchar("project_id").notNull().references(() => projects.id),
+  targetYear: text("target_year").notNull(),
+  baselineYear: text("baseline_year").notNull(),
+  baselineEmissions: real("baseline_emissions").notNull(),
+  targetReductionPct: real("target_reduction_pct").notNull(),
+  targetAbsoluteKg: real("target_absolute_kg"),
+  scope: integer("scope"),
+  methodology: text("methodology").default("Absolute reduction"),
+  notes: text("notes"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const insertReductionTargetSchema = createInsertSchema(reductionTargets).omit({ id: true, createdAt: true });
+export type InsertReductionTarget = z.infer<typeof insertReductionTargetSchema>;
+export type ReductionTarget = typeof reductionTargets.$inferSelect;
+
+export const scopeCategories = {
+  1: [
+    { key: "stationary_combustion", label: "Stationary Combustion", description: "Boilers, furnaces, generators" },
+    { key: "mobile_combustion", label: "Mobile Combustion", description: "Company-owned vehicles" },
+    { key: "fugitive_emissions", label: "Fugitive Emissions", description: "Refrigerants, AC, fire suppression" },
+    { key: "process_emissions", label: "Process Emissions", description: "Industrial processes" },
+  ],
+  2: [
+    { key: "purchased_electricity", label: "Purchased Electricity", description: "Grid electricity consumption" },
+    { key: "purchased_heat_steam", label: "Purchased Heat/Steam", description: "District heating, steam" },
+    { key: "purchased_cooling", label: "Purchased Cooling", description: "District cooling" },
+    { key: "renewable_onsite", label: "Onsite Renewable Generation", description: "Self-generated solar, wind, etc." },
+    { key: "renewable_ppa", label: "Power Purchase Agreement (PPA)", description: "Contracted renewable electricity" },
+    { key: "renewable_rec", label: "RECs / GOs / EACs", description: "Renewable energy certificates" },
+    { key: "green_tariff", label: "Green Tariff / Utility Program", description: "Utility green energy program" },
+  ],
+  3: [
+    { key: "cat1_purchased_goods", label: "Cat 1: Purchased Goods & Services", description: "Upstream goods and services" },
+    { key: "cat2_capital_goods", label: "Cat 2: Capital Goods", description: "Capital equipment" },
+    { key: "cat3_fuel_energy", label: "Cat 3: Fuel & Energy Activities", description: "Not in Scope 1/2" },
+    { key: "cat4_upstream_transport", label: "Cat 4: Upstream Transport", description: "Inbound logistics" },
+    { key: "cat5_waste", label: "Cat 5: Waste in Operations", description: "Waste disposal" },
+    { key: "cat6_business_travel", label: "Cat 6: Business Travel", description: "Employee travel" },
+    { key: "cat7_commuting", label: "Cat 7: Employee Commuting", description: "Employee commuting" },
+    { key: "cat8_upstream_leased", label: "Cat 8: Upstream Leased Assets", description: "Leased assets" },
+    { key: "cat9_downstream_transport", label: "Cat 9: Downstream Transport", description: "Outbound logistics" },
+    { key: "cat10_processing", label: "Cat 10: Processing of Sold Products", description: "Downstream processing" },
+    { key: "cat11_use_of_sold", label: "Cat 11: Use of Sold Products", description: "Product use phase" },
+    { key: "cat12_end_of_life", label: "Cat 12: End-of-Life Treatment", description: "Product disposal" },
+    { key: "cat13_downstream_leased", label: "Cat 13: Downstream Leased Assets", description: "Leased to others" },
+    { key: "cat14_franchises", label: "Cat 14: Franchises", description: "Franchise operations" },
+    { key: "cat15_investments", label: "Cat 15: Investments", description: "Investment emissions" },
+  ],
+} as const;
+
+export const dataQualityOptions = [
+  { value: "measured", label: "Measured / Primary", description: "Direct metering or invoices" },
+  { value: "calculated", label: "Calculated / Secondary", description: "Derived from models or estimates" },
+  { value: "estimated", label: "Estimated / Tertiary", description: "Industry averages or proxies" },
+  { value: "extrapolated", label: "Extrapolated", description: "Scaled from partial data" },
+] as const;
+
+export const verificationStatusOptions = [
+  { value: "unverified", label: "Unverified", description: "Not yet reviewed" },
+  { value: "internal_review", label: "Internal Review", description: "Reviewed by internal team" },
+  { value: "third_party_verified", label: "Third-Party Verified", description: "Verified by accredited body" },
+  { value: "assured", label: "Assured (ISO 14064-3)", description: "Independent assurance obtained" },
+] as const;
+
+// Tracks the latest known reading for a telemetry sensor (e.g. a cumulative
+// fuel meter or engine-hours counter from an IoT feed) so subsequent imports
+// can compute a delta ("usage since last import") instead of re-importing the
+// raw cumulative total. `purpose` separates emission-relevant meters ("fuel")
+// from meters kept only for utilization/maintenance tracking ("utilization").
+export const telemetryMeterReadings = pgTable(
+  "telemetry_meter_readings",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    organizationId: varchar("organization_id").notNull().references(() => organizations.id),
+    projectId: varchar("project_id").notNull().references(() => projects.id),
+    sensorId: text("sensor_id").notNull(),
+    deviceId: text("device_id"),
+    deviceName: text("device_name"),
+    sensorName: text("sensor_name"),
+    channel: text("channel"),
+    sensorType: text("sensor_type"),
+    unit: text("unit"),
+    purpose: text("purpose").notNull(), // "fuel" | "utilization"
+    lastValue: real("last_value").notNull(),
+    lastTimestamp: timestamp("last_timestamp").notNull(),
+    createdAt: timestamp("created_at").defaultNow(),
+    updatedAt: timestamp("updated_at").defaultNow(),
+  },
+  (table) => ({
+    orgSensorIdx: index("IDX_telemetry_org_sensor").on(table.organizationId, table.sensorId),
+  }),
+);
+
+export const insertTelemetryMeterReadingSchema = createInsertSchema(telemetryMeterReadings).omit({ id: true, createdAt: true, updatedAt: true });
+export type InsertTelemetryMeterReading = z.infer<typeof insertTelemetryMeterReadingSchema>;
+export type TelemetryMeterReading = typeof telemetryMeterReadings.$inferSelect;
+
+export const gwpSourceOptions = [
+  { value: "AR4", label: "IPCC AR4 (2007)", description: "Fourth Assessment Report GWP values" },
+  { value: "AR5", label: "IPCC AR5 (2014)", description: "Fifth Assessment Report GWP values (recommended)" },
+  { value: "AR6", label: "IPCC AR6 (2021)", description: "Sixth Assessment Report GWP values" },
+] as const;

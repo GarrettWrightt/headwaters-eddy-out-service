@@ -1,0 +1,39 @@
+node_modules
+dist
+.DS_Store
+server/public
+vite.config.ts.*
+*.tar.gz
+
+# Build/test output
+coverage
+test-results
+playwright-report
+
+# Logs
+*.log
+npm-debug.log*
+
+# Local env files (keep .env.example)
+.env
+.env.*
+!.env.example
+
+# User uploads (runtime data, not source — re-created at runtime)
+uploads
+
+# Editor / OS
+.idea
+.vscode
+*.swp
+*.swo
+Thumbs.db
+
+# One-off codebase dumps
+codebase_export.txt
+
+# Generated downloadable source archives
+/generated-artifacts/
+
+# Large reference assets (kept locally, not pushed)
+attached_assets

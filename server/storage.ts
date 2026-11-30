@@ -1,0 +1,539 @@
+import { db } from "./db";
+import { eq, sql, and, or } from "drizzle-orm";
+import type { BoundaryDecision } from "@shared/inventory-boundary";
+import {
+  users, clients, projects, emissionFactors, emissionEntries, auditLogs, documents, reductionTargets,
+  organizations, invitations, passwordResetTokens, telemetryMeterReadings,
+  type NotificationPreferences,
+  type User, type InsertUser,
+  type Client, type InsertClient,
+  type Project, type InsertProject,
+  type EmissionFactor, type InsertEmissionFactor,
+  type EmissionEntry, type InsertEmissionEntry,
+  type AuditLog, type InsertAuditLog,
+  type Document, type InsertDocument,
+  type ReductionTarget, type InsertReductionTarget,
+  type Organization, type InsertOrganization,
+  type Invitation, type InsertInvitation,
+  type PasswordResetToken,
+  type TelemetryMeterReading, type InsertTelemetryMeterReading,
+} from "@shared/schema";
+
+export interface IStorage {
+  getOrganization(id: string): Promise<Organization | undefined>;
+  createOrganization(org: InsertOrganization): Promise<Organization>;
+  updateOrganizationStripe(id: string, data: Partial<Pick<Organization, "stripeCustomerId" | "stripeSubscriptionId" | "planTier" | "subscriptionStatus">>): Promise<Organization>;
+  getOrganizationByStripeCustomerId(customerId: string): Promise<Organization | undefined>;
+  updateOrganization(id: string, data: Partial<Pick<Organization, "firmName" | "reportPreparer" | "logoUrl">>): Promise<Organization>;
+  compareAndSetOrganizationLogo(id: string, previous: string | null, next: string | null): Promise<boolean>;
+
+  getUser(id: string): Promise<User | undefined>;
+  getUserByUsername(username: string): Promise<User | undefined>;
+  getUserByVerificationToken(token: string): Promise<User | undefined>;
+  createUser(user: InsertUser & { organizationId?: string; role?: string; verificationToken?: string; termsAcceptedAt?: Date; termsVersion?: string }): Promise<User>;
+  updateUser(id: string, data: Partial<Pick<User, "companyClientId" | "companyName" | "userType" | "organizationId" | "role" | "emailVerified" | "notificationPreferences" | "onboardingReportDoneAt" | "onboardingDismissedAt" | "hasSeenWelcome" | "termsVersion" | "termsAcceptedAt">> & { verificationToken?: string | null }): Promise<User>;
+  getOrgMembers(organizationId: string): Promise<User[]>;
+  removeOrgMember(userId: string, organizationId: string): Promise<void>;
+  updateOrgMemberRole(orgId: string, userId: string, role: string): Promise<User>;
+  getCustomEmissionFactorCount(organizationId: string): Promise<number>;
+
+  updateUserPassword(id: string, hashedPassword: string): Promise<void>;
+
+  createPasswordResetToken(userId: string, token: string, expiresAt: Date): Promise<PasswordResetToken>;
+  getPasswordResetToken(token: string): Promise<PasswordResetToken | undefined>;
+  deletePasswordResetToken(token: string): Promise<void>;
+  deletePasswordResetTokensByUser(userId: string): Promise<void>;
+
+  createInvitation(inv: InsertInvitation): Promise<Invitation>;
+  getInvitationByToken(token: string): Promise<Invitation | undefined>;
+  getOrgInvitations(organizationId: string): Promise<Invitation[]>;
+  acceptInvitation(token: string, userId: string): Promise<void>;
+  deleteInvitation(id: string): Promise<void>;
+
+  incrementClientsCreatedTotal(organizationId: string): Promise<void>;
+  getClients(organizationId: string): Promise<Client[]>;
+  getClient(id: string, organizationId: string): Promise<Client | undefined>;
+  createClient(client: InsertClient): Promise<Client>;
+  updateClient(id: string, client: Partial<InsertClient>, organizationId: string): Promise<Client | undefined>;
+  deleteClient(id: string, organizationId: string): Promise<void>;
+
+  getProjects(organizationId: string): Promise<Project[]>;
+  getProject(id: string, organizationId: string): Promise<Project | undefined>;
+  getProjectsByClient(clientId: string, organizationId: string): Promise<Project[]>;
+  createProject(project: InsertProject): Promise<Project>;
+  updateProject(id: string, project: Partial<InsertProject>, organizationId: string): Promise<Project | undefined>;
+  setBoundaryDecision(id: string, organizationId: string, target: string, decision: BoundaryDecision, ipAddress?: string): Promise<Project | undefined>;
+  deleteProject(id: string, organizationId: string): Promise<void>;
+
+  getEmissionFactors(organizationId?: string): Promise<EmissionFactor[]>;
+  getEmissionFactor(id: string): Promise<EmissionFactor | undefined>;
+  createEmissionFactor(ef: InsertEmissionFactor): Promise<EmissionFactor>;
+  deleteEmissionFactor(id: string, organizationId: string): Promise<boolean>;
+  bulkCreateEmissionFactors(efs: InsertEmissionFactor[]): Promise<number>;
+  getEmissionFactorCount(): Promise<number>;
+
+  getEmissionEntries(organizationId: string): Promise<EmissionEntry[]>;
+  getEmissionEntriesByProject(projectId: string, organizationId: string): Promise<EmissionEntry[]>;
+  getEmissionEntry(id: string, organizationId: string): Promise<EmissionEntry | undefined>;
+  createEmissionEntry(entry: InsertEmissionEntry): Promise<EmissionEntry>;
+  updateEmissionEntry(id: string, entry: Partial<InsertEmissionEntry>): Promise<EmissionEntry | undefined>;
+  deleteEmissionEntry(id: string): Promise<void>;
+
+  getAuditLogs(organizationId: string): Promise<AuditLog[]>;
+  getAuditLogsByProject(projectId: string, organizationId?: string): Promise<AuditLog[]>;
+  createAuditLog(log: InsertAuditLog): Promise<AuditLog>;
+
+  getDocuments(organizationId: string): Promise<Document[]>;
+  getDocumentsByProject(projectId: string): Promise<Document[]>;
+  getDocument(id: string): Promise<Document | undefined>;
+  createDocument(doc: InsertDocument): Promise<Document>;
+  deleteDocument(id: string): Promise<void>;
+
+  getReductionTargets(organizationId: string): Promise<ReductionTarget[]>;
+  getReductionTargetsByProject(projectId: string): Promise<ReductionTarget[]>;
+  getReductionTarget(id: string): Promise<ReductionTarget | undefined>;
+  createReductionTarget(target: InsertReductionTarget): Promise<ReductionTarget>;
+  deleteReductionTarget(id: string): Promise<void>;
+
+  getTelemetryReading(organizationId: string, sensorId: string): Promise<TelemetryMeterReading | undefined>;
+  getTelemetryReadingsByProject(projectId: string, organizationId: string): Promise<TelemetryMeterReading[]>;
+  upsertTelemetryReading(reading: InsertTelemetryMeterReading): Promise<TelemetryMeterReading>;
+}
+
+export class DatabaseStorage implements IStorage {
+  async getOrganization(id: string) {
+    const [org] = await db.select().from(organizations).where(eq(organizations.id, id));
+    return org;
+  }
+
+  async getOrganizationByStripeCustomerId(customerId: string) {
+    const [org] = await db.select().from(organizations).where(eq(organizations.stripeCustomerId, customerId));
+    return org;
+  }
+
+  async updateOrganizationStripe(id: string, data: Partial<Pick<Organization, "stripeSubscriptionId" | "subscriptionStatus" | "planTier" | "stripeCustomerId">>) {
+    const [updated] = await db.update(organizations).set(data).where(eq(organizations.id, id)).returning();
+    return updated;
+  }
+
+  async createOrganization(org: InsertOrganization) {
+    const [created] = await db.insert(organizations).values(org).returning();
+    return created;
+  }
+
+  async updateOrganization(id: string, data: Partial<Pick<Organization, "firmName" | "reportPreparer" | "logoUrl">>) {
+    const [updated] = await db.update(organizations).set(data).where(eq(organizations.id, id)).returning();
+    return updated;
+  }
+
+  async compareAndSetOrganizationLogo(id: string, previous: string | null, next: string | null) {
+    const result = await db.update(organizations).set({ logoUrl: next }).where(and(
+      eq(organizations.id, id),
+      sql`${organizations.logoUrl} IS NOT DISTINCT FROM ${previous}`,
+    )).returning({ id: organizations.id });
+    return result.length === 1;
+  }
+
+  async getUser(id: string) {
+    const [user] = await db.select().from(users).where(eq(users.id, id));
+    return user;
+  }
+
+  async getUserByUsername(username: string) {
+    const [user] = await db.select().from(users).where(eq(users.username, username));
+    return user;
+  }
+
+  async getUserByVerificationToken(token: string) {
+    const [user] = await db.select().from(users).where(eq(users.verificationToken, token));
+    return user;
+  }
+
+  async createUser(user: InsertUser & { organizationId?: string; role?: string; verificationToken?: string; termsAcceptedAt?: Date; termsVersion?: string }) {
+    const [created] = await db.insert(users).values(user as typeof users.$inferInsert).returning();
+    return created;
+  }
+
+  async updateUser(id: string, data: Partial<Pick<User, "companyClientId" | "companyName" | "userType" | "organizationId" | "role" | "emailVerified" | "notificationPreferences" | "onboardingReportDoneAt" | "onboardingDismissedAt" | "hasSeenWelcome" | "termsVersion" | "termsAcceptedAt">> & { verificationToken?: string | null }) {
+    const [updated] = await db.update(users).set(data).where(eq(users.id, id)).returning();
+    return updated;
+  }
+
+  async updateUserPassword(id: string, hashedPassword: string): Promise<void> {
+    await db.update(users).set({ password: hashedPassword }).where(eq(users.id, id));
+  }
+
+  async createPasswordResetToken(userId: string, token: string, expiresAt: Date): Promise<PasswordResetToken> {
+    const [created] = await db.insert(passwordResetTokens).values({ userId, token, expiresAt }).returning();
+    return created;
+  }
+
+  async getPasswordResetToken(token: string): Promise<PasswordResetToken | undefined> {
+    const [found] = await db.select().from(passwordResetTokens).where(eq(passwordResetTokens.token, token));
+    return found;
+  }
+
+  async deletePasswordResetToken(token: string): Promise<void> {
+    await db.delete(passwordResetTokens).where(eq(passwordResetTokens.token, token));
+  }
+
+  async deletePasswordResetTokensByUser(userId: string): Promise<void> {
+    await db.delete(passwordResetTokens).where(eq(passwordResetTokens.userId, userId));
+  }
+
+  async getOrgMembers(organizationId: string) {
+    return db.select().from(users).where(eq(users.organizationId, organizationId));
+  }
+
+  async removeOrgMember(userId: string, organizationId: string) {
+    await db.update(users).set({ organizationId: sql`NULL` }).where(
+      and(eq(users.id, userId), eq(users.organizationId, organizationId))
+    );
+  }
+
+  async getCustomEmissionFactorCount(organizationId: string): Promise<number> {
+    const result = await db.select({ count: sql<number>`count(*)` })
+      .from(emissionFactors)
+      .where(
+        and(
+          eq(emissionFactors.isCustom, true),
+          eq(emissionFactors.organizationId, organizationId),
+        )
+      );
+    return Number(result[0]?.count ?? 0);
+  }
+
+  async updateOrgMemberRole(orgId: string, userId: string, role: string): Promise<User> {
+    const [updated] = await db.update(users).set({ role }).where(
+      and(eq(users.id, userId), eq(users.organizationId, orgId))
+    ).returning();
+    return updated;
+  }
+
+  async createInvitation(inv: InsertInvitation) {
+    const [created] = await db.insert(invitations).values(inv).returning();
+    return created;
+  }
+
+  async getInvitationByToken(token: string) {
+    const [inv] = await db.select().from(invitations).where(eq(invitations.token, token));
+    return inv;
+  }
+
+  async getOrgInvitations(organizationId: string) {
+    return db.select().from(invitations).where(eq(invitations.organizationId, organizationId));
+  }
+
+  async acceptInvitation(token: string, userId: string) {
+    await db.update(invitations)
+      .set({ acceptedAt: new Date() })
+      .where(eq(invitations.token, token));
+  }
+
+  async deleteInvitation(id: string) {
+    await db.delete(invitations).where(eq(invitations.id, id));
+  }
+
+  async incrementClientsCreatedTotal(organizationId: string) {
+    await db.execute(sql`
+      UPDATE organizations
+      SET clients_created_total = COALESCE(clients_created_total, 0) + 1
+      WHERE id = ${organizationId}
+    `);
+  }
+
+  async getClients(organizationId: string) {
+    return db.select().from(clients).where(eq(clients.organizationId, organizationId));
+  }
+
+  async getClient(id: string, organizationId: string) {
+    const [client] = await db.select().from(clients).where(
+      and(eq(clients.id, id), eq(clients.organizationId, organizationId))
+    );
+    return client;
+  }
+
+  async createClient(client: InsertClient) {
+    const [created] = await db.insert(clients).values(client).returning();
+    return created;
+  }
+
+  async updateClient(id: string, data: Partial<InsertClient>, organizationId: string) {
+    const [updated] = await db.update(clients).set(data).where(
+      and(eq(clients.id, id), eq(clients.organizationId, organizationId))
+    ).returning();
+    return updated;
+  }
+
+  async deleteClient(id: string, organizationId: string) {
+    const client = await this.getClient(id, organizationId);
+    if (!client) return;
+    const clientProjects = await db.select().from(projects).where(
+      and(eq(projects.clientId, id), eq(projects.organizationId, organizationId))
+    );
+    for (const project of clientProjects) {
+      await db.delete(auditLogs).where(eq(auditLogs.projectId, project.id));
+      await db.delete(emissionEntries).where(eq(emissionEntries.projectId, project.id));
+      await db.delete(reductionTargets).where(eq(reductionTargets.projectId, project.id));
+      await db.delete(documents).where(eq(documents.projectId, project.id));
+    }
+    await db.delete(projects).where(
+      and(eq(projects.clientId, id), eq(projects.organizationId, organizationId))
+    );
+    await db.delete(clients).where(
+      and(eq(clients.id, id), eq(clients.organizationId, organizationId))
+    );
+  }
+
+  async getProjects(organizationId: string) {
+    return db.select().from(projects).where(eq(projects.organizationId, organizationId));
+  }
+
+  async getProject(id: string, organizationId: string) {
+    const [project] = await db.select().from(projects).where(
+      and(eq(projects.id, id), eq(projects.organizationId, organizationId))
+    );
+    return project;
+  }
+
+  async getProjectsByClient(clientId: string, organizationId: string) {
+    return db.select().from(projects).where(
+      and(eq(projects.clientId, clientId), eq(projects.organizationId, organizationId))
+    );
+  }
+
+  async createProject(project: InsertProject) {
+    const [created] = await db.insert(projects).values(project).returning();
+    return created;
+  }
+
+  async updateProject(id: string, data: Partial<InsertProject>, organizationId: string) {
+    const [updated] = await db.update(projects).set(data).where(
+      and(eq(projects.id, id), eq(projects.organizationId, organizationId))
+    ).returning();
+    return updated;
+  }
+
+  async setBoundaryDecision(id: string, organizationId: string, target: string, decision: BoundaryDecision, ipAddress?: string) {
+    return db.transaction(async tx => {
+      const [project] = await tx.select().from(projects)
+        .where(and(eq(projects.id, id), eq(projects.organizationId, organizationId))).for("update");
+      if (!project) return undefined;
+      const [updated] = await tx.update(projects).set({
+        inventoryBoundary: { ...project.inventoryBoundary, [target]: decision },
+      }).where(and(eq(projects.id, id), eq(projects.organizationId, organizationId))).returning();
+      await tx.insert(auditLogs).values({
+        organizationId, projectId: id, entityType: "project", entityId: id,
+        action: "update_inventory_boundary", userId: decision.updatedBy, ipAddress,
+        previousValue: { target, decision: project.inventoryBoundary?.[target] ?? null },
+        newValue: { target, decision },
+        notes: `Reporting boundary decision for ${target}: ${decision.status}. Reason: ${decision.reason}`,
+      });
+      return updated;
+    });
+  }
+
+  async deleteProject(id: string, organizationId: string) {
+    const project = await this.getProject(id, organizationId);
+    if (!project) return;
+    await db.delete(auditLogs).where(eq(auditLogs.projectId, id));
+    await db.delete(emissionEntries).where(eq(emissionEntries.projectId, id));
+    await db.delete(reductionTargets).where(eq(reductionTargets.projectId, id));
+    await db.delete(documents).where(eq(documents.projectId, id));
+    await db.delete(telemetryMeterReadings).where(eq(telemetryMeterReadings.projectId, id));
+    await db.delete(projects).where(
+      and(eq(projects.id, id), eq(projects.organizationId, organizationId))
+    );
+  }
+
+  async getEmissionFactors(organizationId?: string) {
+    if (organizationId) {
+      return db.select().from(emissionFactors).where(
+        or(
+          sql`${emissionFactors.organizationId} IS NULL`,
+          eq(emissionFactors.organizationId, organizationId),
+        )
+      );
+    }
+    return db.select().from(emissionFactors);
+  }
+
+  async getEmissionFactor(id: string) {
+    const [ef] = await db.select().from(emissionFactors).where(eq(emissionFactors.id, id));
+    return ef;
+  }
+
+  async createEmissionFactor(ef: InsertEmissionFactor) {
+    const [created] = await db.insert(emissionFactors).values(ef).returning();
+    return created;
+  }
+
+  async deleteEmissionFactor(id: string, organizationId: string) {
+    const result = await db.delete(emissionFactors).where(
+      and(
+        eq(emissionFactors.id, id),
+        eq(emissionFactors.isCustom, true),
+        eq(emissionFactors.organizationId, organizationId),
+      )
+    ).returning();
+    return result.length > 0;
+  }
+
+  async bulkCreateEmissionFactors(efs: InsertEmissionFactor[]) {
+    if (efs.length === 0) return 0;
+    const batchSize = 100;
+    let inserted = 0;
+    for (let i = 0; i < efs.length; i += batchSize) {
+      const batch = efs.slice(i, i + batchSize);
+      await db.insert(emissionFactors).values(batch);
+      inserted += batch.length;
+    }
+    return inserted;
+  }
+
+  async getEmissionFactorCount() {
+    const result = await db.select({ count: sql<number>`count(*)::int` }).from(emissionFactors);
+    return result[0]?.count || 0;
+  }
+
+  async getEmissionEntries(organizationId: string) {
+    return db.select()
+      .from(emissionEntries)
+      .innerJoin(projects, eq(emissionEntries.projectId, projects.id))
+      .where(eq(projects.organizationId, organizationId))
+      .then(rows => rows.map(r => r.emission_entries));
+  }
+
+  async getEmissionEntriesByProject(projectId: string, organizationId: string) {
+    return db.select()
+      .from(emissionEntries)
+      .innerJoin(projects, eq(emissionEntries.projectId, projects.id))
+      .where(and(eq(emissionEntries.projectId, projectId), eq(projects.organizationId, organizationId)))
+      .then(rows => rows.map(r => r.emission_entries));
+  }
+
+  async getEmissionEntry(id: string, organizationId: string) {
+    const [entry] = await db.select()
+      .from(emissionEntries)
+      .innerJoin(projects, eq(emissionEntries.projectId, projects.id))
+      .where(and(eq(emissionEntries.id, id), eq(projects.organizationId, organizationId)))
+      .then(rows => rows.map(r => r.emission_entries));
+    return entry;
+  }
+
+  async createEmissionEntry(entry: InsertEmissionEntry) {
+    const [created] = await db.insert(emissionEntries).values(entry).returning();
+    return created;
+  }
+
+  async updateEmissionEntry(id: string, data: Partial<InsertEmissionEntry>) {
+    const [updated] = await db.update(emissionEntries).set(data).where(eq(emissionEntries.id, id)).returning();
+    return updated;
+  }
+
+  async deleteEmissionEntry(id: string) {
+    await db.delete(emissionEntries).where(eq(emissionEntries.id, id));
+  }
+
+  async getAuditLogs(organizationId: string) {
+    const logs = await db.select()
+      .from(auditLogs)
+      .where(eq(auditLogs.organizationId, organizationId))
+      .orderBy(sql`${auditLogs.timestamp} DESC`);
+    return logs;
+  }
+
+  async getAuditLogsByProject(projectId: string, organizationId?: string) {
+    if (organizationId) {
+      return db.select().from(auditLogs).where(
+        and(eq(auditLogs.projectId, projectId), eq(auditLogs.organizationId, organizationId))
+      );
+    }
+    return db.select().from(auditLogs).where(eq(auditLogs.projectId, projectId));
+  }
+
+  async createAuditLog(log: InsertAuditLog) {
+    const [created] = await db.insert(auditLogs).values(log).returning();
+    return created;
+  }
+
+  async getDocuments(organizationId: string) {
+    return db.select()
+      .from(documents)
+      .leftJoin(projects, eq(documents.projectId, projects.id))
+      .where(eq(projects.organizationId, organizationId))
+      .then(rows => rows.map(r => r.documents));
+  }
+
+  async getDocumentsByProject(projectId: string) {
+    return db.select().from(documents).where(eq(documents.projectId, projectId));
+  }
+
+  async createDocument(doc: InsertDocument) {
+    const [created] = await db.insert(documents).values(doc).returning();
+    return created;
+  }
+
+  async getDocument(id: string) {
+    const [doc] = await db.select().from(documents).where(eq(documents.id, id));
+    return doc;
+  }
+
+  async deleteDocument(id: string) {
+    await db.delete(documents).where(eq(documents.id, id));
+  }
+
+  async getReductionTargets(organizationId: string) {
+    return db.select()
+      .from(reductionTargets)
+      .innerJoin(projects, eq(reductionTargets.projectId, projects.id))
+      .where(eq(projects.organizationId, organizationId))
+      .then(rows => rows.map(r => r.reduction_targets));
+  }
+
+  async getReductionTargetsByProject(projectId: string) {
+    return db.select().from(reductionTargets).where(eq(reductionTargets.projectId, projectId));
+  }
+
+  async getReductionTarget(id: string) {
+    const [target] = await db.select().from(reductionTargets).where(eq(reductionTargets.id, id));
+    return target;
+  }
+
+  async createReductionTarget(target: InsertReductionTarget) {
+    const [created] = await db.insert(reductionTargets).values(target).returning();
+    return created;
+  }
+
+  async deleteReductionTarget(id: string) {
+    await db.delete(reductionTargets).where(eq(reductionTargets.id, id));
+  }
+
+  async getTelemetryReading(organizationId: string, sensorId: string) {
+    const [reading] = await db.select().from(telemetryMeterReadings).where(
+      and(eq(telemetryMeterReadings.organizationId, organizationId), eq(telemetryMeterReadings.sensorId, sensorId))
+    );
+    return reading;
+  }
+
+  async getTelemetryReadingsByProject(projectId: string, organizationId: string) {
+    return db.select().from(telemetryMeterReadings).where(
+      and(eq(telemetryMeterReadings.projectId, projectId), eq(telemetryMeterReadings.organizationId, organizationId))
+    );
+  }
+
+  async upsertTelemetryReading(reading: InsertTelemetryMeterReading) {
+    const existing = await this.getTelemetryReading(reading.organizationId, reading.sensorId);
+    if (existing) {
+      const [updated] = await db.update(telemetryMeterReadings)
+        .set({ ...reading, updatedAt: new Date() })
+        .where(eq(telemetryMeterReadings.id, existing.id))
+        .returning();
+      return updated;
+    }
+    const [created] = await db.insert(telemetryMeterReadings).values(reading).returning();
+    return created;
+  }
+}
+
+export const storage = new DatabaseStorage();

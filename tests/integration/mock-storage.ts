@@ -1,0 +1,367 @@
+/**
+ * In-memory mock storage for integration testing.
+ * Implements the full IStorage interface without a real database.
+ */
+import type { IStorage } from "../../server/storage";
+import type {
+  User, InsertUser, Client, InsertClient, Project, InsertProject,
+  EmissionFactor, InsertEmissionFactor, EmissionEntry, InsertEmissionEntry,
+  AuditLog, InsertAuditLog, Document, InsertDocument, ReductionTarget, InsertReductionTarget,
+  Organization, InsertOrganization, Invitation, InsertInvitation, PasswordResetToken,
+  TelemetryMeterReading, InsertTelemetryMeterReading,
+} from "../../shared/schema";
+
+let idCounter = 1;
+function nextId(): string {
+  return `test-${idCounter++}`;
+}
+
+export function createMockStorage(): IStorage {
+  const organizations = new Map<string, Organization>();
+  const users = new Map<string, User>();
+  const clients = new Map<string, Client>();
+  const projects = new Map<string, Project>();
+  const emissionFactors = new Map<string, EmissionFactor>();
+  const emissionEntries = new Map<string, EmissionEntry>();
+  const auditLogs = new Map<string, AuditLog>();
+  const documents = new Map<string, Document>();
+  const reductionTargets = new Map<string, ReductionTarget>();
+  const invitations = new Map<string, Invitation>();
+  const passwordResetTokens = new Map<string, PasswordResetToken>();
+  const telemetryReadings = new Map<string, TelemetryMeterReading>();
+
+  return {
+    async getOrganization(id) { return organizations.get(id); },
+    async compareAndSetOrganizationLogo(id, previous, next) {
+      const org = organizations.get(id);
+      if (!org || org.logoUrl !== previous) return false;
+      organizations.set(id, { ...org, logoUrl: next });
+      return true;
+    },
+    async createOrganization(org) {
+      const created: Organization = {
+        id: nextId(),
+        createdAt: new Date(),
+        stripeCustomerId: null,
+        stripeSubscriptionId: null,
+        planTier: "free",
+        subscriptionStatus: "active",
+        firmName: null,
+        reportPreparer: null,
+        logoUrl: null,
+        clientsCreatedTotal: 0,
+        ...org,
+      } as Organization;
+      organizations.set(created.id, created);
+      return created;
+    },
+    async updateOrganization(id, data) {
+      const org = organizations.get(id);
+      if (!org) throw new Error("Organization not found");
+      const updated = { ...org, ...data };
+      organizations.set(id, updated);
+      return updated;
+    },
+    async updateOrganizationStripe(id, data) {
+      const org = organizations.get(id);
+      if (!org) throw new Error("Organization not found");
+      const updated = { ...org, ...data };
+      organizations.set(id, updated);
+      return updated;
+    },
+    async getOrganizationByStripeCustomerId(customerId) {
+      return [...organizations.values()].find(o => o.stripeCustomerId === customerId);
+    },
+    async updateOrgMemberRole(orgId, userId, role) {
+      const user = users.get(userId);
+      if (!user || user.organizationId !== orgId) throw new Error("Member not found");
+      const updated = { ...user, role };
+      users.set(userId, updated);
+      return updated;
+    },
+
+    async getUser(id) { return users.get(id); },
+    async getUserByUsername(username) {
+      return [...users.values()].find(u => u.username === username);
+    },
+    async getUserByVerificationToken(token) {
+      return [...users.values()].find(u => u.verificationToken === token);
+    },
+    async createUser(user) {
+      const created: User = {
+        id: nextId(),
+        username: user.username,
+        email: user.email ?? null,
+        password: user.password,
+        userType: user.userType ?? "consultant",
+        companyName: user.companyName ?? null,
+        companyClientId: null,
+        organizationId: user.organizationId ?? null,
+        role: user.role ?? "admin",
+        emailVerified: false,
+        verificationToken: user.verificationToken ?? null,
+      };
+      users.set(created.id, created);
+      return created;
+    },
+    async updateUser(id, data) {
+      const user = users.get(id);
+      if (!user) throw new Error("User not found");
+      const updated = { ...user, ...data };
+      users.set(id, updated);
+      return updated;
+    },
+    async getOrgMembers(organizationId) {
+      return [...users.values()].filter(u => u.organizationId === organizationId);
+    },
+    async removeOrgMember(userId, organizationId) {
+      const user = users.get(userId);
+      if (user) users.set(userId, { ...user, organizationId: null });
+    },
+    async getCustomEmissionFactorCount(organizationId) {
+      return [...emissionFactors.values()].filter(
+        f => f.isCustom && f.organizationId === organizationId
+      ).length;
+    },
+    async updateUserPassword(id, hashedPassword) {
+      const user = users.get(id);
+      if (user) users.set(id, { ...user, password: hashedPassword });
+    },
+
+    async createPasswordResetToken(userId, token, expiresAt) {
+      const created: PasswordResetToken = { id: nextId(), userId, token, expiresAt, createdAt: new Date() };
+      passwordResetTokens.set(token, created);
+      return created;
+    },
+    async getPasswordResetToken(token) { return passwordResetTokens.get(token); },
+    async deletePasswordResetToken(token) { passwordResetTokens.delete(token); },
+    async deletePasswordResetTokensByUser(userId) {
+      for (const [k, v] of passwordResetTokens) {
+        if (v.userId === userId) passwordResetTokens.delete(k);
+      }
+    },
+
+    async createInvitation(inv) {
+      const created: Invitation = {
+        id: nextId(),
+        createdAt: new Date(),
+        acceptedAt: null,
+        ...inv,
+      };
+      invitations.set(created.id, created);
+      return created;
+    },
+    async getInvitationByToken(token) {
+      return [...invitations.values()].find(i => i.token === token);
+    },
+    async getOrgInvitations(organizationId) {
+      return [...invitations.values()].filter(i => i.organizationId === organizationId);
+    },
+    async acceptInvitation(token, userId) {
+      const inv = [...invitations.values()].find(i => i.token === token);
+      if (inv) invitations.set(inv.id, { ...inv, acceptedAt: new Date() });
+    },
+    async deleteInvitation(id) { invitations.delete(id); },
+
+    async incrementClientsCreatedTotal(organizationId) {
+      const org = organizations.get(organizationId);
+      if (org) organizations.set(organizationId, { ...org, clientsCreatedTotal: (org.clientsCreatedTotal ?? 0) + 1 });
+    },
+    async getClients(organizationId) {
+      return [...clients.values()].filter(c => c.organizationId === organizationId);
+    },
+    async getClient(id, organizationId) {
+      const c = clients.get(id);
+      return c?.organizationId === organizationId ? c : undefined;
+    },
+    async createClient(client) {
+      const created: Client = { id: nextId(), createdAt: new Date(), ...client };
+      clients.set(created.id, created);
+      return created;
+    },
+    async updateClient(id, data, organizationId) {
+      const c = clients.get(id);
+      if (!c || c.organizationId !== organizationId) return undefined;
+      const updated = { ...c, ...data };
+      clients.set(id, updated);
+      return updated;
+    },
+    async deleteClient(id, organizationId) { clients.delete(id); },
+
+    async getProjects(organizationId) {
+      return [...projects.values()].filter(p => p.organizationId === organizationId);
+    },
+    async getProject(id, organizationId) {
+      const p = projects.get(id);
+      return p?.organizationId === organizationId ? p : undefined;
+    },
+    async getProjectsByClient(clientId, organizationId) {
+      return [...projects.values()].filter(p => p.clientId === clientId && p.organizationId === organizationId);
+    },
+    async createProject(project) {
+      const created: Project = { id: nextId(), createdAt: new Date(), inventoryBoundary: {}, ...project };
+      projects.set(created.id, created);
+      return created;
+    },
+    async updateProject(id, data, organizationId) {
+      const p = projects.get(id);
+      if (!p || p.organizationId !== organizationId) return undefined;
+      const updated = { ...p, ...data };
+      projects.set(id, updated);
+      return updated;
+    },
+    async deleteProject(id, organizationId) { projects.delete(id); },
+    async setBoundaryDecision(id, organizationId, target, decision, ipAddress) {
+      const project = await this.getProject(id, organizationId);
+      if (!project) return undefined;
+      const updated = { ...project, inventoryBoundary: { ...project.inventoryBoundary, [target]: decision } };
+      await this.createAuditLog({
+        organizationId, projectId: id, entityType: "project", entityId: id,
+        action: "update_inventory_boundary", userId: decision.updatedBy, ipAddress,
+        previousValue: { target, decision: project.inventoryBoundary[target] ?? null },
+        newValue: { target, decision },
+      });
+      projects.set(id, updated);
+      return updated;
+    },
+
+    async getEmissionFactors(organizationId?: string) {
+      const all = [...emissionFactors.values()];
+      if (organizationId) {
+        return all.filter((f) => f.organizationId == null || f.organizationId === organizationId);
+      }
+      return all;
+    },
+    async getEmissionFactor(id) { return emissionFactors.get(id); },
+    async createEmissionFactor(ef) {
+      const created: EmissionFactor = { id: nextId(), ...ef };
+      emissionFactors.set(created.id, created);
+      return created;
+    },
+    async deleteEmissionFactor(id: string, organizationId: string) {
+      const ef = emissionFactors.get(id);
+      if (!ef || !ef.isCustom || ef.organizationId !== organizationId) return false;
+      emissionFactors.delete(id);
+      return true;
+    },
+    async bulkCreateEmissionFactors(efs) {
+      for (const ef of efs) await this.createEmissionFactor(ef);
+      return efs.length;
+    },
+    async getEmissionFactorCount() { return emissionFactors.size; },
+
+    async getEmissionEntries(organizationId) {
+      const orgProjectIds = new Set([...projects.values()].filter(p => p.organizationId === organizationId).map(p => p.id));
+      return [...emissionEntries.values()].filter(e => orgProjectIds.has(e.projectId));
+    },
+    async getEmissionEntriesByProject(projectId, organizationId) {
+      const project = projects.get(projectId);
+      if (!project || project.organizationId !== organizationId) return [];
+      return [...emissionEntries.values()].filter(e => e.projectId === projectId);
+    },
+    async getEmissionEntry(id) { return emissionEntries.get(id); },
+    async createEmissionEntry(entry) {
+      const created: EmissionEntry = {
+        id: nextId(),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        emissionFactorId: null,
+        customEmissionFactor: null,
+        customFactorSource: null,
+        co2Emissions: null,
+        ch4Emissions: null,
+        n2oEmissions: null,
+        totalCo2e: null,
+        percentageSplit: null,
+        splitNotes: null,
+        cost: null,
+        costCurrency: "USD",
+        dataQuality: "measured",
+        evidenceReference: null,
+        notes: null,
+        calculationMethod: null,
+        verificationStatus: "unverified",
+        verifiedBy: null,
+        verifiedAt: null,
+        methodologyReference: null,
+        gwpSource: "AR5",
+        uncertaintyPct: null,
+        ...entry,
+      };
+      emissionEntries.set(created.id, created);
+      return created;
+    },
+    async updateEmissionEntry(id, data) {
+      const e = emissionEntries.get(id);
+      if (!e) return undefined;
+      const updated = { ...e, ...data };
+      emissionEntries.set(id, updated);
+      return updated;
+    },
+    async deleteEmissionEntry(id) { emissionEntries.delete(id); },
+
+    async getAuditLogs(organizationId) { return [...auditLogs.values()]; },
+    async getAuditLogsByProject(projectId) {
+      return [...auditLogs.values()].filter(l => l.projectId === projectId);
+    },
+    async createAuditLog(log) {
+      const created: AuditLog = { id: nextId(), timestamp: new Date(), ...log };
+      auditLogs.set(created.id, created);
+      return created;
+    },
+
+    async getDocuments(organizationId) { return [...documents.values()]; },
+    async getDocumentsByProject(projectId) {
+      return [...documents.values()].filter(d => d.projectId === projectId);
+    },
+    async getDocument(id) { return documents.get(id); },
+    async createDocument(doc) {
+      const created: Document = { id: nextId(), uploadedAt: new Date(), ...doc };
+      documents.set(created.id, created);
+      return created;
+    },
+    async deleteDocument(id) { documents.delete(id); },
+
+    async getReductionTargets(organizationId) { return [...reductionTargets.values()]; },
+    async getReductionTargetsByProject(projectId) {
+      return [...reductionTargets.values()].filter(t => t.projectId === projectId);
+    },
+    async getReductionTarget(id) { return reductionTargets.get(id); },
+    async createReductionTarget(target) {
+      const created: ReductionTarget = { id: nextId(), createdAt: new Date(), ...target };
+      reductionTargets.set(created.id, created);
+      return created;
+    },
+    async deleteReductionTarget(id) { reductionTargets.delete(id); },
+
+    async getTelemetryReading(organizationId, sensorId) {
+      return [...telemetryReadings.values()].find(
+        (r) => r.organizationId === organizationId && r.sensorId === sensorId
+      );
+    },
+    async getTelemetryReadingsByProject(projectId, organizationId) {
+      return [...telemetryReadings.values()].filter(
+        (r) => r.projectId === projectId && r.organizationId === organizationId
+      );
+    },
+    async upsertTelemetryReading(reading: InsertTelemetryMeterReading) {
+      const existing = [...telemetryReadings.values()].find(
+        (r) => r.organizationId === reading.organizationId && r.sensorId === reading.sensorId
+      );
+      if (existing) {
+        const updated: TelemetryMeterReading = { ...existing, ...reading, updatedAt: new Date() } as TelemetryMeterReading;
+        telemetryReadings.set(existing.id, updated);
+        return updated;
+      }
+      const created: TelemetryMeterReading = {
+        id: nextId(),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        channel: null,
+        ...reading,
+      } as TelemetryMeterReading;
+      telemetryReadings.set(created.id, created);
+      return created;
+    },
+  };
+}

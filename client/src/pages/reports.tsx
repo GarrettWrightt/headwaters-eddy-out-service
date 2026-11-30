@@ -1,0 +1,422 @@
+import { useQuery } from "@tanstack/react-query";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Download, FileText, BarChart3, TrendingUp, Flame, Zap, Globe, ArrowRight } from "lucide-react";
+import { Link, useSearch } from "wouter";
+import { useEffect, useState } from "react";
+import { InventoryWorkspace, ProjectAccessNotice } from "@/components/inventory-workspace";
+import { projectSelectionState } from "@/lib/inventory-workflow";
+import { useToast } from "@/hooks/use-toast";
+import { formatEmissions, formatEmissionsShort } from "@/lib/utils";
+import {
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+  Legend,
+} from "recharts";
+import type { Project, Client, EmissionEntry } from "@shared/schema";
+
+export default function Reports() {
+  const search = useSearch();
+  const [selectedProjectId, setSelectedProjectId] = useState<string>(() => new URLSearchParams(search).get("project") || "all");
+  useEffect(() => { setSelectedProjectId(new URLSearchParams(search).get("project") || "all"); }, [search]);
+  const { toast } = useToast();
+
+  const { data: projects, isLoading: loadingProjects, isError: projectsFailed, refetch: retryProjects } = useQuery<Project[]>({
+    queryKey: ["/api/projects"],
+  });
+
+  const { data: clients } = useQuery<Client[]>({
+    queryKey: ["/api/clients"],
+  });
+
+  const { data: entries, isLoading: loadingEntries, isError: entriesFailed, refetch: retryEntries } = useQuery<EmissionEntry[]>({
+    queryKey: ["/api/emission-entries"],
+  });
+
+  const filteredEntries = selectedProjectId === "all"
+    ? entries || []
+    : entries?.filter((e) => e.projectId === selectedProjectId) || [];
+
+  const scope1Total = filteredEntries.filter((e) => e.scope === 1).reduce((s, e) => s + (e.totalCo2e || 0), 0);
+  const scope2Total = filteredEntries.filter((e) => e.scope === 2).reduce((s, e) => s + (e.totalCo2e || 0), 0);
+  const scope3Total = filteredEntries.filter((e) => e.scope === 3).reduce((s, e) => s + (e.totalCo2e || 0), 0);
+  const totalCost = filteredEntries.reduce((s, e) => s + (e.cost || 0), 0);
+
+  const categoryBreakdown: Record<string, number> = {};
+  filteredEntries.forEach((e) => {
+    const key = e.scopeCategory;
+    categoryBreakdown[key] = (categoryBreakdown[key] || 0) + (e.totalCo2e || 0);
+  });
+
+  const chartData = Object.entries(categoryBreakdown).map(([cat, val]) => ({
+    category: cat.length > 25 ? cat.slice(0, 25) + "..." : cat,
+    emissions: Number(val.toFixed(2)),
+  })).sort((a, b) => b.emissions - a.emissions);
+
+  const downloadReport = async (projectId: string, type: "report" | "audit-report") => {
+    try {
+      const url = projectId === "all"
+        ? `/api/${type === "report" ? "export-all" : "audit-logs/export"}`
+        : `/api/projects/${projectId}/${type}`;
+      const res = await fetch(url);
+      if (!res.ok) throw new Error("Report download failed");
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = blobUrl;
+      a.download = `${type}_${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(blobUrl);
+      toast({ title: "Downloaded successfully" });
+    } catch {
+      toast({ title: "Download failed", variant: "destructive" });
+    }
+  };
+
+  const isLoading = loadingProjects || loadingEntries;
+
+  const scope1Fmt = formatEmissions(scope1Total);
+  const scope2Fmt = formatEmissions(scope2Total);
+  const scope3Fmt = formatEmissions(scope3Total);
+  const selectionState = projectSelectionState(selectedProjectId, projects, projectsFailed ? "error" : loadingProjects ? "loading" : "success", true);
+  if (projectsFailed || ["loading", "unavailable"].includes(selectionState)) return <div className="p-4 md:p-8"><ProjectAccessNotice state={projectsFailed ? "error" : selectionState as "loading" | "unavailable"} retry={() => void retryProjects()} /></div>;
+  if (entriesFailed) return <div className="space-y-3 p-4 md:p-8"><p role="alert">Report data could not be loaded. No zero total is inferred.</p><Button onClick={() => void retryEntries()}>Retry report data</Button></div>;
+  const selectedProject = projects?.find(p => p.id === selectedProjectId);
+
+  return (
+    <div className="p-4 md:p-8 space-y-6 max-w-7xl mx-auto">
+      <div className="flex items-center justify-between flex-wrap gap-4">
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight" data-testid="text-reports-title">Reports</h1>
+          <p className="text-sm text-muted-foreground mt-1">
+            GHG inventory reports with full calculation transparency
+          </p>
+        </div>
+        <div className="flex items-center gap-2 flex-wrap">
+          <Select value={selectedProjectId} onValueChange={setSelectedProjectId}>
+            <SelectTrigger className="w-56" data-testid="select-report-project">
+              <SelectValue placeholder="All Projects" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Projects</SelectItem>
+              {projects?.map((p) => {
+                const client = clients?.find((c) => c.id === p.clientId);
+                return (
+                  <SelectItem key={p.id} value={p.id}>
+                    {p.name} ({client?.name})
+                  </SelectItem>
+                );
+              })}
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+
+      {selectedProject && <InventoryWorkspace key={selectedProject.id} project={selectedProject} reportPreparation />}
+      {!isLoading && (!projects?.length || !filteredEntries.length) && (
+        <Card data-testid="card-reports-empty">
+          <CardContent className="flex flex-col items-center justify-center py-16 text-muted-foreground">
+            <div className="h-14 w-14 rounded-xl bg-muted flex items-center justify-center mb-4">
+              <BarChart3 className="h-7 w-7 opacity-40" />
+            </div>
+            <h3 className="text-lg font-medium mb-1 text-foreground">
+              {!projects?.length ? "No projects yet" : "No emission data yet"}
+            </h3>
+            <p className="text-sm text-center max-w-sm mb-5">
+              {!projects?.length
+                ? "Create a client and project first, then add emission entries to generate GHG reports."
+                : "Add emission entries to a project to see your GHG inventory reports and charts."}
+            </p>
+            <div className="flex gap-2 flex-wrap justify-center">
+              {!projects?.length ? (
+                <Link href="/clients">
+                  <Button data-testid="button-reports-empty-clients">
+                    Start with Clients <ArrowRight className="ml-1 h-3.5 w-3.5" />
+                  </Button>
+                </Link>
+              ) : (
+                <Link href="/projects">
+                  <Button data-testid="button-reports-empty-projects">
+                    Go to Projects <ArrowRight className="ml-1 h-3.5 w-3.5" />
+                  </Button>
+                </Link>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <Card>
+          <CardContent className="p-4">
+            <div className="flex items-center gap-3">
+              <div className="rounded-lg bg-orange-500/10 p-2">
+                <Flame className="h-4 w-4 text-orange-500" />
+              </div>
+              <p className="text-xs text-muted-foreground font-medium">Scope 1 - Direct</p>
+            </div>
+            {isLoading ? <Skeleton className="h-7 w-24 mt-3" /> : (
+              <div className="mt-3" data-testid="text-report-scope1">
+                <p className="text-2xl font-bold">{scope1Fmt.value}</p>
+                <p className="text-xs text-muted-foreground">{scope1Fmt.unit}</p>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="p-4">
+            <div className="flex items-center gap-3">
+              <div className="rounded-lg bg-blue-500/10 p-2">
+                <Zap className="h-4 w-4 text-blue-500" />
+              </div>
+              <p className="text-xs text-muted-foreground font-medium">Scope 2 - Energy</p>
+            </div>
+            {isLoading ? <Skeleton className="h-7 w-24 mt-3" /> : (
+              <div className="mt-3" data-testid="text-report-scope2">
+                <p className="text-2xl font-bold">{scope2Fmt.value}</p>
+                <p className="text-xs text-muted-foreground">{scope2Fmt.unit}</p>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="p-4">
+            <div className="flex items-center gap-3">
+              <div className="rounded-lg bg-emerald-500/10 p-2">
+                <Globe className="h-4 w-4 text-emerald-500" />
+              </div>
+              <p className="text-xs text-muted-foreground font-medium">Scope 3 - Indirect</p>
+            </div>
+            {isLoading ? <Skeleton className="h-7 w-24 mt-3" /> : (
+              <div className="mt-3" data-testid="text-report-scope3">
+                <p className="text-2xl font-bold">{scope3Fmt.value}</p>
+                <p className="text-xs text-muted-foreground">{scope3Fmt.unit}</p>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="p-4">
+            <div className="flex items-center gap-3">
+              <div className="rounded-lg bg-violet-500/10 p-2">
+                <BarChart3 className="h-4 w-4 text-violet-500" />
+              </div>
+              <p className="text-xs text-muted-foreground font-medium">Total Cost</p>
+            </div>
+            {isLoading ? <Skeleton className="h-7 w-24 mt-3" /> : (
+              <div className="mt-3" data-testid="text-report-cost">
+                <p className="text-2xl font-bold">
+                  ${totalCost.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                </p>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-sm font-medium flex items-center gap-2">
+            <BarChart3 className="h-4 w-4" /> Emissions by Category
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {isLoading ? (
+            <Skeleton className="h-64 w-full" />
+          ) : chartData.length === 0 ? (
+            <div className="flex flex-col items-center justify-center h-48 text-muted-foreground">
+              <BarChart3 className="h-8 w-8 mb-2" />
+              <p className="text-sm">No data to display</p>
+            </div>
+          ) : (
+            <div className="h-72">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={chartData} layout="vertical" margin={{ left: 20, right: 20 }}>
+                  <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="hsl(var(--border))" />
+                  <XAxis type="number" fontSize={11} stroke="hsl(var(--muted-foreground))" tickFormatter={(v) => formatEmissionsShort(v)} />
+                  <YAxis type="category" dataKey="category" width={160} fontSize={10} stroke="hsl(var(--muted-foreground))" />
+                  <Tooltip
+                    formatter={(value: number) => [formatEmissionsShort(value), "Emissions"]}
+                    contentStyle={{
+                      background: "hsl(var(--card))",
+                      border: "1px solid hsl(var(--border))",
+                      borderRadius: "6px",
+                      fontSize: "12px",
+                    }}
+                  />
+                  <Bar dataKey="emissions" fill="hsl(var(--primary))" radius={[0, 4, 4, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-sm font-medium flex items-center gap-2">
+            <TrendingUp className="h-4 w-4" /> Year-over-Year Comparison
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {isLoading ? (
+            <Skeleton className="h-48 w-full" />
+          ) : (() => {
+            const projectsForComparison = selectedProjectId === "all" 
+              ? (projects || [])
+              : (projects || []).filter(p => p.id === selectedProjectId);
+
+            const periodData = projectsForComparison.map(p => {
+              const pEntries = (entries || []).filter(e => e.projectId === p.id);
+              const startYear = p.reportingPeriodStart?.slice(0, 4) || "N/A";
+              const s1 = pEntries.filter(e => e.scope === 1).reduce((s, e) => s + (e.totalCo2e || 0), 0);
+              const s2 = pEntries.filter(e => e.scope === 2).reduce((s, e) => s + (e.totalCo2e || 0), 0);
+              const s3 = pEntries.filter(e => e.scope === 3).reduce((s, e) => s + (e.totalCo2e || 0), 0);
+              return {
+                project: p.name.length > 25 ? p.name.slice(0, 25) + "..." : p.name,
+                period: `${p.reportingPeriodStart} to ${p.reportingPeriodEnd}`,
+                year: startYear,
+                scope1: s1,
+                scope2: s2,
+                scope3: s3,
+                total: s1 + s2 + s3,
+                entryCount: pEntries.length,
+                client: clients?.find(c => c.id === p.clientId)?.name || "",
+              };
+            }).filter(d => d.total > 0);
+
+            if (periodData.length === 0) {
+              return (
+                <div className="flex flex-col items-center justify-center h-48 text-muted-foreground">
+                  <TrendingUp className="h-8 w-8 mb-2" />
+                  <p className="text-sm">Add data to multiple projects to compare year-over-year</p>
+                </div>
+              );
+            }
+
+            const yoyChartData = periodData.map(d => ({
+              name: d.project,
+              "Scope 1": Number(d.scope1.toFixed(2)),
+              "Scope 2": Number(d.scope2.toFixed(2)),
+              "Scope 3": Number(d.scope3.toFixed(2)),
+            }));
+
+            return (
+              <div className="space-y-4">
+                <div className="h-64">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={yoyChartData} margin={{ left: 10, right: 10 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+                      <XAxis dataKey="name" fontSize={10} stroke="hsl(var(--muted-foreground))" />
+                      <YAxis fontSize={11} tickFormatter={(v) => formatEmissionsShort(v)} stroke="hsl(var(--muted-foreground))" />
+                      <Tooltip
+                        formatter={(value: number) => [formatEmissionsShort(value), ""]}
+                        contentStyle={{
+                          background: "hsl(var(--card))",
+                          border: "1px solid hsl(var(--border))",
+                          borderRadius: "6px",
+                          fontSize: "12px",
+                        }}
+                      />
+                      <Legend fontSize={11} />
+                      <Bar dataKey="Scope 1" fill="hsl(var(--chart-1))" radius={[4, 4, 0, 0]} />
+                      <Bar dataKey="Scope 2" fill="hsl(var(--chart-2))" radius={[4, 4, 0, 0]} />
+                      <Bar dataKey="Scope 3" fill="hsl(var(--chart-3))" radius={[4, 4, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm" data-testid="table-yoy-comparison">
+                    <thead>
+                      <tr className="border-b text-left">
+                        <th className="pb-2 font-medium">Project</th>
+                        <th className="pb-2 font-medium">Period</th>
+                        <th className="pb-2 font-medium text-right">Scope 1</th>
+                        <th className="pb-2 font-medium text-right">Scope 2</th>
+                        <th className="pb-2 font-medium text-right">Scope 3</th>
+                        <th className="pb-2 font-medium text-right">Total Emissions</th>
+                        <th className="pb-2 font-medium text-center">Entries</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {periodData.map((row, i) => (
+                        <tr key={i} className="border-b last:border-0">
+                          <td className="py-2">{row.project}</td>
+                          <td className="py-2 text-xs text-muted-foreground">{row.period}</td>
+                          <td className="py-2 text-right font-mono text-xs">{formatEmissionsShort(row.scope1)}</td>
+                          <td className="py-2 text-right font-mono text-xs">{formatEmissionsShort(row.scope2)}</td>
+                          <td className="py-2 text-right font-mono text-xs">{formatEmissionsShort(row.scope3)}</td>
+                          <td className="py-2 text-right font-mono text-xs font-medium">{formatEmissionsShort(row.total)}</td>
+                          <td className="py-2 text-center">{row.entryCount}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Year-over-year comparisons are most meaningful when projects use consistent boundaries, methodologies, and emission factors across reporting periods. GHG Protocol requires base year recalculation when structural changes occur.
+                </p>
+              </div>
+            );
+          })()}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between gap-2">
+          <CardTitle className="text-sm font-medium">Export Options</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <div className="flex items-center justify-between p-3 rounded-md border">
+            <div className="flex items-center gap-3">
+              <FileText className="h-5 w-5 text-primary" />
+              <div>
+                <p className="text-sm font-medium">GHG Inventory Report (CSV)</p>
+                <p className="text-xs text-muted-foreground">Full emissions data with calculation details</p>
+              </div>
+            </div>
+            <Button
+              variant="outline"
+              disabled={isLoading}
+              onClick={() => downloadReport(selectedProjectId, "report")}
+              data-testid="button-export-inventory"
+            >
+              <Download className="h-4 w-4 mr-1" /> Download
+            </Button>
+          </div>
+          <div className="flex items-center justify-between p-3 rounded-md border">
+            <div className="flex items-center gap-3">
+              <FileText className="h-5 w-5 text-chart-4" />
+              <div>
+                <p className="text-sm font-medium">Audit Trail Report (CSV)</p>
+                <p className="text-xs text-muted-foreground">Complete change log for compliance review</p>
+              </div>
+            </div>
+            <Button
+              variant="outline"
+              disabled={isLoading}
+              onClick={() => downloadReport(selectedProjectId, "audit-report")}
+              data-testid="button-export-audit"
+            >
+              <Download className="h-4 w-4 mr-1" /> Download
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
