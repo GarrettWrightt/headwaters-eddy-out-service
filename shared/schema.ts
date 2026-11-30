@@ -33,6 +33,14 @@ export const storedObjects = pgTable("stored_objects", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
+// Server-generated secrets kept in the database when no environment variable
+// supplies them (e.g. the session signing secret on a fresh Vercel + Neon deploy).
+export const appSecrets = pgTable("app_secrets", {
+  name: text("name").primaryKey(),
+  value: text("value").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
 export const organizations = pgTable("organizations", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   name: text("name").notNull(),

@@ -2,32 +2,40 @@
 // script/build-vercel.ts and loaded by api/index.js. Vercel serves the built
 // browser app from dist/public; this function handles /api/* only.
 // Database setup runs during the Vercel build (scripts/vercel-build.ts), not here.
+import "./load-env";
 import type { IncomingMessage, ServerResponse } from "http";
 
-const REQUIRED = ["DATABASE_URL", "SESSION_SECRET"];
-const missing = REQUIRED.filter((k) => !process.env[k]);
+// The site address comes from Vercel and the session secret from the database
+// when not set (see platform-env.ts, session-secret.ts). Only the database is required.
+const configured = Boolean(process.env.DATABASE_URL);
 
-// Load the app only when configured: it refuses to start without these settings.
-const ready = missing.length ? null : import("./app").then((m) => m.buildApp({ serveClient: false }));
+const ready = configured
+  ? import("./session-secret")
+      .then((m) => m.ensureSessionSecret())
+      .then(() => import("./app"))
+      .then((m) => m.buildApp({ serveClient: false }))
+  : null;
+ready?.catch(() => {}); // reported per request below
+
+function json(res: ServerResponse, status: number, body: unknown) {
+  res.statusCode = status;
+  res.setHeader("Content-Type", "application/json");
+  res.end(JSON.stringify(body));
+}
 
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
   if (!ready) {
-    res.statusCode = 503;
-    res.setHeader("Content-Type", "application/json");
-    res.end(JSON.stringify({
+    return json(res, 503, {
       status: "not_configured",
-      message: `Headwaters is deployed but missing ${missing.join(" and ")}. In Vercel: connect a database (Storage -> Neon), add the variables under Settings -> Environment Variables for Production and Preview, then redeploy.`,
-      missing,
-    }));
-    return;
+      message: "Headwaters is deployed but has no database. In Vercel, open Storage, create a Neon database, connect it to this project (tick Production and Preview), then redeploy.",
+      missing: ["DATABASE_URL"],
+    });
   }
   try {
     const app = await ready;
     return app(req as any, res as any);
   } catch (err) {
     console.error("[vercel] App failed to start:", err);
-    res.statusCode = 500;
-    res.setHeader("Content-Type", "application/json");
-    res.end(JSON.stringify({ status: "error", message: "Headwaters failed to start. Check the function logs in Vercel." }));
+    return json(res, 500, { status: "error", message: "Headwaters failed to start. Check the function logs in Vercel (Deployments, then Logs)." });
   }
 }

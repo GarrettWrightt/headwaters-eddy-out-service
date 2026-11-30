@@ -267,7 +267,17 @@ export async function registerRoutes(
 
   // --- Health Check ---
   app.get("/api/health", (_req, res) => {
-    res.json({ status: "ok", timestamp: new Date().toISOString() });
+    // Lists remaining setup steps without revealing any values.
+    const emailReady = Boolean(process.env.SENDGRID_API_KEY || (process.env.SMTP_USER && process.env.SMTP_PASS));
+    const allowListed = (process.env.BETA_ALLOWED_EMAILS || "").split(",").filter(e => e.trim()).length;
+    const todo: string[] = [];
+    if (isProduction() && !emailReady) todo.push("Add SMTP_USER and SMTP_PASS (or SENDGRID_API_KEY) so sign-up verification emails can be sent.");
+    if (isProduction() && !allowListed) todo.push("Add BETA_ALLOWED_EMAILS with the email addresses allowed to sign up.");
+    res.json({
+      status: "ok",
+      timestamp: new Date().toISOString(),
+      setup: { emailDelivery: emailReady, allowedSignupEmails: allowListed, appUrl: process.env.APP_URL || null, todo },
+    });
   });
 
   function serializeUser(user: any) {
