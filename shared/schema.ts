@@ -154,6 +154,10 @@ export const projects = pgTable("projects", {
   reportTitle: text("report_title"),
   preparerName: text("preparer_name"),
   country: text("country"),
+  // ISO 3166-2 subdivision without the country prefix: US state ("MT") or Canadian province ("BC")
+  stateProvince: text("state_province"),
+  // US only: eGRID subregion acronym ("NWPP"). Defaults from the state; confirm by ZIP when a state spans several.
+  gridSubregion: text("grid_subregion"),
   inventoryBoundary: jsonb("inventory_boundary").$type<InventoryBoundary>().notNull().default({}),
   createdAt: timestamp("created_at").defaultNow(),
 });
@@ -185,7 +189,24 @@ export const emissionFactors = pgTable("emission_factors", {
   notes: text("notes"),
   organizationId: varchar("organization_id"),
   isCustom: boolean("is_custom").default(false),
-});
+  // Traceability for library factors (null for custom and pre-2026.11 factors).
+  libraryId: text("library_id"),
+  libraryVersion: text("library_version"),
+  // "all" (CO2+CH4+N2O), "co2", "ch4_n2o", or "co2e" (published total only)
+  gasCoverage: text("gas_coverage"),
+  // Most specific location: ISO 3166 alpha-2 country, "US-eGRID-NWPP", "CA-BC"
+  regionCode: text("region_code"),
+  sourceLicense: text("source_license"),
+  sourceUrl: text("source_url"),
+  sourceFile: text("source_file"),
+  sourceFileSha256: text("source_file_sha256"),
+  sourceLocation: text("source_location"),
+  dataYear: text("data_year"),
+  // Retired library factors stay for entries that reference them but are hidden from pickers.
+  isActive: boolean("is_active").notNull().default(true),
+}, (table) => ({
+  libraryVersionIdx: index("idx_emission_factors_library_version").on(table.libraryVersion),
+}));
 
 export const insertEmissionFactorSchema = createInsertSchema(emissionFactors).omit({ id: true });
 export type InsertEmissionFactor = z.infer<typeof insertEmissionFactorSchema>;

@@ -1,5 +1,6 @@
 import { Link } from "wouter";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { FACTOR_SOURCES, FACTOR_SOURCES_SHORT } from "@shared/factor-library-info";
 
 export default function Privacy() {
   return (
@@ -99,29 +100,12 @@ export default function Privacy() {
               Our emission factor database incorporates data from several authoritative sources, each subject to its own licensing terms:
             </p>
             <ul className="text-muted-foreground list-disc pl-5 space-y-2 mt-2">
-              <li>
-                <span className="font-medium">Open CEDA 2025 (Comprehensive Environmental Data Archive)</span> &mdash;
-                Spend-based emission factors licensed under the{" "}
-                <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer" className="underline">
-                  Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)
-                </a>{" "}
-                license. We have adapted this data by converting factors from the original denomination (kgCO2e per 1,000 JPY) to kgCO2e per USD
-                using 2024 exchange rates, and by selecting a subset of 120 key industry sectors across 15 countries from the full dataset.
-                In accordance with the ShareAlike provision, any redistribution of our derived Open CEDA data is offered under the same CC BY-SA 4.0 license.
-              </li>
-              <li>
-                <span className="font-medium">DEFRA 2025 UK Government GHG Conversion Factors</span> &mdash;
-                Published by the UK Department for Energy Security and Net Zero under the{" "}
-                <a href="https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/" target="_blank" rel="noopener noreferrer" className="underline">
-                  Open Government Licence v3.0
-                </a>.
-              </li>
-              <li>
-                <span className="font-medium">IPCC, EPA, IEA, and other national government sources</span> &mdash;
-                Emission factors from the Intergovernmental Panel on Climate Change Assessment Reports, the US Environmental Protection Agency
-                Emission Factors Hub, the International Energy Agency, and various national government environmental agencies. These are
-                used in accordance with their respective public data policies.
-              </li>
+              {FACTOR_SOURCES.map((src) => (
+                <li key={src.name}>
+                  <span className="font-medium">{src.name}</span> ({src.publisher}, {src.version}) &mdash; {src.covers}. Licensed under{" "}
+                  <a href={src.url} target="_blank" rel="noopener noreferrer" className="underline">{src.license}</a>. {src.attribution}
+                </li>
+              ))}
             </ul>
           </section>
 

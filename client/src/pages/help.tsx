@@ -18,6 +18,7 @@ import {
   HelpCircle,
   LifeBuoy,
 } from "lucide-react";
+import { FACTOR_LIBRARY_LABEL, FACTOR_COUNT_LABEL, FACTOR_SOURCES, FACTOR_SOURCES_SHORT } from "@shared/factor-library-info";
 
 interface FaqItem {
   q: string;
@@ -64,7 +65,7 @@ const FAQS: FaqItem[] = [
   {
     category: "Emission Factors",
     q: "What is an emission factor?",
-    a: "An emission factor converts an activity (like 1 kWh of electricity or 1 litre of diesel) into kgCO2e. Headwaters ships with 2,922+ verified factors from DEFRA 2025, EPA 2025, eGRID2023, Ember, IPCC, and Open CEDA. You can browse them on the Emission Factors page.",
+    a: `An emission factor converts an activity (like 1 kWh of electricity or 1 litre of diesel) into kgCO2e. Headwaters ships with ${FACTOR_LIBRARY_LABEL} from ${FACTOR_SOURCES_SHORT}. Set a project's country, state or province and Headwaters picks the matching factor for that location. You can browse them all on the Emission Factors page.`,
   },
   {
     category: "Emission Factors",

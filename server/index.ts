@@ -1,5 +1,6 @@
 import "./load-env";
 import express, { type Request, Response, NextFunction } from "express";
+import compression from "compression";
 import { registerRoutes } from "./routes";
 import { serveStatic } from "./static";
 import { createServer } from "http";
@@ -53,6 +54,9 @@ const stripeWebhookHandler = async (req: express.Request, res: express.Response)
     res.status(400).json({ error: 'Webhook processing failed' });
   }
 };
+
+// gzip responses: the factor library (~8 MB of JSON) compresses to under 200 KB.
+app.use(compression());
 
 app.post('/api/billing/webhook', express.raw({ type: 'application/json' }), stripeWebhookHandler);
 app.post('/api/stripe/webhook', express.raw({ type: 'application/json' }), stripeWebhookHandler);

@@ -35,7 +35,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { FolderKanban, Search, Plus, Trash2, ArrowRight, AlertCircle, MapPin } from "lucide-react";
-import { COUNTRY_LIST } from "@/lib/guided-questions";
+import { ProjectLocationFields } from "@/components/project-location-fields";
+import type { ProjectLocation } from "@shared/locations";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { ProjectTypeSelector, ProjectTypeBadge } from "@/components/project-type-selector";
@@ -59,6 +60,7 @@ export default function Projects() {
   }, [isBusiness, user?.companyClientId]);
   const [projectFormError, setProjectFormError] = useState("");
   const [selectedProjectType, setSelectedProjectType] = useState("");
+  const [location, setLocation] = useState<ProjectLocation>({});
 
   const { data: projects, isLoading: loadingProjects } = useQuery<Project[]>({
     queryKey: ["/api/projects"],
@@ -136,7 +138,9 @@ export default function Projects() {
       baselineYear: (fd.get("baselineYear") as string) || undefined,
       notes: (fd.get("notes") as string) || undefined,
       projectType: selectedProjectType || undefined,
-      country: (fd.get("country") as string) || undefined,
+      country: location.country || undefined,
+      stateProvince: location.stateProvince || undefined,
+      gridSubregion: location.gridSubregion || undefined,
     });
   };
 
@@ -154,7 +158,7 @@ export default function Projects() {
               : `All GHG inventory projects across your clients`}
           </p>
         </div>
-        {canWrite && <Dialog open={createOpen} onOpenChange={(v) => { setCreateOpen(v); if (!v) { setSelectedClientId(isBusiness && user?.companyClientId ? user.companyClientId : ""); setProjectFormError(""); setSelectedProjectType(""); } }}>
+        {canWrite && <Dialog open={createOpen} onOpenChange={(v) => { setCreateOpen(v); if (!v) { setSelectedClientId(isBusiness && user?.companyClientId ? user.companyClientId : ""); setProjectFormError(""); setSelectedProjectType(""); setLocation({}); } }}>
           <DialogTrigger asChild>
             <Button className="gap-2 shrink-0" data-testid="button-new-project">
               <Plus className="h-4 w-4" /> New Project
@@ -247,22 +251,7 @@ export default function Projects() {
                 />
               </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="proj-country" className="flex items-center gap-1.5">
-                  <MapPin className="h-3.5 w-3.5 text-muted-foreground" /> Country / region
-                </Label>
-                <Select name="country">
-                  <SelectTrigger id="proj-country" data-testid="select-project-country">
-                    <SelectValue placeholder="Select country… (optional)" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {COUNTRY_LIST.map((c) => (
-                      <SelectItem key={c.code} value={c.code}>{c.name}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <p className="text-xs text-muted-foreground">Used to match location-specific emission factors.</p>
-              </div>
+              <ProjectLocationFields value={location} onChange={setLocation} compact />
 
               <div className="space-y-1.5">
                 <Label htmlFor="notes">Notes</Label>

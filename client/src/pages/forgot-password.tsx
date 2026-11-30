@@ -4,6 +4,7 @@ import { Droplets, AlertCircle, CheckCircle, ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { FACTOR_LIBRARY_LABEL, FACTOR_COUNT_LABEL, FACTOR_SOURCES, FACTOR_SOURCES_SHORT } from "@shared/factor-library-info";
 
 export default function ForgotPassword() {
   const [username, setUsername] = useState("");
@@ -47,7 +48,7 @@ export default function ForgotPassword() {
           <blockquote className="text-primary-foreground/90 text-xl font-medium leading-relaxed mb-4">
             "Chart your path to a more sustainable stream."
           </blockquote>
-          <p className="text-primary-foreground/60 text-sm">GHG Protocol · ISO 14064 · 2,922+ Verified Emission Factors</p>
+          <p className="text-primary-foreground/60 text-sm">GHG Protocol · ISO 14064 · {FACTOR_LIBRARY_LABEL}</p>
         </div>
         <p className="text-primary-foreground/40 text-xs">By Eddy Out Sustainability Consulting</p>
       </div>

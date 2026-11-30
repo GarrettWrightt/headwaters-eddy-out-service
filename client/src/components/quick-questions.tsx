@@ -118,7 +118,7 @@ export function QuickQuestions({ projectId, projectCountry, onDone }: QuickQuest
       for (const q of scopeStep.questions) {
         try {
           const res = await fetch(
-            `/api/emission-factors/best-match?${factorSearchQuery(q, projectCountry)}`
+            `/api/emission-factors/best-match?${factorSearchQuery(q, projectCountry, projectId || undefined)}`
           );
           if (res.ok) {
             const data = await res.json();

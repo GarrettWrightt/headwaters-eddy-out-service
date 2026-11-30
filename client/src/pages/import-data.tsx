@@ -124,7 +124,7 @@ const COLUMN_MAPPINGS: ColumnMappingDef[] = [
     label: "Factor Source",
     required: false,
     question: "Which column names the source of the emission factor?",
-    why: "e.g. 'DEFRA 2024' or 'Supplier EPD'. Recorded in the audit trail to satisfy GHG Protocol documentation requirements.",
+    why: "e.g. 'DESNZ 2026' or 'Supplier EPD'. Recorded in the audit trail to satisfy GHG Protocol documentation requirements.",
   },
   {
     key: "dataQuality",

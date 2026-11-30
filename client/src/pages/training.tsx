@@ -25,6 +25,7 @@ import {
   Compass,
   Lightbulb,
 } from "lucide-react";
+import { FACTOR_LIBRARY_LABEL, FACTOR_COUNT_LABEL, FACTOR_SOURCES, FACTOR_SOURCES_SHORT } from "@shared/factor-library-info";
 
 interface Lesson {
   heading: string;
@@ -142,7 +143,7 @@ const MODULES: Module[] = [
       },
       {
         heading: "Emission factors & custom factors",
-        body: "Browse 2,922+ verified factors on the Emission Factors page. Need a supplier-specific number? Click 'Add Custom Factor' to create one that's private to your organization.",
+        body: `Browse the library of ${FACTOR_COUNT_LABEL} published factors on the Emission Factors page; each one names its source file and row. Need a supplier-specific number? Click 'Add Custom Factor' to create one that's private to your organization.`,
       },
       {
         heading: "Validation & data quality",

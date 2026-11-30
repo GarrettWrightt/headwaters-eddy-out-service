@@ -2,14 +2,16 @@
  * Activity quantities stay in the units the user entered. Only the quantity
  * passed to a published factor is converted; factor values are never relabeled.
  */
-type Dimension = "volume" | "mass" | "distance" | "passenger-distance" | "freight-distance" | "area" | "energy" | "USD" | "GBP" | "EUR" | "count";
+type Dimension = "volume" | "mass" | "distance" | "passenger-distance" | "freight-distance" | "area" | "energy" | "energy-net-cv" | "USD" | "GBP" | "EUR" | "count" | "room-night" | "fte-hour";
 type Unit = { label: string; dimension: Dimension; scale: number };
 const definitions: Array<[Unit, string[]]> = [
   [{ label: "litres", dimension: "volume", scale: 1 }, ["l", "litre", "litres", "liter", "liters"]],
   [{ label: "US gallons", dimension: "volume", scale: 3.785411784 }, ["us gallon", "us gallons", "us gal", "gal us", "gallon us", "gallons us"]],
   [{ label: "UK imperial gallons", dimension: "volume", scale: 4.54609 }, ["imperial gallon", "imperial gallons", "uk gallon", "uk gallons", "uk imperial gallons", "imp gal"]],
+  [{ label: "million litres", dimension: "volume", scale: 1e6 }, ["million litres", "million liters", "ml (million litres)"]],
   [{ label: "m³", dimension: "volume", scale: 1000 }, ["m3", "m³", "cubic metre", "cubic metres", "cubic meter", "cubic meters"]],
-  [{ label: "ft³", dimension: "volume", scale: 28.316846592 }, ["ft3", "ft³", "cubic feet", "cubic foot"]],
+  // scf: standard cubic feet, as US gas factors publish them
+  [{ label: "ft³", dimension: "volume", scale: 28.316846592 }, ["ft3", "ft³", "cubic feet", "cubic foot", "scf", "standard cubic feet", "standard cubic foot"]],
   [{ label: "kg", dimension: "mass", scale: 1 }, ["kg", "kilogram", "kilograms"]],
   [{ label: "g", dimension: "mass", scale: 0.001 }, ["g", "gram", "grams"]],
   [{ label: "lb", dimension: "mass", scale: 0.45359237 }, ["lb", "lbs", "pound", "pounds"]],
@@ -23,7 +25,10 @@ const definitions: Array<[Unit, string[]]> = [
   [{ label: "US short ton-miles", dimension: "freight-distance", scale: 0.90718474 * 1.609344 }, ["us short ton-mile", "us short ton-miles", "short ton-mile", "short ton-miles"]],
   [{ label: "m²", dimension: "area", scale: 1 }, ["m2", "m²", "square metre", "square metres", "square meter", "square meters"]],
   [{ label: "ft²", dimension: "area", scale: 0.09290304 }, ["ft2", "ft²", "sq ft", "square feet", "square foot"]],
-  [{ label: "kWh", dimension: "energy", scale: 1 }, ["kwh", "kw.h"]],
+  // UK bills and DESNZ "Gross CV" kWh are ordinary kWh. Net-CV kWh only matches itself: converting between
+  // gross and net calorific value needs a fuel-specific ratio, so it is never done silently.
+  [{ label: "kWh", dimension: "energy", scale: 1 }, ["kwh", "kw.h", "kwh (gross cv)"]],
+  [{ label: "kWh (Net CV)", dimension: "energy-net-cv", scale: 1 }, ["kwh (net cv)"]],
   [{ label: "MWh", dimension: "energy", scale: 1000 }, ["mwh"]],
   [{ label: "MJ", dimension: "energy", scale: 1 / 3.6 }, ["mj"]],
   [{ label: "GJ", dimension: "energy", scale: 1000 / 3.6 }, ["gj"]],
@@ -33,6 +38,8 @@ const definitions: Array<[Unit, string[]]> = [
   [{ label: "GBP", dimension: "GBP", scale: 1 }, ["gbp"]],
   [{ label: "EUR", dimension: "EUR", scale: 1 }, ["eur"]],
   [{ label: "units", dimension: "count", scale: 1 }, ["unit", "units", "item", "items"]],
+  [{ label: "room-nights", dimension: "room-night", scale: 1 }, ["room-night", "room-nights", "room night", "room nights", "room per night", "nights"]],
+  [{ label: "FTE working hours", dimension: "fte-hour", scale: 1 }, ["fte working hour", "fte working hours", "fte-hour", "fte-hours"]],
 ];
 
 export function activityDenominator(value: string): string {
@@ -47,6 +54,10 @@ function definition(value: string): Unit | undefined {
   const normalized = normalize(value);
   const bare = normalized.split(/\s+(?:of|consumed|driven|flown|shipped|commuted|leased|across)\b/)[0];
   return definitions.find(([, aliases]) => aliases.includes(normalized) || aliases.includes(bare))?.[0];
+}
+/** True when the unit (or a factor unit like "kgCO2e/US gallon") is one the converter understands. */
+export function isKnownActivityUnit(value: string): boolean {
+  return Boolean(definition(value));
 }
 export function isUSCountry(country?: string | null): boolean {
   return ["us", "usa", "united states", "united states of america"].includes((country || "").trim().toLowerCase());
@@ -78,7 +89,8 @@ export function preferredActivityUnit(unit: string, country?: string | null): st
     "passenger-distance": "passenger-miles",
     "freight-distance": "US short ton-miles",
     area: "ft²",
-    energy: parsed.label === "kWh" ? "kWh" : "MMBtu",
+    // Electricity is billed in kWh in the US, so kWh/MWh factors keep kWh; fuels and steam use MMBtu.
+    energy: parsed.label === "kWh" || parsed.label === "MWh" ? "kWh" : "MMBtu",
   } as Partial<Record<Dimension, string>>)[parsed.dimension] || parsed.label;
 }
 export function countryUnitText(text: string, country?: string | null): string {

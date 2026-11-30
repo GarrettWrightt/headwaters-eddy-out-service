@@ -348,10 +348,18 @@ export class DatabaseStorage implements IStorage {
 
   async getEmissionFactors(organizationId?: string) {
     if (organizationId) {
+      // Active shared library + this org's custom factors + retired library factors
+      // that this org's saved entries still reference (so their details keep rendering).
+      const referencedByOrg = db
+        .selectDistinct({ id: emissionEntries.emissionFactorId })
+        .from(emissionEntries)
+        .innerJoin(projects, eq(emissionEntries.projectId, projects.id))
+        .where(and(eq(projects.organizationId, organizationId), sql`${emissionEntries.emissionFactorId} IS NOT NULL`));
       return db.select().from(emissionFactors).where(
         or(
-          sql`${emissionFactors.organizationId} IS NULL`,
+          and(sql`${emissionFactors.organizationId} IS NULL`, eq(emissionFactors.isActive, true)),
           eq(emissionFactors.organizationId, organizationId),
+          sql`${emissionFactors.id} IN (${referencedByOrg})`,
         )
       );
     }

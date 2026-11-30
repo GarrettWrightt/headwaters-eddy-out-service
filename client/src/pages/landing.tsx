@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardFooter } from "@/components/ui/card"
 import { BarChart3, Shield, FileCheck, Droplets, ArrowRight, TrendingDown, Globe, Database, CheckCircle, Check, Briefcase, Building2, Leaf, Users, Award, Zap, Star, ClipboardList, Users2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PLAN_TIERS, PLAN_NAMES } from "@shared/plan-tiers";
+import { FACTOR_LIBRARY_LABEL, FACTOR_COUNT_LABEL, FACTOR_SOURCES, FACTOR_SOURCES_SHORT } from "@shared/factor-library-info";
 
 const STARTER_FEATURES = [
   "Single-company workspace",
@@ -279,7 +280,7 @@ export default function Landing() {
               <ul className="space-y-2.5 mb-6">
                 {[
                   "Pre-configured company workspace on signup",
-                  "Guided data entry with 2,922 verified emission factors",
+                  `Guided data entry with ${FACTOR_LIBRARY_LABEL}`,
                   "Reduction targets with SBTi-aligned scenarios",
                   "Anomaly detection & data quality scoring",
                   "Downloadable GHG reports for CSRD, GRI, TCFD",
@@ -419,7 +420,7 @@ export default function Landing() {
             <ul className="space-y-2 mb-6 flex-1">
               {[
                 "Pre-configured company workspace on signup",
-                "Guided Scope 1, 2 & 3 data entry with 2,922 factors",
+                `Guided Scope 1, 2 & 3 data entry with ${FACTOR_COUNT_LABEL} factors`,
                 "Reduction targets with SBTi-aligned scenarios",
                 "Anomaly detection & data quality scoring",
                 "Downloadable GHG reports for CSRD, GRI, TCFD"
@@ -442,7 +443,7 @@ export default function Landing() {
       <section className="border-y bg-muted/30">
         <div className="max-w-6xl mx-auto px-6 py-12 grid grid-cols-2 md:grid-cols-4 gap-8 text-center">
           {[
-            { value: "2,922+", label: "Verified emission factors" },
+            { value: FACTOR_COUNT_LABEL, label: "Traceable emission factors" },
             { value: "16", label: "Authoritative sources" },
             { value: "15", label: "Countries covered" },
             { value: "ISO 14064", label: "Audit trail ready" },
@@ -465,7 +466,7 @@ export default function Landing() {
         </div>
         <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
           {[
-            { icon: Database, title: "2,922+ Emission Factors", desc: "DEFRA 2025, EPA, eGRID2023, Ember, Open CEDA, IPCC — all verified, with gas-level breakdowns, GWP source tracking (AR4/AR5/AR6), and methodology references." },
+            { icon: Database, title: `${FACTOR_COUNT_LABEL} Emission Factors`, desc: `${FACTOR_SOURCES_SHORT}. Every factor names its publisher file and row, and the project location picks the right one automatically.` },
             { icon: Shield, title: "Full Audit Trail", desc: "Every data change logged with previous and new value snapshots. Export a legal-defense-ready CSV for regulators or auditors." },
             { icon: BarChart3, title: "Scope 1, 2 & 3 Engine", desc: "Market-based and location-based Scope 2 reporting. All 15 Scope 3 categories. Cascading factor selection with inline detail panel." },
             { icon: FileCheck, title: "CSV Import Wizard", desc: "Drag-and-drop upload with smart column auto-mapping, row-level validation, and batch insert with full audit logging." },
@@ -491,7 +492,7 @@ export default function Landing() {
         <div className="max-w-6xl mx-auto px-6 py-10">
           <p className="text-xs text-center text-muted-foreground mb-6 uppercase tracking-widest font-semibold">Emission factor sources</p>
           <div className="flex flex-wrap gap-3 justify-center">
-            {["DEFRA 2025", "Open CEDA 2025", "EPA", "EPA eGRID", "IEA", "IPCC AR5", "GHG Protocol Scope 2", "Environment Canada", "Australian Government", "AIB", "Green-e", "IPCC AR6"].map((src) => (
+            {["Emission Factors Hub 2026", "EPA eGRID2024", "UK DESNZ 2026", "Environment and Climate Change Canada", "Ember", "US Supply Chain GHG Factors", "IPCC AR6 GWPs"].map((src) => (
               <Badge key={src} variant="outline" className="text-xs px-3 py-1 rounded-full">{src}</Badge>
             ))}
           </div>

@@ -3,8 +3,10 @@
 GHG emissions tracking for sustainability consultants who manage several
 clients and for small and mid-sized businesses that track their own footprint.
 Built by Eddy Out Sustainability Consulting around the GHG Protocol and
-ISO 14064, with 2,900+ emission factors (DEFRA 2025, Open CEDA, EPA 2025,
-eGRID2023, Ember, IPCC), audit-ready reporting and multi-tenant permissions.
+ISO 14064, with 4,500+ traceable emission factors (Emission Factors Hub 2026
+with eGRID2024, UK DESNZ 2026, Canada ECCC 2026, Ember, US supply-chain spend
+factors), location-based factor matching, audit-ready reporting and
+multi-tenant permissions.
 
 > *Chart your path to a more sustainable stream.*
 
@@ -14,7 +16,8 @@ PostgreSQL; nothing depends on Replit services.
 ## Features
 
 - **Scope 1, 2 and 3 accounting** in kgCO2e, with location- and market-based Scope 2
-- **Emission factor library** with source and GWP traceability, plus custom factors
+- **Emission factor library**: every factor names the publisher file, checksum, sheet and row it came from; plus custom factors
+- **Location-based factors**: a project's country, US state (eGRID subregion) or Canadian province picks the matching factor automatically
 - **Data entry**: manual forms, guided questions, CSV/Excel import with column
   mapping, and PDF utility-bill extraction (Claude)
 - **Reports**: GHG inventory report (DOCX), audit document, GHG Protocol audit CSV
@@ -23,6 +26,32 @@ PostgreSQL; nothing depends on Replit services.
 - **Teams**: organizations with `admin` / `editor` / `viewer` roles and email invites
 - **Beta tooling**: allow-listed sign-up, in-app feedback button, demo workspaces in development
 - **Billing**: Stripe subscriptions, switched off during the free beta
+
+## Emission factors and project location
+
+The library lives in `data/factor-library/` (publisher files plus extracted
+factors) and is converted into the app's format by
+`scripts/factors/convert_library.py`; see `scripts/factors/README.md` to update
+it. On startup the server loads the current version and retires older library
+factors. Factors that saved entries still use stay attached to those entries.
+
+Each project has a **location**: country, then state or province for the US and
+Canada, then (US only) an eGRID subregion. Headwaters uses it to pick factors:
+
+| Project location | Electricity | Fuels, travel, waste |
+|---|---|---|
+| US state | eGRID2024 subregion for the state (pick the subregion where a state spans several; confirm by ZIP in EPA Power Profiler) | Emission Factors Hub 2026 (US) |
+| US, no state | eGRID US average | Emission Factors Hub 2026 (US) |
+| Canadian province | ECCC provincial consumption intensity | ECCC Canadian factors (provincial natural gas CO2) |
+| United Kingdom | DESNZ 2026 | DESNZ 2026 |
+| Other countries | Ember national grid average (lifecycle basis, labelled as such) | Offered from UK or US sources for review; not filled in automatically |
+
+The automatic choice appears in the manual entry form ("Picked for this
+project's location"), guided setup and quick questions, and ranks first in
+factor search. Users can override it. Changing a project's location affects
+new entries only; saved entries keep the factor they were calculated with.
+The ranking rules are in `shared/locations.ts` and tested against the real
+library in `tests/unit/locations.test.ts`.
 
 ## Stack
 
@@ -161,13 +190,14 @@ shared/      Drizzle tables, Zod schemas, shared types
 scripts/     Schema push, Stripe product seeding, migrations, browser checks
 script/      Production build (Vite + esbuild)
 tests/       Vitest unit/integration suites and Playwright e2e
-data/        Emission factor JSON (separately licensed, see data/LICENSE.md)
+data/        Emission factor library and converted factors (separately licensed, see data/LICENSE.md)
 marketing/   The original headwatersreporting.com landing page (static HTML)
 docs/        Architecture notes carried over from the Replit project
 ```
 
 ## License
 
-MIT, see [`LICENSE`](./LICENSE). The emission factor datasets under `data/`
-carry their own licenses (Open CEDA 2025 under CC BY-SA 4.0; DEFRA 2025 under
-the UK Open Government Licence v3.0); see [`data/LICENSE.md`](./data/LICENSE.md).
+MIT, see [`LICENSE`](./LICENSE). The emission factor data under `data/` keeps
+its publishers' licenses (CC BY 4.0, UK Open Government Licence v3.0, Open
+Government Licence - Canada) and requires attribution; see
+[`data/LICENSE.md`](./data/LICENSE.md).

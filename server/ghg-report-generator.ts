@@ -12,6 +12,15 @@ import {
 } from "docx";
 import type { LogoImage } from "./logo-storage";
 import { boundaryReportLines, type InventoryBoundary } from "@shared/inventory-boundary";
+import { FACTOR_SOURCES } from "@shared/factor-library-info";
+
+/** License for entries saved before factors recorded their own license. */
+function legacyLicense(source?: string): string {
+  if (!source) return "See source";
+  if (/DEFRA|DESNZ/i.test(source)) return "OGL v3.0";
+  if (/CEDA/i.test(source)) return "CC BY-SA 4.0";
+  return "See source";
+}
 
 // ============================================================================
 // TYPES
@@ -47,7 +56,7 @@ export interface ReportData {
     grandTotal: number;
   };
   scope2Method?: "location" | "market" | "both";
-  emissionFactors?: Array<{ source: string; count?: number; year?: string | number; coverage?: string }>;
+  emissionFactors?: Array<{ source: string; count?: number; year?: string | number; coverage?: string; license?: string }>;
   calculationRecords?: Array<{ description: string; basis: string }>;
   targets?: {
     targetYear?: number;
@@ -597,14 +606,8 @@ export async function generateGHGReport(data: ReportData): Promise<Buffer> {
               ef.source || "",
               ef.coverage || "GHG emissions",
               String(ef.year || ""),
-              ef.source?.includes("DEFRA") ? "OGL v3.0" : ef.source?.includes("CEDA") ? "CC BY-SA 4.0" : "Public domain / open",
-            ]) : [
-              ["DEFRA", "UK: fuels, refrigerants, travel, freight, waste, homeworking", "2025", "OGL v3.0"],
-              ["Open CEDA", "Spend-based, 120 sectors x 15 countries", "2025", "CC BY-SA 4.0"],
-              ["EPA eGRID", "U.S. grid electricity", "2024", "Public domain"],
-              ["IEA", "Grid electricity (12+ countries)", "2024", "IEA Terms"],
-              ["IPCC 2006", "Stationary/mobile combustion", "2006", "Public domain"],
-            ],
+              ef.license || legacyLicense(ef.source),
+            ]) : FACTOR_SOURCES.map(src => [src.name, src.covers, src.version, src.license]),
             [2200, 3500, 1200, 2460]
           ),
           spacer(),

@@ -116,8 +116,12 @@ export function calculateWithEmissionFactor(
   const gwpUsed = ef.gwpSource || "AR5";
   const approach = ef.isMarketBased ? "Market-based" : ef.isLocationBased ? "Location-based" : "Not recorded";
 
-  const ch4Gwp = gwpUsed === "AR5" ? 28 : gwpUsed === "AR6" ? 27.9 : 25;
-  const n2oGwp = gwpUsed === "AR5" ? 265 : gwpUsed === "AR6" ? 273 : 298;
+  // AR6 CH4 uses the non-fossil value (27) that the Emission Factors Hub specifies for combustion,
+  // matching how the factor library combines per-gas factors.
+  const GWP_SETS: Record<string, [number, number]> = { AR4: [25, 298], AR5: [28, 265], AR6: [27, 273] };
+  const gwpSet = GWP_SETS[gwpUsed];
+  const ch4Gwp = gwpSet ? gwpSet[0] : "n/a (CO2e total published)";
+  const n2oGwp = gwpSet ? gwpSet[1] : "n/a (CO2e total published)";
 
   const calcMethod = [
     `Activity: ${activityData} ${activityUnit}`,

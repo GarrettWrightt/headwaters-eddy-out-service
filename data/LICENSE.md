@@ -1,41 +1,41 @@
-# Emission Factor Data Licensing
+# Data licenses
 
-This file documents the licensing terms for the emission factor data contained in this directory.
+The emission factor data in this directory comes from openly licensed public
+sources. The application code is MIT licensed (see `../LICENSE`); the data keeps
+its publishers' licenses below.
 
-## Open CEDA 2025
+- `factor-library/` holds the traceable library: the publishers' original files
+  in `factor-library/sources/` (Ember is a verbatim subset), the extracted
+  factors as JSON and CSV, and the scripts that build and verify them. See
+  `factor-library/README.md`.
+- `emission_factors.json` is derived from `factor-library/` by
+  `scripts/factors/convert_library.py` (per-gas factors combined into CO2e with
+  IPCC AR6 GWPs; grams converted to kilograms).
 
-The spend-based emission factors derived from the Open CEDA 2025 dataset
-(Comprehensive Environmental Data Archive) are licensed under the:
+## Attribution
 
-**Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)**
-https://creativecommons.org/licenses/by-sa/4.0/
+The licenses require attribution. Use this wording in reports and products
+that redistribute the factors:
 
-### Attribution
-Open CEDA 2025 (updated 2025-11-12), Comprehensive Environmental Data Archive.
+- Cornerstone Sustainability Data Initiative (2026). Emission Factors Hub 2026,
+  v2026.01. https://doi.org/10.5281/zenodo.20403776. CC BY 4.0.
+- Ingwersen, W. and Young, B. (2025). Supply Chain Greenhouse Gas Emission
+  Factors for U.S. Commodities, v1.4.0. Cornerstone Sustainability Data
+  Initiative. https://doi.org/10.5281/zenodo.17202747. CC BY 4.0.
+- Department for Energy Security and Net Zero (2026). Greenhouse gas reporting:
+  conversion factors 2026. Contains public sector information licensed under
+  the Open Government Licence v3.0.
+- Environment and Climate Change Canada (2026). National Inventory Report
+  1990-2024: Greenhouse Gas Sources and Sinks in Canada. Contains information
+  licensed under the Open Government Licence - Canada.
+- Ember (2026). Yearly electricity data. CC BY 4.0.
 
-### Changes Made
-- Converted spend-based factors from the original denomination of kgCO2e per 1,000 JPY
-  to kgCO2e per USD using 2024 exchange rates (1,000 JPY = approximately $6.67 USD).
-- Selected 120 key industry sectors from the full dataset of 400 sectors.
-- Selected 15 key countries from the full dataset of 172 countries.
-- Reformatted data into JSON for database seeding.
+## Licenses
 
-### ShareAlike
-In accordance with the CC BY-SA 4.0 license, any redistribution of the
-Open CEDA-derived data in this directory must be shared under the same
-CC BY-SA 4.0 license terms.
+- CC BY 4.0: https://creativecommons.org/licenses/by/4.0/
+- Open Government Licence v3.0: https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/
+- Open Government Licence - Canada: https://open.canada.ca/en/open-government-licence-canada
 
-## DEFRA 2025
-
-UK Government GHG Conversion Factors for Company Reporting (2025 Full Set)
-are published by the UK Department for Energy Security and Net Zero and are
-licensed under the:
-
-**Open Government Licence v3.0**
-https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/
-
-## Other Sources
-
-Additional emission factors from IPCC Assessment Reports, EPA Emission Factors Hub,
-IEA CO2 Emissions from Fuel Combustion, and various national government agencies
-are used in accordance with their respective public data policies.
+Earlier builds of Headwaters shipped Open CEDA 2025 spend factors (CC BY-SA 4.0)
+and DEFRA 2025 factors. Neither is in the current library. Factors from those
+builds remain only where saved entries reference them.

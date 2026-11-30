@@ -1087,6 +1087,66 @@ describe("Emission factor best-match endpoint", () => {
   });
 });
 
+describe("Project location drives automatic factor selection", () => {
+  const grid = (regionCode: string, value: number, extra: Record<string, unknown> = {}) => mockStorage.createEmissionFactor({
+    category: "Purchased Electricity", scope: 2, scopeCategory: "purchased_electricity",
+    activityType: `Grid electricity: ${regionCode}`, unit: "kgCO2e/MWh", co2Factor: value, ch4Factor: 0, n2oFactor: 0, co2eFactor: value,
+    region: regionCode, country: regionCode.slice(0, 2), regionCode, source: "Cornerstone Emission Factors Hub", sourceYear: "2026",
+    organizationId: null, isCustom: false, isActive: true, gasCoverage: "all", ...extra,
+  } as any);
+
+  async function setup() {
+    const state = await bootAsAdmin();
+    const client = await mockStorage.createClient({ name: "Montana bakery", organizationId: state.orgId, country: "US" } as any);
+    await grid("US", 340.77);
+    await grid("US-eGRID-NWPP", 264.16);
+    await grid("US-eGRID-MROW", 450.1);
+    await grid("US-eGRID-CAMX", 200.2, { isActive: false }); // retired: never offered
+    return { state, client };
+  }
+  const base = { reportingPeriodStart: "2026-01-01", reportingPeriodEnd: "2026-12-31" };
+
+  it("saves a validated location and picks the state's eGRID subregion factor", async () => {
+    const { state, client } = await setup();
+    const created = await state.agent.post("/api/projects").send({ ...base, clientId: client.id, name: "FY2026", country: "us", stateProvince: "mt" });
+    expect(created.status).toBe(201);
+    expect(created.body).toMatchObject({ country: "US", stateProvince: "MT", gridSubregion: null });
+
+    const pick = await state.agent.get(`/api/emission-factors/best-match?category=purchased_electricity&unit=kWh&projectId=${created.body.id}`);
+    expect(pick.status).toBe(200);
+    expect(pick.body.factor.regionCode).toBe("US-eGRID-NWPP");
+    expect(pick.body).toMatchObject({ match: "subnational", matchType: "country", auto: true });
+    expect(pick.body.location).toMatch(/Montana/);
+
+    const changed = await state.agent.patch(`/api/projects/${created.body.id}`).send({ gridSubregion: "MROW" });
+    expect(changed.status).toBe(200);
+    const repick = await state.agent.get(`/api/emission-factors/best-match?category=purchased_electricity&unit=kWh&projectId=${created.body.id}`);
+    expect(repick.body.factor.regionCode).toBe("US-eGRID-MROW");
+  });
+
+  it("rejects locations that do not exist and clears sub-locations when the country changes", async () => {
+    const { state, client } = await setup();
+    const bad = await state.agent.post("/api/projects").send({ ...base, clientId: client.id, name: "Bad", country: "US", stateProvince: "BC" });
+    expect(bad.status).toBe(400);
+    expect(bad.body.message).toMatch(/not a state or province/);
+    const wrongGrid = await state.agent.post("/api/projects").send({ ...base, clientId: client.id, name: "Bad grid", country: "US", stateProvince: "MT", gridSubregion: "CAMX" });
+    expect(wrongGrid.status).toBe(400);
+
+    const ok = await state.agent.post("/api/projects").send({ ...base, clientId: client.id, name: "Moves", country: "US", stateProvince: "MT", gridSubregion: "MROW" });
+    const moved = await state.agent.patch(`/api/projects/${ok.body.id}`).send({ country: "GB" });
+    expect(moved.body).toMatchObject({ country: "GB", stateProvince: null, gridSubregion: null });
+  });
+
+  it("does not return retired factors and falls back to the national factor without a state", async () => {
+    const { state, client } = await setup();
+    const p = await state.agent.post("/api/projects").send({ ...base, clientId: client.id, name: "US-wide", country: "US" });
+    const pick = await state.agent.get(`/api/emission-factors/best-match?category=purchased_electricity&projectId=${p.body.id}`);
+    expect(pick.body.factor.regionCode).toBe("US");
+    const list = await state.agent.get("/api/emission-factors");
+    expect(list.body.some((f: any) => f.regionCode === "US-eGRID-CAMX")).toBe(false);
+  });
+});
+
 describe("US entry quantities retain their units and published factor basis", () => {
   async function seedUSProject(state: AdminAgentState) {
     const client = await mockStorage.createClient({ name: "US customer", organizationId: state.orgId, country: "US" } as any);

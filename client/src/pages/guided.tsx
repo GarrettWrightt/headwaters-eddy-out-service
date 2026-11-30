@@ -46,6 +46,7 @@ import {
 import type { Project, Client, EmissionFactor } from "@shared/schema";
 import { questionForCountry, factorSearchQuery, factorSourceForQuestion, prefillQuestionQuantity } from "@/lib/activity-guidance";
 import { countryUnitText, convertActivity, activityDenominator } from "@shared/activity-units";
+import { ProjectLocationFields } from "@/components/project-location-fields";
 import { ActivityInputGuidance, ActivityConversion } from "@/components/activity-input-guidance";
 import { InventoryProjectNav, ProjectAccessNotice } from "@/components/inventory-workspace";
 import { projectSelectionState, workflowLinks } from "@/lib/inventory-workflow";
@@ -68,6 +69,8 @@ export default function Guided() {
   const [projectId, setProjectId] = useState<string>(requestedProject || "");
   const [newName, setNewName] = useState("");
   const [country, setCountry] = useState("");
+  // State/province and eGRID subregion: refine factor matching below the country.
+  const [subLocation, setSubLocation] = useState<{ stateProvince?: string | null; gridSubregion?: string | null }>({});
   const [creatingProject, setCreatingProject] = useState(false);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [prefillBanner, setPrefillBanner] = useState(false);
@@ -120,6 +123,7 @@ export default function Guided() {
     initializedProject.current = requestedProject;
     setProjectId(selected.id);
     setCountry(selected.country || "");
+    setSubLocation({ stateProvince: selected.stateProvince, gridSubregion: selected.gridSubregion });
     setAnswers({});
     setMatchedFactors({});
     setCreatedCount(0);
@@ -200,6 +204,7 @@ export default function Guided() {
     })));
     if (Object.keys(answers).length) toast({ title: "Draft quantities converted", description: "Only these draft answers changed units. Saved entries remain unchanged." });
     setMatchedFactors({});
+    setSubLocation({});
     setCountry(nextCountry);
   };
 
@@ -210,7 +215,7 @@ export default function Guided() {
   };
 
   // Fetch best-match factors for a scope step
-  const fetchBestMatchFactors = async (scopeNum: number, projectCountry: string) => {
+  const fetchBestMatchFactors = async (scopeNum: number, projectCountry: string, forProjectId: string = projectId) => {
     const scopeStep = SCOPE_STEPS.find((s) => s.scope === scopeNum);
     if (!scopeStep || !projectCountry) return;
 
@@ -220,7 +225,7 @@ export default function Guided() {
       for (const q of scopeStep.questions) {
         try {
           const res = await fetch(
-            `/api/emission-factors/best-match?${factorSearchQuery(q, projectCountry)}`
+            `/api/emission-factors/best-match?${factorSearchQuery(q, projectCountry, forProjectId || undefined)}`
           );
           if (res.ok) {
             const data = await res.json();
@@ -267,6 +272,8 @@ export default function Guided() {
         reportingPeriodEnd: period.end,
         baselineYear: String(year),
         country: country || undefined,
+        stateProvince: subLocation.stateProvince || undefined,
+        gridSubregion: subLocation.gridSubregion || undefined,
       });
       const project = await projectRes.json();
       queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
@@ -276,7 +283,7 @@ export default function Guided() {
       setNeedsOpen(true);
       const firstScope = nextScopeWithQuestions(0) as 1 | 2 | 3 | 4;
       if (firstScope <= 3) {
-        await fetchBestMatchFactors(firstScope as 1 | 2 | 3, country);
+        await fetchBestMatchFactors(firstScope as 1 | 2 | 3, country, project.id);
         setStep(firstScope);
       } else {
         setStep(4);
@@ -299,7 +306,9 @@ export default function Guided() {
     // Patch project country if user set one
     if (country) {
       try {
-        await apiRequest("PATCH", `/api/projects/${projectId}`, { country });
+        await apiRequest("PATCH", `/api/projects/${projectId}`, {
+          country, stateProvince: subLocation.stateProvince || null, gridSubregion: subLocation.gridSubregion || null,
+        });
         queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
       } catch {
         // non-fatal
@@ -459,6 +468,8 @@ export default function Guided() {
                     setMatchedFactors({});
                     const pc = getProjectCountry(v);
                     setCountry(pc);
+                    const chosen = projects?.find((p) => p.id === v);
+                    setSubLocation({ stateProvince: chosen?.stateProvince, gridSubregion: chosen?.gridSubregion });
                   }}>
                     <SelectTrigger data-testid="select-guided-project">
                       <SelectValue placeholder="Choose a project…" />
@@ -512,16 +523,14 @@ export default function Guided() {
                 <MapPin className="h-3.5 w-3.5 text-muted-foreground" />
                 Where is this business based?
               </Label>
-              <Select value={country} onValueChange={changeCountry}>
-                <SelectTrigger data-testid="select-guided-country">
-                  <SelectValue placeholder="Select country / region…" />
-                </SelectTrigger>
-                <SelectContent>
-                  {COUNTRY_LIST.map((c) => (
-                    <SelectItem key={c.code} value={c.code}>{c.name}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <ProjectLocationFields
+                value={{ country, ...subLocation }}
+                onChange={(next) => {
+                  if ((next.country || "") !== country) changeCountry(next.country || "");
+                  else { setSubLocation({ stateProvince: next.stateProvince, gridSubregion: next.gridSubregion }); setMatchedFactors({}); }
+                }}
+                compact
+              />
               <p className="text-xs text-muted-foreground flex items-center gap-1">
                 <Globe className="h-3 w-3" />
                 Used to match location-specific emission factors — you can update this later.
@@ -789,6 +798,7 @@ export default function Guided() {
                   setProjectId("");
                   setNewName("");
                   setCountry("");
+                  setSubLocation({});
                   setShowGate(false);
                   setMatchedFactors({});
                   setHintOpen({});

@@ -56,6 +56,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { FactorSearchDialog } from "@/components/factor-search-dialog";
+import { ProjectLocationEditor } from "@/components/project-location-editor";
+import { bestFactorForLocation, rankFactorForLocation, type ProjectLocation } from "@shared/locations";
 import { useReportDone } from "@/components/onboarding-checklist";
 import {
   ArrowLeft,
@@ -214,8 +216,13 @@ export default function ProjectDetail() {
 
   const client = clients?.find((c) => c.id === project?.clientId);
 
+  const projectLocation = useMemo<ProjectLocation>(() => ({
+    country: project?.country, stateProvince: project?.stateProvince, gridSubregion: project?.gridSubregion,
+  }), [project?.country, project?.stateProvince, project?.gridSubregion]);
+
+  // Retired library factors stay linked to old entries but are never offered for new ones.
   const scopeFactors = useMemo(() => {
-    return factors?.filter((f) => f.scope === selectedScope) || [];
+    return factors?.filter((f) => f.scope === selectedScope && f.isActive !== false) || [];
   }, [factors, selectedScope]);
 
   const factorCategories = useMemo(() => {
@@ -243,8 +250,26 @@ export default function ProjectDetail() {
     if (selectedFactorSubcategory) {
       result = result.filter((f) => f.subcategory === selectedFactorSubcategory);
     }
-    return result;
-  }, [scopeFactors, selectedFactorCategory, selectedFactorSubcategory]);
+    // Best location match first (eGRID subregion / province, then country, then proxies).
+    return [...result].sort((a, b) => rankFactorForLocation(b, projectLocation).score - rankFactorForLocation(a, projectLocation).score);
+  }, [scopeFactors, selectedFactorCategory, selectedFactorSubcategory, projectLocation]);
+
+  // When the category narrows to one clear location match (e.g. this project's grid region),
+  // fill it in automatically. The user can still pick another factor.
+  const locationPick = useMemo(() => {
+    if (!selectedFactorCategory) return null;
+    const pick = bestFactorForLocation(filteredFactors, projectLocation);
+    return pick.auto && pick.factor ? { factor: pick.factor, label: pick.rank?.label || pick.factor.region } : null;
+  }, [filteredFactors, projectLocation, selectedFactorCategory]);
+  const [autoPickedFactorId, setAutoPickedFactorId] = useState<string>("");
+  useEffect(() => {
+    if (entryMode !== "database" || !locationPick) return;
+    if (selectedFactorId && selectedFactorId !== autoPickedFactorId) return; // never override a manual choice
+    if (selectedFactorId === locationPick.factor.id) return;
+    setSelectedFactorId(locationPick.factor.id);
+    setAutoPickedFactorId(locationPick.factor.id);
+    if (!entryUnitValue) setEntryUnitValue(preferredActivityUnit(locationPick.factor.unit, project?.country));
+  }, [locationPick?.factor.id, entryMode]);
 
   const selectedFactor = factors?.find((f) => f.id === selectedFactorId);
   const preferredUnit = (unit: string) => preferredActivityUnit(unit, project?.country);
@@ -854,6 +879,7 @@ export default function ProjectDetail() {
               {project.baselineYear ? ` \u00b7 Baseline: ${project.baselineYear}` : ""}
               {" \u00b7 "}GHG Protocol Corporate Standard
             </p>
+            <div className="mt-1"><ProjectLocationEditor project={project} canEdit={canWrite} /></div>
           </div>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
@@ -1168,21 +1194,10 @@ export default function ProjectDetail() {
                   );
                 })()}
 
-                {/* Location field (read-only) */}
+                {/* Project location: drives automatic factor selection */}
                 <div className="space-y-1">
-                  <Label className="text-xs text-muted-foreground flex items-center gap-1">
-                    <MapPin className="h-3 w-3" /> Location (for factor matching)
-                  </Label>
-                  <div className="flex items-center gap-2 rounded-md border bg-muted/30 px-3 py-2 text-sm">
-                    {project?.country ? (
-                      <>
-                        <span className="font-medium">{project.country.toUpperCase()}</span>
-                        <span className="text-xs text-muted-foreground">— country-specific factors ranked first</span>
-                      </>
-                    ) : (
-                      <span className="text-muted-foreground text-xs italic">No country set — global averages will be used. Set one in project settings.</span>
-                    )}
-                  </div>
+                  <Label className="text-xs text-muted-foreground">Location (for factor matching)</Label>
+                  <ProjectLocationEditor project={project!} canEdit={canWrite} />
                 </div>
 
                 {/* Data collection guide collapsible */}
@@ -1299,7 +1314,7 @@ export default function ProjectDetail() {
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div className="text-sm text-muted-foreground">
-                      {entryMode === "database" && "Pick a verified factor from our 2,922+ factor library."}
+                      {entryMode === "database" && "Pick a published factor from the library. With a project location set, the matching factor fills in automatically."}
                       {entryMode === "custom" && "Enter your own factor if you have one from a supplier or standard."}
                       {entryMode === "direct" && "You already have the CO2e total — paste it directly."}
                     </div>
@@ -1352,7 +1367,7 @@ export default function ProjectDetail() {
                         </div>
                         <div className="space-y-1.5">
                           <Label>Source <span className="text-muted-foreground text-xs font-normal">(recommended)</span></Label>
-                          <Input name="customFactorSource" placeholder="e.g. DEFRA 2024, Supplier EPD" data-testid="input-custom-factor-source" />
+                          <Input name="customFactorSource" placeholder="e.g. DESNZ 2026, Supplier EPD" data-testid="input-custom-factor-source" />
                           <p className="text-xs text-muted-foreground">Where the factor came from — recorded in the audit trail.</p>
                         </div>
                       </div>
@@ -1405,6 +1420,14 @@ export default function ProjectDetail() {
                           ))}
                         </SelectContent>
                       </Select>
+                      {locationPick && selectedFactorId === locationPick.factor.id && (
+                        <p className="flex items-center gap-1 text-xs text-primary" data-testid="text-location-auto-factor">
+                          <MapPin className="h-3 w-3" /> Picked for this project's location: {locationPick.label}. You can choose another factor.
+                        </p>
+                      )}
+                      {!project?.country && selectedFactorCategory && (
+                        <p className="text-xs text-muted-foreground">Set the project location above and Headwaters picks the matching factor automatically.</p>
+                      )}
 
                       {selectedFactor && (
                         <div className="rounded-md border p-3 text-xs space-y-1 bg-muted/30">
@@ -1424,6 +1447,16 @@ export default function ProjectDetail() {
                             <span>N2O: {selectedFactor.n2oFactor}</span>
                             <span>Region: {selectedFactor.region}</span>
                           </div>
+                          {selectedFactor.sourceFile && (
+                            <p className="text-muted-foreground pt-1 border-t" data-testid="text-factor-trace">
+                              Traceable to {selectedFactor.sourceFile}, {selectedFactor.sourceLocation}
+                              {selectedFactor.sourceLicense ? ` · ${selectedFactor.sourceLicense}` : ""}
+                              {selectedFactor.sourceUrl && <> · <a className="underline" href={selectedFactor.sourceUrl} target="_blank" rel="noreferrer">publisher record</a></>}
+                            </p>
+                          )}
+                          {selectedFactor.gasCoverage === "ch4_n2o" && (
+                            <p className="text-amber-700 dark:text-amber-400">This factor covers CH4 and N2O only. Add the fuel's CO2 as a separate entry.</p>
+                          )}
                           {selectedFactor.methodology && (
                             <p className="text-muted-foreground pt-1 border-t">
                               {selectedFactor.methodology}
@@ -1690,6 +1723,7 @@ export default function ProjectDetail() {
             initialScopeCategory={editEntry?.scopeCategory ?? undefined}
             initialUnit={editEntry?.activityUnit ?? undefined}
             countryFilter={project?.country ?? undefined}
+            location={projectLocation}
             onSelect={(factor) => {
               if (factorEditEntryId) {
                 updateFactorMutation.mutate({ entryId: factorEditEntryId, emissionFactorId: factor.id });
@@ -1712,6 +1746,7 @@ export default function ProjectDetail() {
         initialScopeCategory={selectedCategory || undefined}
         initialUnit={entryUnitValue || undefined}
         countryFilter={project?.country ?? undefined}
+        location={projectLocation}
         onSelect={(factor) => {
           setSelectedFactorId(factor.id);
           setEntryMode("database");

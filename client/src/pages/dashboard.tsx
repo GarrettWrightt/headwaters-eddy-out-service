@@ -38,6 +38,7 @@ import { Target } from "lucide-react";
 import { formatEmissions, formatEmissionsShort } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
 import { OnboardingChecklist, useOnboardingDismissed } from "@/components/onboarding-checklist";
+import { FACTOR_LIBRARY_LABEL, FACTOR_COUNT_LABEL, FACTOR_SOURCES, FACTOR_SOURCES_SHORT } from "@shared/factor-library-info";
 
 // ─── Consultant Portfolio Dashboard ──────────────────────────────────────────
 
@@ -160,7 +161,7 @@ function ConsultantDashboard({
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
           {[
             { icon: ShieldCheck, title: "ISO 14064 Compliant", desc: "Full GHG Protocol Corporate Standard support across Scopes 1, 2, and 3." },
-            { icon: BarChart3, title: "2,922 Emission Factors", desc: "Pre-loaded database from DEFRA 2025, EPA 2025, eGRID2023, Ember, IPCC, and more." },
+            { icon: BarChart3, title: `${FACTOR_COUNT_LABEL} Emission Factors`, desc: `Pre-loaded from ${FACTOR_SOURCES_SHORT}.` },
             { icon: Activity, title: "Audit Trail Built-in", desc: "Every change is logged automatically for third-party assurance." },
           ].map((f) => (
             <Card key={f.title} className="border-border/50">
@@ -639,7 +640,7 @@ export default function Dashboard() {
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
           {[
             { icon: ShieldCheck, title: "ISO 14064 Compliant", desc: "Full GHG Protocol Corporate Standard support across Scopes 1, 2, and 3." },
-            { icon: BarChart3, title: "2,922 Emission Factors", desc: "Pre-loaded database of verified factors from DEFRA 2025, EPA 2025, eGRID2023, Ember, IPCC, and more." },
+            { icon: BarChart3, title: `${FACTOR_COUNT_LABEL} Emission Factors`, desc: `Published factors from ${FACTOR_SOURCES_SHORT}, matched to each project's location.` },
             { icon: Activity, title: "Audit Trail Built-in", desc: "Every change is logged automatically for third-party assurance." },
           ].map((feature) => (
             <Card key={feature.title} className="border-border/50">

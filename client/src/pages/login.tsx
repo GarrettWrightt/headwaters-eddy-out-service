@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Droplets, AlertCircle } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { FACTOR_LIBRARY_LABEL, FACTOR_COUNT_LABEL, FACTOR_SOURCES, FACTOR_SOURCES_SHORT } from "@shared/factor-library-info";
 
 export default function Login() {
   const [, setLocation] = useLocation();
@@ -41,7 +42,7 @@ export default function Login() {
             "Chart your path to a more sustainable stream."
           </blockquote>
           <p className="text-primary-foreground/60 text-sm">
-            GHG Protocol · ISO 14064 · 2,922+ Verified Emission Factors
+            GHG Protocol · ISO 14064 · {FACTOR_LIBRARY_LABEL}
           </p>
         </div>
         <p className="text-primary-foreground/40 text-xs">By Eddy Out Sustainability Consulting</p>

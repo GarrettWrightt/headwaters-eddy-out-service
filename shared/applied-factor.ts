@@ -158,6 +158,13 @@ export function historicalReportFactor(entry: EmissionEntry, linked?: EmissionFa
     isLocationBased: applied.basis !== "linked-library" && applied.approach === "Location-based",
     gwpSource: snapshot?.gwp || entry.gwpSource || "Not recorded", notes: applied.notice ?? null,
     organizationId: factor?.organizationId ?? null, isCustom: snapshot?.kind === "custom-library" || applied.kind === "custom" || applied.kind === "guided",
+    // Traceability as recorded at calculation time (absent for legacy snapshots).
+    libraryId: factor?.libraryId ?? null, libraryVersion: factor?.libraryVersion ?? null,
+    gasCoverage: factor?.gasCoverage ?? null, regionCode: factor?.regionCode ?? null,
+    sourceLicense: factor?.sourceLicense ?? null, sourceUrl: factor?.sourceUrl ?? null,
+    sourceFile: factor?.sourceFile ?? null, sourceFileSha256: factor?.sourceFileSha256 ?? null,
+    sourceLocation: factor?.sourceLocation ?? null, dataYear: factor?.dataYear ?? null,
+    isActive: factor?.isActive ?? false,
   };
 }
 

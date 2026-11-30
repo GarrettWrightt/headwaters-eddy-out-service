@@ -8,6 +8,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Search, Check, Info, MapPin } from "lucide-react";
 import type { EmissionFactor } from "@shared/schema";
 import { activityUnitsCompatible } from "@shared/activity-units";
+import { countryName, describeLocation, rankFactorForLocation, type ProjectLocation } from "@shared/locations";
 
 interface Props {
   open: boolean;
@@ -16,6 +17,8 @@ interface Props {
   initialScopeCategory?: string;
   initialUnit?: string;
   countryFilter?: string;
+  /** Full project location; ranks eGRID subregion / province factors above national ones. */
+  location?: ProjectLocation;
   onSelect: (factor: EmissionFactor) => void;
 }
 
@@ -25,7 +28,7 @@ function unitCompatible(factorUnit: string, activityUnit: string): boolean {
   return activityUnitsCompatible(activityUnit, factorUnit);
 }
 
-export function FactorSearchDialog({ open, onOpenChange, initialScope, initialScopeCategory, initialUnit, countryFilter, onSelect }: Props) {
+export function FactorSearchDialog({ open, onOpenChange, initialScope, initialScopeCategory, initialUnit, countryFilter, location, onSelect }: Props) {
   const [search, setSearch] = useState("");
   const [scopeFilter, setScopeFilter] = useState<number | null>(initialScope ?? null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -40,10 +43,12 @@ export function FactorSearchDialog({ open, onOpenChange, initialScope, initialSc
     }
   }, [open]);
 
-  const activeCountryFilter = bypassCountry ? null : (countryFilter ?? null);
+  const activeCountryFilter = bypassCountry ? null : (countryFilter ?? location?.country ?? null);
+  const rankLocation: ProjectLocation = location ?? { country: countryFilter };
 
   const results = useMemo(() => {
-    let list = factors;
+    // Retired library factors remain only for entries that already use them.
+    let list = factors.filter(f => f.isActive !== false);
 
     if (scopeFilter) {
       list = list.filter(f => f.scope === scopeFilter);
@@ -52,12 +57,8 @@ export function FactorSearchDialog({ open, onOpenChange, initialScope, initialSc
     // When a country filter is active, pre-filter to only that country + global factors.
     // "Search all regions" (bypassCountry) disables this entirely.
     if (activeCountryFilter) {
-      const cLower = activeCountryFilter.toLowerCase();
-      list = list.filter(f => {
-        if (!f.region) return true; // no region tag → include
-        const r = f.region.toLowerCase();
-        return r === cLower || r.includes(cLower) || r === "global" || r === "world";
-      });
+      const code = activeCountryFilter.toUpperCase();
+      list = list.filter(f => !f.country || f.country.toUpperCase() === code || f.isCustom);
     }
 
     const q = search.trim().toLowerCase();
@@ -77,18 +78,13 @@ export function FactorSearchDialog({ open, onOpenChange, initialScope, initialSc
       if (initialScope && f.scope === initialScope) score += 10;
       if (initialUnit && unitCompatible(f.unit, initialUnit)) score += 8;
       if (initialScopeCategory && f.scopeCategory === initialScopeCategory) score += 6;
-      if (activeCountryFilter && f.region) {
-        const region = f.region.toLowerCase();
-        const country = activeCountryFilter.toLowerCase();
-        if (region === country || region.includes(country)) score += 12;
-        else if (region === "global" || region === "world") score += 1;
-      }
+      if (rankLocation.country) score += Math.max(-20, rankFactorForLocation(f, rankLocation).score) / 5;
       return { f, score };
     });
 
     scored.sort((a, b) => b.score - a.score);
     return scored.slice(0, 80).map(s => s.f);
-  }, [factors, scopeFilter, search, initialScope, initialScopeCategory, initialUnit, activeCountryFilter]);
+  }, [factors, scopeFilter, search, initialScope, initialScopeCategory, initialUnit, activeCountryFilter, rankLocation.country, rankLocation.stateProvince, rankLocation.gridSubregion]);
 
   const selectedFactor = factors.find(f => f.id === selectedId);
 
@@ -107,10 +103,10 @@ export function FactorSearchDialog({ open, onOpenChange, initialScope, initialSc
         <DialogHeader className="px-5 pt-5 pb-3 border-b">
           <DialogTitle className="text-base">Assign Emission Factor</DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground mt-0.5 flex items-center gap-1.5 flex-wrap">
-            {countryFilter ? (
+            {activeCountryFilter ? (
               <>
                 <MapPin className="h-3 w-3 text-primary shrink-0" />
-                <span>Showing factors for <strong className="text-foreground">{countryFilter.toUpperCase()}</strong> — country-specific results ranked first.</span>
+                <span>Showing factors for <strong className="text-foreground">{describeLocation(rankLocation) || countryName(activeCountryFilter)}</strong>; the closest location match is ranked first.</span>
                 <button
                   type="button"
                   onClick={() => { setBypassCountry(true); setSearch(""); }}
@@ -122,7 +118,7 @@ export function FactorSearchDialog({ open, onOpenChange, initialScope, initialSc
               </>
             ) : (initialScope || initialUnit)
               ? `Best matches shown first based on scope${initialUnit ? ` and unit (${initialUnit})` : ""}.`
-              : "Search and select a verified emission factor from the database."}
+              : "Search and select a published emission factor from the library."}
           </DialogDescription>
         </DialogHeader>
 

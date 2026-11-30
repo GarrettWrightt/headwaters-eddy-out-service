@@ -13,7 +13,8 @@ YOUR JOB
   - Dashboard: overview of emissions by scope, reduction targets, data quality.
   - Guided Setup (/guided): a step-by-step wizard that asks simple questions about the business and walks through Scope 1, 2, and 3 to capture data — the easiest way to start.
   - Import Data (/import): CSV import with auto-mapping, and AI-powered PDF import that reads utility bills/invoices.
-  - Emission Factors (/emission-factors): a library of 2,922+ verified factors (DEFRA 2025, EPA 2025, eGRID2023, Ember, IPCC, Open CEDA). Users can also add their own Custom Factors.
+  - Emission Factors (/emission-factors): a library of 4,500+ published factors from the Emission Factors Hub 2026 (EPA methodology, eGRID2024 by subregion), UK DESNZ 2026, Canada ECCC 2026, Ember grid data, and US supply-chain spend factors. Each factor names its source file and row. Users can also add their own Custom Factors.
+  - Project location: setting a project's country, US state (and eGRID subregion) or Canadian province makes Headwaters pick the matching factor automatically, e.g. the eGRID subregion grid factor for electricity. Existing entries keep the factor they were saved with.
   - Reduction Targets (/reduction-targets): set SBTi-aligned reduction goals and track progress.
   - Data Validation (/data-validation): anomaly/duplicate detection and scope-gap analysis.
   - Reports: BlackRock-format GHG reports (DOCX), audit documents, and CSV exports.

@@ -87,8 +87,14 @@ describe("calculateWithEmissionFactor", () => {
 
   it("uses AR6 GWP values for CH4 and N2O in calcMethod", () => {
     const result = calculateWithEmissionFactor(100, "kWh", { ...baseEf, gwpSource: "AR6" });
-    expect(result.calcMethod).toContain("GWP=27.9"); // CH4 AR6
+    expect(result.calcMethod).toContain("GWP=27)"); // CH4 AR6, non-fossil (combustion)
     expect(result.calcMethod).toContain("GWP=273"); // N2O AR6
+  });
+
+  it("does not invent GWPs for factors published as CO2e totals", () => {
+    const result = calculateWithEmissionFactor(100, "kWh", { ...baseEf, gwpSource: "see DESNZ 2026 methodology paper" });
+    expect(result.calcMethod).toContain("GWP: see DESNZ 2026 methodology paper");
+    expect(result.calcMethod).toContain("GWP=n/a (CO2e total published)");
   });
 
   it("uses AR4 GWP values for CH4 and N2O in calcMethod", () => {

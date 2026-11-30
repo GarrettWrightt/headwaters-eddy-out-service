@@ -69,6 +69,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { createCustomEmissionFactorSchema, type CreateCustomEmissionFactor, type EmissionFactor } from "@shared/schema";
 import { preferredActivityUnit, convertActivity, activityDenominator } from "@shared/activity-units";
+import { FACTOR_SOURCES, FACTOR_SOURCES_SHORT } from "@shared/factor-library-info";
 
 const PAGE_SIZE = 50;
 
@@ -150,7 +151,7 @@ export default function EmissionFactors() {
 
   const filtered = useMemo(() => {
     const lowerSearch = search.toLowerCase();
-    return factors?.filter((f) => {
+    return factors?.filter((f) => f.isActive !== false).filter((f) => {
       const matchScope = scopeFilter === "all" || f.scope === Number(scopeFilter);
       const matchRegion = regionFilter === "all" || f.region === regionFilter;
       const matchSource = sourceFilter === "all" || f.source === sourceFilter;
@@ -182,7 +183,7 @@ export default function EmissionFactors() {
         <div>
           <h1 className="text-3xl font-bold tracking-tight" data-testid="text-ef-title">Emission Factor Database</h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Verified emission factors from DEFRA 2025, Open CEDA 2025, EPA, IEA, IPCC, and your own custom factors
+            Published emission factors from {FACTOR_SOURCES_SHORT}, plus your own custom factors
           </p>
           <label className="mt-2 flex items-center gap-2 text-sm">
             <input type="checkbox" checked={showUSUnits} onChange={e => setShowUSUnits(e.target.checked)} data-testid="toggle-us-factor-equivalents" />
@@ -570,40 +571,16 @@ export default function EmissionFactors() {
         <CardContent className="p-4 space-y-3" data-testid="section-data-attribution">
           <h3 className="text-sm font-semibold">Data Sources & Licensing</h3>
           <div className="text-xs text-muted-foreground space-y-2">
+            {FACTOR_SOURCES.map((src) => (
+              <p key={src.name}>
+                <span className="font-medium">{src.name}</span> ({src.version}), {src.publisher}: {src.covers}. Licensed under{" "}
+                <a href={src.url} target="_blank" rel="noopener noreferrer" className="underline">{src.license}</a>. {src.attribution}
+              </p>
+            ))}
             <p>
-              <span className="font-medium">Open CEDA 2025</span> spend-based emission factors are provided by the
-              Comprehensive Environmental Data Archive and are licensed under the{" "}
-              <a
-                href="https://creativecommons.org/licenses/by-sa/4.0/"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="underline hover-elevate inline"
-                data-testid="link-cc-license"
-              >
-                Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)
-              </a>{" "}
-              license. Changes made: original factors denominated in kgCO2e per 1,000 JPY were converted to
-              kgCO2e per USD using 2024 exchange rates; a subset of 120 key industry sectors across 15
-              countries was selected from the full dataset of 400 sectors across 172 countries.
-              Any redistribution of this derived data must be shared under the same CC BY-SA 4.0 license.
-            </p>
-            <p>
-              <span className="font-medium">DEFRA 2025</span> UK Government GHG Conversion Factors are published by
-              the UK Department for Energy Security and Net Zero under the{" "}
-              <a
-                href="https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="underline hover-elevate inline"
-              >
-                Open Government Licence v3.0
-              </a>.
-            </p>
-            <p>
-              Additional factors sourced from <span className="font-medium">IPCC</span> Assessment Reports,{" "}
-              <span className="font-medium">EPA</span> Emission Factors Hub,{" "}
-              <span className="font-medium">IEA</span> CO2 Emissions from Fuel Combustion, and national
-              government publications. See individual factor entries for specific source attribution.
+              Factors are copied by script from the publishers' files; nobody types a factor. Each factor records the source file, its
+              SHA-256 checksum, and the sheet and row it came from. Where a source publishes CO2, CH4 and N2O separately, Headwaters
+              combines them with IPCC AR6 100-year GWPs. Custom factors are your organization's own.
             </p>
           </div>
         </CardContent>

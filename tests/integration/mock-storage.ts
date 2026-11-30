@@ -228,7 +228,9 @@ export function createMockStorage(): IStorage {
     async getEmissionFactors(organizationId?: string) {
       const all = [...emissionFactors.values()];
       if (organizationId) {
-        return all.filter((f) => f.organizationId == null || f.organizationId === organizationId);
+        const orgProjects = new Set([...projects.values()].filter(p => p.organizationId === organizationId).map(p => p.id));
+        const referenced = new Set([...emissionEntries.values()].filter(e => orgProjects.has(e.projectId)).map(e => e.emissionFactorId));
+        return all.filter((f) => (f.organizationId == null && f.isActive !== false) || f.organizationId === organizationId || referenced.has(f.id));
       }
       return all;
     },

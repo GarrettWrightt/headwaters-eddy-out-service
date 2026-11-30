@@ -105,7 +105,7 @@ export const SCOPE3_CATEGORIES: Scope3Category[] = [
     trackingMethods: [
       {
         label: "Upstream factor method",
-        description: "Apply upstream emission factors to your Scope 1 and 2 activity data. These factors are published by DEFRA, EPA, and the IEA.",
+        description: "Apply upstream emission factors to your Scope 1 and 2 activity data. The library includes UK DESNZ well-to-tank and transmission-loss factors.",
         dataNeeded: ["Your Scope 1 fuel quantities (gas, diesel, petrol)", "Your Scope 2 electricity consumption (kWh)"],
         difficulty: "easy",
       },

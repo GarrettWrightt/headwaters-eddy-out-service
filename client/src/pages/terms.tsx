@@ -1,5 +1,6 @@
 import { Link } from "wouter";
 import { Card, CardContent } from "@/components/ui/card";
+import { FACTOR_SOURCES, FACTOR_SOURCES_SHORT } from "@shared/factor-library-info";
 
 export default function Terms() {
   return (
@@ -43,7 +44,7 @@ export default function Terms() {
               <li>Retaining qualified professionals (auditors, sustainability consultants, legal counsel) as required for compliance filings, investor disclosures, or regulatory submissions.</li>
             </ul>
             <p className="text-muted-foreground mt-2">
-              Emission factors in the Service are drawn from publicly available sources (DEFRA, EPA, IPCC, Open CEDA, etc.) and are updated periodically, but we make no warranty that they are current, complete, or appropriate for any specific use case.
+              Emission factors in the Service are drawn from published, openly licensed sources ({FACTOR_SOURCES_SHORT}) and are updated periodically, but we make no warranty that they are current, complete, or appropriate for any specific use case.
             </p>
           </section>
 
@@ -117,7 +118,7 @@ export default function Terms() {
               You retain ownership of the Emissions Data you submit. By submitting data, you grant us a limited license to store, process, and display that data solely to provide the Service to you. We do not claim any ownership over your data.
             </p>
             <p className="text-muted-foreground mt-2">
-              Our emission factor database incorporates data from third-party sources including DEFRA, Open CEDA, EPA, IPCC, and IEA. Each source is subject to its own licensing terms as described in our{" "}
+              Our emission factor database incorporates data from third-party sources ({FACTOR_SOURCES_SHORT}). Each source is subject to its own licensing terms as described in our{" "}
               <Link href="/privacy" className="underline hover:text-foreground">
                 Privacy Policy
               </Link>

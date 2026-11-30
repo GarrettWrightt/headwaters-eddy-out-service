@@ -523,7 +523,7 @@ export default function GHGReport() {
                     {scope3ByCategory.map(([key, data]) => (
                       <li key={key}>
                         • <strong className="text-foreground">{data.label}:</strong>{" "}
-                        Calculated using activity-based or spend-based emission factors from DEFRA 2025, Open CEDA, or EPA Supply Chain factors as appropriate.
+                        Calculated using activity-based or spend-based emission factors (Emission Factors Hub 2026, UK DESNZ 2026, or US Supply Chain GHG factors) as recorded on each entry.
                       </li>
                     ))}
                   </ul>

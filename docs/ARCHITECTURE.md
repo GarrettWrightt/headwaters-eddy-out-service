@@ -9,6 +9,10 @@
 > - Logos live in the `stored_objects` Postgres table, not a Replit App Storage bucket.
 > - Claude calls read `ANTHROPIC_API_KEY` (model override: `HEADWATERS_AI_MODEL`).
 > - Public URLs come from `APP_URL`; `REPLIT_DOMAINS` is no longer read.
+> - The factor library was replaced (Nov 2026) with the traceable library in `data/factor-library/`
+>   (4,500+ factors; see `scripts/factors/README.md`), and projects gained state/province and eGRID
+>   subregion fields that drive automatic factor selection (`shared/locations.ts`). Mentions below of
+>   DEFRA 2025, Open CEDA, IPCC defaults or 2,922 factors describe the earlier library.
 > - Deployment: see README (Render blueprint, Dockerfile, CI workflow).
 
 

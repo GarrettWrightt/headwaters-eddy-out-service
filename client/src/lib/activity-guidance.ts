@@ -40,9 +40,11 @@ export function questionForCountry(q: GuidedQuestion, country?: string | null): 
     defaultFactor: q.defaultFactor * convertActivity(1, unit, q.unit),
   };
 }
-export function factorSearchQuery(q: GuidedQuestion, country: string): string {
+export function factorSearchQuery(q: GuidedQuestion, country: string, projectId?: string): string {
+  // With projectId the server reads the project's saved state/province and eGRID subregion too.
   return new URLSearchParams({
     category: q.scopeCategory, country, unit: q.unit,
+    ...(projectId ? { projectId } : {}),
     ...(searchTerms[q.key] ? { activity: searchTerms[q.key] } : {}),
   }).toString();
 }

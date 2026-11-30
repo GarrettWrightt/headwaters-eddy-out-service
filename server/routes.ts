@@ -29,6 +29,7 @@ import multer from "multer";
 import { parsePDF } from "./pdf-parse-compat";
 import { analyzePDFBuffer, analyzePDFText } from "./pdf-analyzer";
 import { isAiConfigured } from "./ai-client";
+import { bestFactorForLocation, describeLocation, legacyMatchType, normalizeProjectLocation, type ProjectLocation } from "@shared/locations";
 import { randomBytes } from "crypto";
 import { sendVerificationEmail, sendPasswordResetEmail, sendVerificationStatusEmail, sendReportGeneratedEmail, sendInvitationEmail } from "./email";
 import { getUncachableStripeClient, getStripePublishableKey } from "./stripeClient";
@@ -1057,6 +1058,9 @@ export async function registerRoutes(
       const orgId = getOrgId(req);
       if (!orgId) return res.status(403).json({ message: "No organization" });
       const parsed = insertProjectSchema.parse({ ...req.body, organizationId: orgId });
+      const location = normalizeProjectLocation(parsed);
+      if (location.error) return res.status(400).json({ message: location.error });
+      Object.assign(parsed, location.value);
       // Ensure the referenced client belongs to the caller's organization to
       // prevent creating projects against another org's clients.
       const owningClient = await storage.getClient(parsed.clientId, orgId);
@@ -1091,6 +1095,17 @@ export async function registerRoutes(
 
       if ("inventoryBoundary" in req.body) return res.status(400).json({ message: "Use reporting boundary decisions to preserve the audit trail" });
       const projectPatch = insertProjectSchema.omit({ organizationId: true }).partial().parse(req.body);
+      if ("country" in projectPatch || "stateProvince" in projectPatch || "gridSubregion" in projectPatch) {
+        // Changing the country clears a state and subregion that belonged to the old one.
+        const countryChanged = "country" in projectPatch && (projectPatch.country || null) !== (project.country || null);
+        const location = normalizeProjectLocation({
+          country: "country" in projectPatch ? projectPatch.country : project.country,
+          stateProvince: "stateProvince" in projectPatch ? projectPatch.stateProvince : countryChanged ? null : project.stateProvince,
+          gridSubregion: "gridSubregion" in projectPatch ? projectPatch.gridSubregion : countryChanged || "stateProvince" in projectPatch ? null : project.gridSubregion,
+        });
+        if (location.error) return res.status(400).json({ message: location.error });
+        Object.assign(projectPatch, location.value);
+      }
       if (projectPatch.clientId && !await storage.getClient(projectPatch.clientId, orgId)) {
         return res.status(403).json({ message: "Access denied: client is not in your organization" });
       }
@@ -1141,66 +1156,45 @@ export async function registerRoutes(
     res.json(factors);
   });
 
-  // Best-match factor endpoint: returns the most location-specific factor for a given category + country
+  // Best-match factor endpoint: returns the most location-specific factor for a category.
+  // Location comes from the project (projectId) when given, else from country/state/subregion params.
+  // Ranking lives in shared/locations.ts so the browser and server pick the same factor.
   app.get("/api/emission-factors/best-match", requireAuth, async (req, res) => {
     const orgId = getOrgId(req);
     if (!orgId) return res.status(403).json({ message: "No organization" });
-    const { category, country, unit, activity } = req.query as { category?: string; country?: string; unit?: string; activity?: string };
+    const { category, country, state, subregion, unit, activity, projectId } = req.query as Record<string, string | undefined>;
     if (!category) return res.status(400).json({ message: "category is required" });
 
-    const allFactors = await storage.getEmissionFactors(orgId);
+    let location: ProjectLocation = { country, stateProvince: state, gridSubregion: subregion };
+    if (projectId) {
+      const project = await storage.getProject(projectId, orgId);
+      if (!project) return res.status(404).json({ message: "Project not found" });
+      location = { country: project.country || country, stateProvince: project.stateProvince, gridSubregion: project.gridSubregion };
+    }
 
-    // Filter by scopeCategory
+    const allFactors = (await storage.getEmissionFactors(orgId)).filter(f => f.isActive !== false);
     let candidates = allFactors.filter(f => f.scopeCategory === category);
     if (candidates.length === 0) {
-      // Fall back to broad category match
       candidates = allFactors.filter(f =>
         f.category?.toLowerCase().includes(category.toLowerCase()) ||
         f.activityType?.toLowerCase().includes(category.toLowerCase())
       );
     }
-
     if (unit) candidates = candidates.filter(f => activityUnitsCompatible(unit, f.unit));
     if (activity) {
       const terms = activity.toLowerCase().split(",").map(s => s.trim()).filter(Boolean);
       candidates = candidates.filter(f => terms.some(term => f.activityType.toLowerCase().includes(term)));
     }
-    if (candidates.length === 0) {
-      // No factors matched — return a null-factor response so callers can fall back gracefully
-      return res.json({ factor: null, matchType: "global" });
-    }
 
-    // Rank by specificity: exact country match > regional > global
-    const countryLower = (country || "").toLowerCase();
-    const scored = candidates.map(f => {
-      let score = 0;
-      const fCountry = (f.country || "").toLowerCase();
-      const fRegion = (f.region || "").toLowerCase();
-      if (countryLower && fCountry && (fCountry === countryLower || (isUSCountry(country) && isUSCountry(fCountry)))) score += 30;
-      else if (countryLower && (isUSCountry(country) ? /\b(us|usa|united states)\b/.test(fRegion) : fRegion.includes(countryLower))) score += 20;
-      else if (countryLower && !isUSCountry(country) && fCountry.includes(countryLower)) score += 20;
-      // Prefer non-market-based for guided estimates
-      if (!f.isMarketBased) score += 5;
-      // Prefer location-based
-      if (f.isLocationBased) score += 3;
-      // Prefer more recent source years
-      const year = parseInt(f.sourceYear || "2000");
-      if (!isNaN(year)) score += Math.max(0, year - 2018);
-      return { f, score };
-    });
-
-    scored.sort((a, b) => b.score - a.score);
-    const best = scored[0].f;
-
+    const best = bestFactorForLocation(candidates, location);
+    if (!best.factor || !best.rank) return res.json({ factor: null, matchType: "global", match: "none", auto: false });
     res.json({
-      factor: best,
-      matchType: (() => {
-        const fc = (best.country || "").toLowerCase();
-        const fr = (best.region || "").toLowerCase();
-        if (countryLower && (fc === countryLower || fc.includes(countryLower))) return "country";
-        if (countryLower && fr.includes(countryLower)) return "regional";
-        return "global";
-      })(),
+      factor: best.factor,
+      matchType: legacyMatchType(best.rank.match),
+      match: best.rank.match,
+      matchLabel: best.rank.label,
+      auto: best.auto,
+      location: describeLocation(location),
     });
   });
 
@@ -1603,13 +1597,13 @@ export async function registerRoutes(
         warnings: [] as string[],
       };
 
-      // Best-available diesel emission factor for converted-to-litres fuel deltas.
-      const allFactors = await storage.getEmissionFactors(orgId);
-      const dieselFactor = allFactors.find(f =>
-        f.category?.toLowerCase().includes("mobile combustion") &&
-        f.activityType?.toLowerCase().includes("diesel") &&
-        f.unit?.toLowerCase().includes("litre")
-      ) || allFactors.find(f => f.activityType?.toLowerCase().includes("diesel") && f.unit?.toLowerCase().includes("litre"));
+      // Diesel factor for converted-to-litres fuel deltas: complete (not CH4/N2O-only), litre-compatible,
+      // and the closest match to each project's location (US when the project has none).
+      const allFactors = (await storage.getEmissionFactors(orgId)).filter(f => f.isActive !== false);
+      const dieselCandidates = allFactors.filter(f =>
+        f.scopeCategory === "mobile_combustion" && f.gasCoverage !== "ch4_n2o" &&
+        /diesel/i.test(f.activityType) && activityUnitsCompatible("litres", f.unit));
+      const dieselFor = (loc: ProjectLocation) => bestFactorForLocation(dieselCandidates, loc.country ? loc : { country: "US" }).factor;
 
       for (const group of groups) {
         let client = existingClients.find(c => c.name.trim().toLowerCase() === group.companyName.trim().toLowerCase());
@@ -1666,6 +1660,7 @@ export async function registerRoutes(
           if (row.purpose === "fuel" && row.deltaLitres !== null && row.deltaLitres > 0) {
             let calc: EmissionCalculationResult;
             let emissionFactorId: string | undefined;
+            const dieselFactor = dieselFor({ country: project.country, stateProvince: project.stateProvince, gridSubregion: project.gridSubregion });
             if (dieselFactor) {
               calc = calculateWithEmissionFactor(row.deltaLitres, "litres", dieselFactor as any);
               emissionFactorId = dieselFactor.id;
@@ -2025,10 +2020,10 @@ export async function registerRoutes(
 
       // Summarise emission factor sources used
       const usedFactors = entries.map(e => historicalReportFactor(e, factors.find(f => f.id === e.emissionFactorId)));
-      const efSourceMap = new Map<string, { source: string; count: number; year: string | null; coverage: string }>();
+      const efSourceMap = new Map<string, { source: string; count: number; year: string | null; coverage: string; license: string | null }>();
       usedFactors.forEach(f => {
         const key = `${f.source}|${f.sourceYear}|${f.gwpSource}`;
-        if (!efSourceMap.has(key)) efSourceMap.set(key, { source: f.source, count: 0, year: f.sourceYear, coverage: f.category || "" });
+        if (!efSourceMap.has(key)) efSourceMap.set(key, { source: f.source, count: 0, year: f.sourceYear, coverage: f.category || "", license: f.sourceLicense });
         efSourceMap.get(key)!.count++;
       });
 
@@ -2063,7 +2058,7 @@ export async function registerRoutes(
         },
         totals: { scope1Total, scope2Total, scope3Total, grandTotal },
         scope2Method: scope2.some(e => historicalReportFactor(e, factors.find(f => f.id === e.emissionFactorId)).isMarketBased) ? "both" : "location",
-        emissionFactors: Array.from(efSourceMap.values()).map(s => ({ source: s.source, count: s.count, year: s.year || undefined, coverage: s.coverage })),
+        emissionFactors: Array.from(efSourceMap.values()).map(s => ({ source: s.source, count: s.count, year: s.year || undefined, coverage: s.coverage, license: s.license || undefined })),
         calculationRecords: entries.map(e => ({ description: e.description, basis: describeHistoricalBasis(e, factors.find(f => f.id === e.emissionFactorId)) })),
         targets: primaryTarget ? {
           targetYear: primaryTarget.targetYear ? Number(primaryTarget.targetYear) : undefined,

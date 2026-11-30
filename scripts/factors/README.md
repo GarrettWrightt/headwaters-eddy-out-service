@@ -1,68 +1,54 @@
-# Headwaters — Open Emission Factor Ingestion
+# Emission factor library pipeline
 
-Pulls every **openly-licensed** emission factor across Scopes 1/2/3 into your
-Postgres, normalized to one schema, deduped against your existing 2,300 rows.
-Newer factor years automatically replace older ones.
+```
+data/factor-library/          traceable library: publisher files, JSON/CSV, build + verify scripts
+        │  scripts/factors/convert_library.py
+        ▼
+data/emission_factors.json    rows in the app's emission_factors format
+        │  server/seed.ts on startup
+        ▼
+emission_factors table        new version added; older global factors retired
+```
 
-## Sources included (all safe to use & redistribute)
+## Update the factors
 
-| Source | Coverage | License | Safe? |
-|--------|----------|---------|-------|
-| DEFRA / DESNZ 2025 | UK, all 3 scopes, ~4,000 factors | Open Government Licence v3.0 | ✅ free commercial use, attribution required |
-| EPA GHG Emission Factors Hub 2025 | US, all 3 scopes | Public Domain (US federal) | ✅ |
-| EPA eGRID2023 | US grid electricity, 27 subregions | Public Domain | ✅ |
-| Ember | Global electricity, 193 countries | CC-BY 4.0 | ✅ attribution required |
-| IPCC EFDB | Fundamental fuel/process factors | Free use, attribution | ✅ (off by default) |
+1. Replace `data/factor-library/` with the new library edition (keep `sources/`).
+2. Check the library against its source files:
 
-**Deliberately EXCLUDED: IEA Emissions Factors.** Not CC-licensed — you may not
-redistribute it inside Headwaters. Leaving it out is what keeps you out of trouble.
+   ```bash
+   cd data/factor-library && python3 verify_factors.py sources emission_factors.csv
+   ```
 
-> Attribution is the one obligation that spans almost all of these. Every row
-> carries `source`, `source_url`, `license`, and `published_year`, so your
-> exports are audit/CSRD-clean automatically. Don't strip those columns.
+3. Convert it from the repository root:
 
-## Setup
+   ```bash
+   python3 scripts/factors/convert_library.py
+   ```
 
-1. `npm install` (installs pg, xlsx, csv-parse, express)
-2. Set `DATABASE_URL` in your `.env` or host environment.
-3. Run the schema: paste `schema.sql` into the Neon SQL console.
-4. **Backfill your existing 2,300 rows** so dedup can see them:
-   - In `backfill.js`, set `EXISTING_TABLE` and the `COLS` map to your real table/column names.
-   - `npm run backfill`
-5. Download the source files into `/data` (filenames are in `sources/registry.js`,
-   each with a `download_note`). DEFRA + EPA + eGRID are the core three.
-6. **`npm run validate`** — parses every file WITHOUT touching the database and
-   reports row counts + a sample. If a column moved, you get a clear error here
-   naming the file and the headers it saw. Fix, re-run, repeat until all green.
-7. `npm run ingest`
+   The script stops on anything it does not recognise (a new scope category,
+   region, gas combination or GWP set) instead of guessing. Extend its mapping
+   tables, then rerun.
+4. Run the tests (`npx vitest run`) and deploy. On startup the server loads the
+   new version, deletes older library factors that no entry uses, and keeps the
+   rest inactive so past inventories still show the factor they used.
 
-Output tells you how many were inserted vs. skipped (dupes or older years).
+The library version written to `data/emission_factors.json` ends in a hash of
+the converted rows, so any change produces a new version and reloads.
 
-## No more manual column-checking
+## What the converter does
 
-The parsers now **auto-detect columns by pattern** instead of relying on exact
-names, so DEFRA's and EPA's yearly header reshuffles no longer silently break
-the load. If a column truly can't be found, the parser throws an error naming
-the file, the sheets it saw, and what to look for — and `validate.js` surfaces
-that before you ever touch the database. This was tested against files with
-deliberately renamed columns (e.g. EPA "kg CO2 per unit" vs "kg CO2e") and
-resolves them correctly.
+- Copies CO2e totals as published (UK DESNZ, US spend factors, Ember, Hub waste,
+  ECCC electricity).
+- Combines per-gas rows (Emission Factors Hub, ECCC fuels) for the same activity,
+  region and unit into one factor, using the library's IPCC AR6 GWPs (CH4 27 for
+  combustion, N2O 273). Gas masses stay in the CO2/CH4/N2O columns.
+- Converts grams to kilograms. No other unit conversion; the app converts the
+  user's quantity to the factor's unit at calculation time.
+- Labels partial factors: `[CO2 only]` fuel factors and `[CH4 + N2O only]`
+  vehicle factors (US and Canadian sources publish these separately).
+  Location matching never auto-selects a CH4 + N2O-only factor.
+- Gives DESNZ hotel-stay factors the hotel's country, so they match by location.
+- Records the library row id(s), source file, SHA-256, sheet, row and license
+  on every factor.
 
-## eGRID by state
-
-- `egrid-routes.js` — mount on your Express app. `/egrid/state/:state` returns the
-  subregion(s); `/egrid/factor/:subregion` returns the factor row.
-- `EgridStatePicker.jsx` — React component. State with one subregion resolves
-  instantly; multi-subregion states (TX, NY, PA, CA edges, etc.) prompt the user
-  to pick. See `sources/egrid-state-map.js` for the full mapping.
-
-## Notes that will save you a headache
-
-- **Parser column names auto-detect.** DEFRA and EPA reshuffle their spreadsheet
-  columns most years; the parsers match columns by pattern and fail loudly (via
-  `validate.js`) if they can't, so you never get a silent empty load.
-- **State→subregion is an approximation.** EPA publishes no official crosswalk.
-  For single-facility precision, confirm by ZIP with EPA Power Profiler.
-- **Dedup excludes year on purpose** so DEFRA 2024 vs 2025 collide and the newer
-  wins. If you'd rather keep history, change the rule in `ingest.js` (remove the
-  `WHERE EXCLUDED.published_year >= emission_factors.published_year` clause).
+Location matching rules live in `shared/locations.ts`.

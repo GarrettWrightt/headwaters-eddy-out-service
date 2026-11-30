@@ -1,43 +1,56 @@
 import { db } from "./db";
-import { users, clients, projects, emissionEntries, reductionTargets, auditLogs, organizations, emissionFactors } from "@shared/schema";
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { users, clients, projects, emissionEntries, reductionTargets, auditLogs, organizations, type EmissionFactor } from "@shared/schema";
+import { eq } from "drizzle-orm";
+import { libraryFactorsById } from "./seed";
+import { calculateWithEmissionFactor } from "./calculations";
 import { hashPassword } from "./auth";
 import { PLAN_TIERS } from "@shared/plan-tiers";
 import { isProduction } from "./beta";
 
-// Demo entries reference library factors. IDs differ per database, so look them up
-// by activity type and value after the factor library is seeded.
-const EF_LOOKUP = {
-  naturalGas: ["Natural Gas", 0.18456],               // kgCO2e/kWh - IPCC 2006
-  dieselStationary: ["Diesel/Gas Oil (stationary)", 2.5359], // kgCO2e/litre - IPCC 2006
-  dieselVehicle: ["Diesel (vehicle)", 2.5349],         // kgCO2e/litre - IPCC 2006
-  petrolVehicle: ["Petrol/Gasoline (vehicle)", 2.1755], // kgCO2e/litre - IPCC 2006
-  usElectricity: ["Grid Electricity (US Average)", 0.3857], // kgCO2e/kWh - EPA eGRID
-  shortHaulFlight: ["Short-haul flight (economy)", 0.15031], // kgCO2e/pass-km - DEFRA
-  longHaulFlight: ["Long-haul flight (economy)", 0.1466],    // kgCO2e/pass-km - DEFRA
-  wasteToLandfill: ["Aggregates - Landfill", 1.26338],  // kgCO2e/tonne - DEFRA
-  hotelStay: ["Hotel Stay - UK", 10.4],                 // kgCO2e/room-night - DEFRA
+// Demo entries use library factors by their stable library id (row ids in the
+// publisher files), and are calculated exactly like user entries so each one
+// carries a factor snapshot. Factor table ids differ per database.
+const LIB = {
+  naturalGas: "efhub2026.stationary.r104+efhub2026.stationary.r105+efhub2026.stationary.r106",
+  distillateStationary: "efhub2026.stationary.r185+efhub2026.stationary.r186+efhub2026.stationary.r187",
+  dieselVehicle: "efhub2026.mobile-co2.r5",
+  gasolineVehicle: "efhub2026.mobile-co2.r10",
+  gridRMPA: "efhub2026.electricity.r116+efhub2026.electricity.r117+efhub2026.electricity.r118",
+  gridNWPP: "efhub2026.electricity.r68+efhub2026.electricity.r69+efhub2026.electricity.r70",
+  gridCAMX: "efhub2026.electricity.r20+efhub2026.electricity.r21+efhub2026.electricity.r22",
+  shortHaulFlight: "efhub2026.s3-travel.r29+efhub2026.s3-travel.r30+efhub2026.s3-travel.r31#cat6_business_travel",
+  longHaulFlight: "efhub2026.s3-travel.r35+efhub2026.s3-travel.r36+efhub2026.s3-travel.r37#cat6_business_travel",
+  landfillMixedMsw: "efhub2026.s3-waste.r139",
+  hotelUS: "desnz2026.29_600_4053_13_1",
+  commuteCar: "efhub2026.s3-travel.r2+efhub2026.s3-travel.r3+efhub2026.s3-travel.r4#cat7_employee_commuting",
+  refrigerantR410A: "desnz2026.3_201_2156_3_1",
 } as const;
+type LibKey = keyof typeof LIB;
+const F = {} as Record<LibKey, EmissionFactor>;
 
-type EfKey = keyof typeof EF_LOOKUP;
-const EF = {} as Record<EfKey, string>;
-
-async function resolveFactorIds(): Promise<void> {
-  for (const [key, [activityType, value]] of Object.entries(EF_LOOKUP) as [EfKey, readonly [string, number]][]) {
-    const [row] = await db
-      .select({ id: emissionFactors.id })
-      .from(emissionFactors)
-      .where(and(
-        eq(emissionFactors.activityType, activityType),
-        sql`abs(${emissionFactors.co2eFactor} - ${value}) < 0.00001`,
-        isNull(emissionFactors.organizationId),
-      ))
-      .limit(1);
-    if (!row) throw new Error(`Demo seed needs library factor "${activityType}" (${value}); seed the factor library first.`);
-    EF[key] = row.id;
+async function resolveFactors(): Promise<void> {
+  const rows = await libraryFactorsById(Object.values(LIB));
+  for (const [key, libraryId] of Object.entries(LIB) as [LibKey, string][]) {
+    const row = rows.find((r) => r.libraryId === libraryId && r.isActive !== false);
+    if (!row) throw new Error(`Demo seed needs library factor ${libraryId}; load the factor library first.`);
+    F[key] = row;
   }
 }
 
+/** Entry fields for a library-factor calculation, as the entries API stores them. */
+function fromLibrary(key: LibKey, activityData: number, activityUnit: string) {
+  const ef = F[key];
+  const calc = calculateWithEmissionFactor(activityData, activityUnit, ef as any);
+  return {
+    emissionFactorId: ef.id,
+    co2Emissions: calc.co2_kg, ch4Emissions: calc.ch4_kg, n2oEmissions: calc.n2o_kg,
+    totalCo2e: calc.co2e_kg,
+    calculationMethod: calc.calcMethod,
+    factorSnapshot: calc.factorSnapshot,
+    methodologyReference: calc.methodologyRef,
+    gwpSource: calc.gwpUsed,
+  };
+}
 
 export async function seedDemoData() {
   if (isProduction()) return;
@@ -46,7 +59,7 @@ export async function seedDemoData() {
     if (existing.length > 0) return;
 
     console.log("[demo-seed] Seeding demo account and data...");
-    await resolveFactorIds();
+    await resolveFactors();
 
     const hashed = await hashPassword("headwaters2026");
 
@@ -71,7 +84,7 @@ export async function seedDemoData() {
       organizationId: demoOrg.id,
       name: "Alpine Manufacturing Co.",
       industry: "Manufacturing",
-      country: "United States",
+      country: "US",
       contactName: "Sarah Chen",
       contactEmail: "s.chen@alpinemanufacturing.com",
       notes: "Mid-size steel component manufacturer based in Colorado. Committed to 30% reduction by 2030.",
@@ -81,7 +94,7 @@ export async function seedDemoData() {
       organizationId: demoOrg.id,
       name: "Cascade Hotels Group",
       industry: "Hospitality",
-      country: "United States",
+      country: "US",
       contactName: "Marcus Rivera",
       contactEmail: "m.rivera@cascadehotels.com",
       notes: "Regional hotel group with 12 properties across the Pacific Northwest. Targeting net zero by 2040.",
@@ -91,7 +104,7 @@ export async function seedDemoData() {
       organizationId: demoOrg.id,
       name: "Pacific Logistics Ltd.",
       industry: "Transportation & Logistics",
-      country: "United States",
+      country: "US",
       contactName: "Priya Sharma",
       contactEmail: "p.sharma@pacificlogistics.com",
       notes: "Regional freight and last-mile delivery company with a fleet of 85 vehicles.",
@@ -106,6 +119,7 @@ export async function seedDemoData() {
       reportingPeriodEnd: "2024-12-31",
       baselineYear: "2022",
       methodology: "GHG Protocol Corporate Standard",
+      country: "US", stateProvince: "CO",
       status: "active",
       notes: "First year of mandatory disclosure under California SB 253. Boundary: operational control.",
     }).returning();
@@ -118,6 +132,7 @@ export async function seedDemoData() {
       reportingPeriodEnd: "2024-12-31",
       baselineYear: "2023",
       methodology: "GHG Protocol Corporate Standard",
+      country: "US", stateProvince: "WA",
       status: "active",
       notes: "Preparing for GRESB Real Estate Assessment submission. Includes all 12 properties.",
     }).returning();
@@ -130,6 +145,7 @@ export async function seedDemoData() {
       reportingPeriodEnd: "2024-12-31",
       baselineYear: "2023",
       methodology: "GHG Protocol Corporate Standard",
+      country: "US", stateProvince: "CA",
       status: "active",
       notes: "Fleet electrification feasibility study supporting this assessment.",
     }).returning();
@@ -141,8 +157,7 @@ export async function seedDemoData() {
         scope: 1, scopeCategory: "stationary_combustion",
         description: "Natural gas — heating & process steam (boilers)",
         activityData: 4200000, activityUnit: "kWh",
-        emissionFactorId: EF.naturalGas,
-        totalCo2e: 4200000 * 0.18456,
+        ...fromLibrary("naturalGas", 4200000, "kWh"),
         dataQuality: "measured", verificationStatus: "third_party_verified",
         evidenceReference: "Utility invoice NG-2024-001 to NG-2024-012",
       },
@@ -151,8 +166,7 @@ export async function seedDemoData() {
         scope: 1, scopeCategory: "mobile_combustion",
         description: "Diesel — company fleet (12 vehicles, forklifts)",
         activityData: 48500, activityUnit: "litres",
-        emissionFactorId: EF.dieselVehicle,
-        totalCo2e: 48500 * 2.5349,
+        ...fromLibrary("dieselVehicle", 48500, "litres"),
         dataQuality: "measured", verificationStatus: "internal_review",
         evidenceReference: "Fuel card records Q1–Q4 2024",
       },
@@ -161,8 +175,7 @@ export async function seedDemoData() {
         scope: 1, scopeCategory: "fugitive_emissions",
         description: "Refrigerant losses — R-410A (HVAC systems)",
         activityData: 18, activityUnit: "kg",
-        emissionFactorId: null, customEmissionFactor: 2088, customFactorSource: "IPCC AR5 — R-410A GWP 2088",
-        totalCo2e: 18 * 2088,
+        ...fromLibrary("refrigerantR410A", 18, "kg"),
         dataQuality: "calculated", verificationStatus: "internal_review",
         evidenceReference: "Refrigerant service log 2024",
       },
@@ -171,8 +184,7 @@ export async function seedDemoData() {
         scope: 2, scopeCategory: "purchased_electricity",
         description: "Grid electricity — all facilities (location-based)",
         activityData: 7200000, activityUnit: "kWh",
-        emissionFactorId: EF.usElectricity,
-        totalCo2e: 7200000 * 0.3857,
+        ...fromLibrary("gridRMPA", 7200000, "kWh"),
         dataQuality: "measured", verificationStatus: "third_party_verified",
         evidenceReference: "Xcel Energy bills Jan–Dec 2024",
       },
@@ -181,8 +193,7 @@ export async function seedDemoData() {
         scope: 3, scopeCategory: "cat6_business_travel",
         description: "Employee air travel — domestic & international conferences",
         activityData: 380000, activityUnit: "passenger-km",
-        emissionFactorId: EF.longHaulFlight,
-        totalCo2e: 380000 * 0.1466,
+        ...fromLibrary("longHaulFlight", 380000, "passenger-km"),
         dataQuality: "calculated", verificationStatus: "internal_review",
         evidenceReference: "Concur expense report export 2024",
       },
@@ -191,8 +202,7 @@ export async function seedDemoData() {
         scope: 3, scopeCategory: "cat5_waste",
         description: "Solid waste — manufacturing scrap to landfill",
         activityData: 340, activityUnit: "tonnes",
-        emissionFactorId: EF.wasteToLandfill,
-        totalCo2e: 340 * 1.26338,
+        ...fromLibrary("landfillMixedMsw", 340, "tonnes"),
         dataQuality: "calculated", verificationStatus: "unverified",
         evidenceReference: "Waste hauler manifests 2024",
       },
@@ -215,8 +225,7 @@ export async function seedDemoData() {
         scope: 1, scopeCategory: "stationary_combustion",
         description: "Natural gas — space heating & hot water (all 12 properties)",
         activityData: 6800000, activityUnit: "kWh",
-        emissionFactorId: EF.naturalGas,
-        totalCo2e: 6800000 * 0.18456,
+        ...fromLibrary("naturalGas", 6800000, "kWh"),
         dataQuality: "measured", verificationStatus: "third_party_verified",
         evidenceReference: "Gas utility bills — all properties 2024",
       },
@@ -225,8 +234,7 @@ export async function seedDemoData() {
         scope: 1, scopeCategory: "stationary_combustion",
         description: "Diesel — backup generators (emergency power)",
         activityData: 12000, activityUnit: "litres",
-        emissionFactorId: EF.dieselStationary,
-        totalCo2e: 12000 * 2.5359,
+        ...fromLibrary("distillateStationary", 12000, "litres"),
         dataQuality: "measured", verificationStatus: "internal_review",
         evidenceReference: "Generator fuel logs 2024",
       },
@@ -235,8 +243,7 @@ export async function seedDemoData() {
         scope: 2, scopeCategory: "purchased_electricity",
         description: "Grid electricity — all 12 hotel properties (location-based)",
         activityData: 18500000, activityUnit: "kWh",
-        emissionFactorId: EF.usElectricity,
-        totalCo2e: 18500000 * 0.3857,
+        ...fromLibrary("gridNWPP", 18500000, "kWh"),
         dataQuality: "measured", verificationStatus: "third_party_verified",
         evidenceReference: "Consolidated utility data — ENERGY STAR Portfolio Manager",
       },
@@ -245,8 +252,7 @@ export async function seedDemoData() {
         scope: 3, scopeCategory: "cat1_purchased_goods",
         description: "Hotel guest stays — visitor accommodation emissions",
         activityData: 42000, activityUnit: "room-nights",
-        emissionFactorId: EF.hotelStay,
-        totalCo2e: 42000 * 10.4,
+        ...fromLibrary("hotelUS", 42000, "room-nights"),
         dataQuality: "calculated", verificationStatus: "internal_review",
         evidenceReference: "PMS occupancy report FY2024",
       },
@@ -255,8 +261,7 @@ export async function seedDemoData() {
         scope: 3, scopeCategory: "cat6_business_travel",
         description: "Employee air travel — regional management meetings",
         activityData: 95000, activityUnit: "passenger-km",
-        emissionFactorId: EF.shortHaulFlight,
-        totalCo2e: 95000 * 0.15031,
+        ...fromLibrary("shortHaulFlight", 95000, "passenger-km"),
         dataQuality: "calculated", verificationStatus: "unverified",
         evidenceReference: "Expense reports — travel category 2024",
       },
@@ -265,8 +270,7 @@ export async function seedDemoData() {
         scope: 3, scopeCategory: "cat5_waste",
         description: "Hotel operational waste — mixed waste to landfill",
         activityData: 520, activityUnit: "tonnes",
-        emissionFactorId: EF.wasteToLandfill,
-        totalCo2e: 520 * 1.26338,
+        ...fromLibrary("landfillMixedMsw", 520, "tonnes"),
         dataQuality: "calculated", verificationStatus: "unverified",
         evidenceReference: "Waste contractor reports 2024",
       },
@@ -279,8 +283,7 @@ export async function seedDemoData() {
         scope: 1, scopeCategory: "mobile_combustion",
         description: "Diesel — HGV fleet (65 heavy goods vehicles)",
         activityData: 185000, activityUnit: "litres",
-        emissionFactorId: EF.dieselVehicle,
-        totalCo2e: 185000 * 2.5349,
+        ...fromLibrary("dieselVehicle", 185000, "litres"),
         dataQuality: "measured", verificationStatus: "third_party_verified",
         evidenceReference: "Fleet telematics fuel consumption data 2024",
       },
@@ -289,8 +292,7 @@ export async function seedDemoData() {
         scope: 1, scopeCategory: "mobile_combustion",
         description: "Petrol — company cars & light vans (20 vehicles)",
         activityData: 28000, activityUnit: "litres",
-        emissionFactorId: EF.petrolVehicle,
-        totalCo2e: 28000 * 2.1755,
+        ...fromLibrary("gasolineVehicle", 28000, "litres"),
         dataQuality: "measured", verificationStatus: "internal_review",
         evidenceReference: "Fuel card data — light fleet 2024",
       },
@@ -299,8 +301,7 @@ export async function seedDemoData() {
         scope: 2, scopeCategory: "purchased_electricity",
         description: "Grid electricity — depot & office facilities",
         activityData: 620000, activityUnit: "kWh",
-        emissionFactorId: EF.usElectricity,
-        totalCo2e: 620000 * 0.3857,
+        ...fromLibrary("gridCAMX", 620000, "kWh"),
         dataQuality: "measured", verificationStatus: "internal_review",
         evidenceReference: "PG&E utility bills 2024",
       },
@@ -319,8 +320,7 @@ export async function seedDemoData() {
         scope: 3, scopeCategory: "cat6_business_travel",
         description: "Employee air travel — sales & ops regional offices",
         activityData: 68000, activityUnit: "passenger-km",
-        emissionFactorId: EF.shortHaulFlight,
-        totalCo2e: 68000 * 0.15031,
+        ...fromLibrary("shortHaulFlight", 68000, "passenger-km"),
         dataQuality: "calculated", verificationStatus: "unverified",
         evidenceReference: "Expense system extract 2024",
       },
@@ -369,7 +369,7 @@ export async function seedSMBDemoData() {
     if (existing.length > 0) return;
 
     console.log("[demo-seed] Seeding SMB demo account (Greenfield Bakeries)...");
-    await resolveFactorIds();
+    await resolveFactors();
 
     const hashed = await hashPassword("headwaters2026");
 
@@ -385,7 +385,7 @@ export async function seedSMBDemoData() {
       organizationId: smbOrg.id,
       name: "Greenfield Bakeries",
       industry: "Food & Beverage",
-      country: "United States",
+      country: "US",
       contactName: "Jordan Lee",
       contactEmail: "jordan@greenfieldbakeries.com",
       notes: "Three-location artisan bakery in the Pacific Northwest. Working toward 40% reduction by 2030.",
@@ -412,6 +412,7 @@ export async function seedSMBDemoData() {
       reportingPeriodEnd: "2024-12-31",
       baselineYear: "2023",
       methodology: "GHG Protocol Corporate Standard",
+      country: "US", stateProvince: "MT", gridSubregion: "NWPP",
       status: "active",
       notes: "First full GHG inventory across all three locations. Driven by customer RFP requirements and local grant eligibility.",
     }).returning();
@@ -423,22 +424,18 @@ export async function seedSMBDemoData() {
         scope: 1, scopeCategory: "stationary_combustion",
         description: "Natural gas — bakery ovens & space heating (3 locations)",
         activityData: 145000, activityUnit: "kWh",
-        emissionFactorId: EF.naturalGas,
-        totalCo2e: 145000 * 0.18456,
+        ...fromLibrary("naturalGas", 145000, "kWh"),
         dataQuality: "measured", verificationStatus: "internal_review",
         evidenceReference: "Puget Sound Energy bills Jan–Dec 2024",
-        gwpSource: "AR5",
       },
       {
         projectId: project.id,
         scope: 1, scopeCategory: "mobile_combustion",
         description: "Diesel — delivery vans (2 vehicles, daily wholesale route)",
         activityData: 6800, activityUnit: "litres",
-        emissionFactorId: EF.dieselVehicle,
-        totalCo2e: 6800 * 2.5349,
+        ...fromLibrary("dieselVehicle", 6800, "litres"),
         dataQuality: "measured", verificationStatus: "internal_review",
         evidenceReference: "Fleet fuel receipts Q1–Q4 2024",
-        gwpSource: "AR5",
       },
       // Scope 2
       {
@@ -446,11 +443,9 @@ export async function seedSMBDemoData() {
         scope: 2, scopeCategory: "purchased_electricity",
         description: "Grid electricity — all 3 bakery locations (location-based)",
         activityData: 210000, activityUnit: "kWh",
-        emissionFactorId: EF.usElectricity,
-        totalCo2e: 210000 * 0.3857,
+        ...fromLibrary("gridNWPP", 210000, "kWh"),
         dataQuality: "measured", verificationStatus: "internal_review",
         evidenceReference: "Utility bills — all locations 2024",
-        gwpSource: "AR5",
       },
       // Scope 3
       {
@@ -458,22 +453,18 @@ export async function seedSMBDemoData() {
         scope: 3, scopeCategory: "cat5_waste",
         description: "Food waste & packaging — mixed waste to landfill",
         activityData: 22, activityUnit: "tonnes",
-        emissionFactorId: EF.wasteToLandfill,
-        totalCo2e: 22 * 1.26338,
+        ...fromLibrary("landfillMixedMsw", 22, "tonnes"),
         dataQuality: "calculated", verificationStatus: "unverified",
         evidenceReference: "Waste hauler pickup logs 2024",
-        gwpSource: "AR5",
       },
       {
         projectId: project.id,
         scope: 3, scopeCategory: "cat6_business_travel",
         description: "Business travel — owner & manager flights to trade shows",
         activityData: 18000, activityUnit: "passenger-km",
-        emissionFactorId: EF.shortHaulFlight,
-        totalCo2e: 18000 * 0.15031,
+        ...fromLibrary("shortHaulFlight", 18000, "passenger-km"),
         dataQuality: "calculated", verificationStatus: "unverified",
         evidenceReference: "Expense reports — air travel 2024",
-        gwpSource: "AR5",
       },
       {
         projectId: project.id,
@@ -490,12 +481,10 @@ export async function seedSMBDemoData() {
         projectId: project.id,
         scope: 3, scopeCategory: "cat7_employee_commuting",
         description: "Employee commuting — 28 staff across 3 locations (estimated)",
-        activityData: 420000, activityUnit: "passenger-km",
-        emissionFactorId: null, customEmissionFactor: 0.17174, customFactorSource: "DEFRA 2025 — Average car (kgCO2e/km)",
-        totalCo2e: 420000 * 0.17174,
+        activityData: 420000, activityUnit: "km",
+        ...fromLibrary("commuteCar", 420000, "km"),
         dataQuality: "estimated", verificationStatus: "unverified",
         notes: "Based on staff survey. Average 15km commute, 5 days/week, ~260 working days.",
-        gwpSource: "AR5",
       },
     ];
 
