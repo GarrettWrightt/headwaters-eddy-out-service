@@ -3,12 +3,33 @@
  * deploy needs no hand-entered database URL or site address. Values you set
  * yourself always win.
  *
- * - DATABASE_URL: Neon's Vercel integration also exposes the connection as POSTGRES_URL.
+ * - DATABASE_URL: Neon's Vercel integration exposes the connection under several
+ *   names, with an optional custom prefix (e.g. STORAGE_DATABASE_URL). Use the
+ *   first pooled Postgres URL found.
  * - APP_URL: Vercel's system variables give the production domain, or the
  *   branch/deployment address for previews.
  */
+const PREFERRED = ["POSTGRES_URL", "DATABASE_POSTGRES_URL", "NEON_DATABASE_URL"];
+const isPostgresUrl = (v?: string) => !!v && /^postgres(ql)?:\/\//i.test(v.trim());
+const isUnpooled = (k: string) => /UNPOOLED|NON_POOLING|DIRECT/i.test(k);
+
+export function findDatabaseUrl(env: NodeJS.ProcessEnv): string | undefined {
+  for (const key of PREFERRED) if (isPostgresUrl(env[key])) return env[key];
+  const keys = Object.keys(env).filter((k) => /(DATABASE|POSTGRES)_URL$/i.test(k) && isPostgresUrl(env[k])).sort();
+  const pooled = keys.find((k) => !isUnpooled(k));
+  return env[pooled ?? keys[0] ?? ""];
+}
+
+/** Names (never values) of database-looking settings, for setup diagnostics. */
+export function databaseSettingNames(env: NodeJS.ProcessEnv): string[] {
+  return Object.keys(env).filter((k) => /DATABASE|POSTGRES|NEON|^PG(HOST|USER|DATABASE)$/i.test(k)).sort();
+}
+
 export function applyPlatformDefaults(env: NodeJS.ProcessEnv): void {
-  if (!env.DATABASE_URL && env.POSTGRES_URL) env.DATABASE_URL = env.POSTGRES_URL;
+  if (!env.DATABASE_URL) {
+    const found = findDatabaseUrl(env);
+    if (found) env.DATABASE_URL = found;
+  }
 
   if (!env.APP_URL && env.VERCEL) {
     const host = env.VERCEL_ENV === "production"

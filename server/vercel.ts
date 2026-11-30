@@ -4,6 +4,7 @@
 // Database setup runs during the Vercel build (scripts/vercel-build.ts), not here.
 import "./load-env";
 import type { IncomingMessage, ServerResponse } from "http";
+import { databaseSettingNames } from "./platform-env";
 
 // The site address comes from Vercel and the session secret from the database
 // when not set (see platform-env.ts, session-secret.ts). Only the database is required.
@@ -25,10 +26,14 @@ function json(res: ServerResponse, status: number, body: unknown) {
 
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
   if (!ready) {
+    const seen = databaseSettingNames(process.env);
     return json(res, 503, {
       status: "not_configured",
-      message: "Headwaters is deployed but has no database. In Vercel, open Storage, create a Neon database, connect it to this project (tick Production and Preview), then redeploy.",
-      missing: ["DATABASE_URL"],
+      message: seen.length
+        ? `Headwaters is deployed but none of its database settings holds a postgres:// connection string. Found: ${seen.join(", ")}. In Vercel, check that the Neon connection is attached to this environment, then redeploy.`
+        : `Headwaters is deployed but this ${process.env.VERCEL_ENV || ""} deployment has no database settings. In Vercel, open Storage, create a Neon database, connect it to this project (tick Production and Preview), then redeploy.`,
+      environment: process.env.VERCEL_ENV || null,
+      databaseSettingsFound: seen,
     });
   }
   try {

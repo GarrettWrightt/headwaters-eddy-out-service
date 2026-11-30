@@ -11,6 +11,17 @@ describe("platform defaults", () => {
     expect(set.DATABASE_URL).toBe("postgres://mine");
   });
 
+  it("finds a Neon connection under a custom prefix and prefers the pooled one", () => {
+    const env: NodeJS.ProcessEnv = {
+      STORAGE_DATABASE_URL_UNPOOLED: "postgresql://direct", STORAGE_DATABASE_URL: "postgresql://pooled", STORAGE_PGHOST: "x",
+    };
+    applyPlatformDefaults(env);
+    expect(env.DATABASE_URL).toBe("postgresql://pooled");
+    const notUrl: NodeJS.ProcessEnv = { OTHER_DATABASE_URL: "mysql://nope" };
+    applyPlatformDefaults(notUrl);
+    expect(notUrl.DATABASE_URL).toBeUndefined();
+  });
+
   it("derives APP_URL from Vercel: production domain in production, branch address in previews", () => {
     const prod: NodeJS.ProcessEnv = { VERCEL: "1", VERCEL_ENV: "production", VERCEL_PROJECT_PRODUCTION_URL: "headwaters.vercel.app", VERCEL_URL: "headwaters-abc.vercel.app" };
     applyPlatformDefaults(prod);
