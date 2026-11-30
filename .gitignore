@@ -37,3 +37,6 @@ codebase_export.txt
 
 # Large reference assets (kept locally, not pushed)
 attached_assets
+
+# Vercel local builds
+.vercel

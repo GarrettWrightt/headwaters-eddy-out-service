@@ -122,6 +122,31 @@ schema, then `node dist/index.cjs`. The health check lives at `/api/health`.
 4. Point your domain (for example `app.headwatersreporting.com`) at the service
    and set `APP_URL` to match.
 
+### Vercel (config included)
+
+`vercel.json` serves the built browser app from Vercel's CDN and runs the API as
+one serverless function (`api/index.js`, bundled from `server/vercel.ts`). The
+build command (`npm run vercel-build`) syncs the database schema, loads the
+factor library, then builds, so requests never wait on setup.
+
+1. In Vercel, **Add New → Project** and import this GitHub repository.
+2. **Storage → Create Database → Neon (Postgres)** and connect it to the
+   project; Vercel adds `DATABASE_URL`.
+3. Under **Settings → Environment Variables**, add `SESSION_SECRET`, `APP_URL`
+   (your `https://….vercel.app` address), `BETA_ALLOWED_EMAILS`, email settings
+   (`SMTP_USER` + `SMTP_PASS`, or `SENDGRID_API_KEY`), `EMAIL_FROM`,
+   `FEEDBACK_EMAIL`, and optionally `ANTHROPIC_API_KEY`.
+4. Under **Settings → Git**, set the production branch to the branch you deploy,
+   then redeploy.
+
+Vercel limits to know: request bodies cap at 4.5 MB, so larger PDF or logo
+uploads fail there; the first request after idle takes a few seconds (cold
+start); request throttles are per function instance. Every deploy, previews
+included, runs the schema sync against the database it is given, so point
+preview deployments at a separate database (Neon creates a branch per preview
+when you enable that option). Vercel's Hobby plan is for non-commercial use;
+a business beta needs Pro.
+
 ### Docker (Fly.io, Railway, a VPS, anything that runs containers)
 
 ```bash

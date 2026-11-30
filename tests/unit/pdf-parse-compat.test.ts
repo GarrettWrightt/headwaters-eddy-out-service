@@ -2,13 +2,18 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 
 const pdfParseMock = vi.fn();
 const destroyMock = vi.fn();
+const setWorkerMock = vi.fn();
 
 vi.mock("pdf-parse", () => ({
   PDFParse: class {
+    static setWorker(src: string) { return setWorkerMock(src); }
     getText() { return pdfParseMock(); }
     destroy() { return destroyMock(); }
   },
 }));
+// The embedded worker keeps PDF parsing working where pdf.worker.mjs is not on disk (serverless).
+vi.mock("pdf-parse/worker", () => ({ getData: () => "data:embedded-worker" }));
+vi.mock("@napi-rs/canvas", () => ({}));
 
 afterEach(() => {
   pdfParseMock.mockReset();
@@ -24,6 +29,7 @@ describe("pdf-parse-compat parsePDF", () => {
     expect(result).toEqual({ text: "hello world", numpages: 3 });
     expect(pdfParseMock).toHaveBeenCalledTimes(1);
     expect(destroyMock).toHaveBeenCalledTimes(1);
+    expect(setWorkerMock).toHaveBeenCalledWith("data:embedded-worker");
   });
 
   it("falls back to defaults when parser returns missing fields", async () => {

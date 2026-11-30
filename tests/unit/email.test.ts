@@ -12,13 +12,14 @@ describe("beta feedback email", () => {
     email: "reply@example.com",
   };
 
-  it("uses the fixed recipient, reply address, and plain text with page context", async () => {
+  it("uses the configured recipient, reply address, and plain text with page context", async () => {
     process.env.SMTP_USER = "smtp@example.com";
     process.env.SMTP_PASS = "test-smtp-password";
+    process.env.FEEDBACK_EMAIL = "feedback@example.com";
     const { sendBetaFeedbackEmail } = await import("../../server/email");
     await sendBetaFeedbackEmail(feedback);
     expect(sendMailMock).toHaveBeenCalledWith(expect.objectContaining({
-      to: "garrett@eddyoutenv.com",
+      to: "feedback@example.com",
       replyTo: "reply@example.com",
       subject: "[Headwaters beta] Bug report",
       text: expect.stringContaining("Page: /projects/example"),
@@ -35,6 +36,16 @@ describe("beta feedback email", () => {
     const { sendBetaFeedbackEmail } = await import("../../server/email");
     await expect(sendBetaFeedbackEmail(feedback)).rejects.toThrow("not configured");
     expect(sendMailMock).not.toHaveBeenCalled();
+  });
+
+  it("fails when no feedback recipient is configured", async () => {
+    process.env.SMTP_USER = "smtp@example.com";
+    process.env.SMTP_PASS = "test-smtp-password";
+    delete process.env.FEEDBACK_EMAIL;
+    delete process.env.EMAIL_FROM;
+    const { sendBetaFeedbackEmail } = await import("../../server/email");
+    await expect(sendBetaFeedbackEmail(feedback)).rejects.toThrow("Set FEEDBACK_EMAIL");
+    process.env.FEEDBACK_EMAIL = "feedback@example.com";
   });
 
   it("fails if the SMTP server rejects the recipient", async () => {

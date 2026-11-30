@@ -44,7 +44,8 @@ async function buildAll() {
     ...Object.keys(pkg.dependencies || {}),
     ...Object.keys(pkg.devDependencies || {}),
   ];
-  const externals = allDeps.filter((dep) => !allowlist.includes(dep));
+  // @napi-rs/canvas: native addon pulled in by pdf-parse; never bundle it.
+  const externals = [...allDeps.filter((dep) => !allowlist.includes(dep)), "@napi-rs/canvas"];
 
   await esbuild({
     entryPoints: ["server/index.ts"],

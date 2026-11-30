@@ -57,11 +57,13 @@ export async function sendBetaFeedbackEmail(params: {
   const transport = createTransport(15000);
   // Unlike development notification previews, feedback must actually be sent.
   if (!transport) throw new Error("Feedback email delivery is not configured.");
+  // Fixed server-side recipient from configuration: callers cannot turn this into an email relay.
+  const recipient = process.env.FEEDBACK_EMAIL || process.env.EMAIL_FROM;
+  if (!recipient) throw new Error("Feedback email delivery is not configured. Set FEEDBACK_EMAIL.");
   const categories = { bug: "Bug report", idea: "Idea", general: "General feedback" };
   const result = await transport.sendMail({
     from: getFromAddress(),
-    // Fixed server-side recipient: callers cannot turn this into an email relay.
-    to: process.env.FEEDBACK_EMAIL || "garrett@eddyoutenv.com",
+    to: recipient,
     ...(params.email ? { replyTo: params.email } : {}),
     subject: `[Headwaters beta] ${categories[params.category]}`,
     text: [
