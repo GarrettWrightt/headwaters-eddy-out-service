@@ -10,7 +10,7 @@
     "start": "NODE_ENV=production node dist/index.cjs",
     "check": "tsc",
     "db:push": "tsx scripts/db-push.ts",
-    "vercel-build": "npm run db:push && NODE_ENV=production tsx scripts/prepare-db.ts && tsx script/build-vercel.ts"
+    "vercel-build": "tsx scripts/vercel-build.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.80.0",

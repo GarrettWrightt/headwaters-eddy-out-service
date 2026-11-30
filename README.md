@@ -127,12 +127,15 @@ schema, then `node dist/index.cjs`. The health check lives at `/api/health`.
 `vercel.json` serves the built browser app from Vercel's CDN and runs the API as
 one serverless function (`api/index.js`, bundled from `server/vercel.ts`). The
 build command (`npm run vercel-build`) syncs the database schema, loads the
-factor library, then builds, so requests never wait on setup.
+factor library, then builds, so requests never wait on setup. If the database
+or `SESSION_SECRET` is not set yet, the build still succeeds, skips setup, and
+`/api/health` on the deployed site names what is missing; redeploy after adding it.
 
 1. In Vercel, **Add New → Project** and import this GitHub repository.
 2. **Storage → Create Database → Neon (Postgres)** and connect it to the
    project; Vercel adds `DATABASE_URL`.
-3. Under **Settings → Environment Variables**, add `SESSION_SECRET`, `APP_URL`
+3. Under **Settings → Environment Variables**, tick both **Production** and
+   **Preview**, and add `SESSION_SECRET`, `APP_URL`
    (your `https://….vercel.app` address), `BETA_ALLOWED_EMAILS`, email settings
    (`SMTP_USER` + `SMTP_PASS`, or `SENDGRID_API_KEY`), `EMAIL_FROM`,
    `FEEDBACK_EMAIL`, and optionally `ANTHROPIC_API_KEY`.
