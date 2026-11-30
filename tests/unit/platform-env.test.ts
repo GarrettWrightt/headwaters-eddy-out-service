@@ -17,6 +17,9 @@ describe("platform defaults", () => {
     };
     applyPlatformDefaults(env);
     expect(env.DATABASE_URL).toBe("postgresql://pooled");
+    const storage: NodeJS.ProcessEnv = { STORAGE_URL_UNPOOLED: "postgres://direct", STORAGE_URL: "postgres://pooled" };
+    applyPlatformDefaults(storage);
+    expect(storage.DATABASE_URL).toBe("postgres://pooled");
     const notUrl: NodeJS.ProcessEnv = { OTHER_DATABASE_URL: "mysql://nope" };
     applyPlatformDefaults(notUrl);
     expect(notUrl.DATABASE_URL).toBeUndefined();
