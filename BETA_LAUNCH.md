@@ -28,32 +28,32 @@
    Generic SMTP credentials are already supported; SendGrid is optional.
    Test verification, invitation, and password-reset delivery with a mailbox
    you control. The automated suite does not prove inbox delivery.
-4. Review the production database schema in publishing, required secrets,
-   reference emission-factor data, and production database recovery settings.
-   A source ZIP does not contain database rows.
-5. Review the beta terms/privacy notice and choose your customer support,
+4. Provision the production database (the Render blueprint creates one) and
+   turn on its backups. The server loads the emission-factor library on first
+   start, and `npm run db:push` runs before every start to sync the schema.
+   Data from the old Replit database does not move automatically; testers on
+   the new host start with fresh accounts.
+5. Set `ANTHROPIC_API_KEY` if testers should use PDF import and the in-app
+   assistant. Without it those two features answer with a clear "unavailable"
+   message and everything else works.
+6. Review the beta terms/privacy notice and choose your customer support,
    feedback, data-deletion, and incident-response contacts/process.
-6. Publish only after the preceding setup and a two-organization access check.
-   No publishing is performed by the beta preparation changes.
+7. Deploy only after the preceding setup and a two-organization access check:
+   sign up two testers in different organizations and confirm neither can see
+   the other's clients, projects or logo.
 
 ## Preview
 
-The workspace Run button uses `npm run preview`: it builds the browser client
-and serves bundled assets instead of Vite's development-module requests.
-The server remains in development mode, so both sample workspaces remain
-available and production-only signup restrictions are unchanged.
-After changing client code, rerun the workflow to rebuild it. `npm run dev`
-remains available for live-reload development.
+`npm run preview` builds the browser client and serves the bundled assets
+instead of Vite's development modules. The server stays in development mode,
+so both sample workspaces remain available. Rerun it after changing client
+code; `npm run dev` gives live reload.
 
-Use the workspace Run button. Near the top of the beta landing page, find
-**Development preview** and select either **Preview consultant workspace** or
-**Preview business workspace**. These are real development demo sessions, not
-production authentication bypasses. You can also register a fresh development
-account without Stripe.
-
-If the embedded preview does not retain sign-in in your browser, use
-**Open preview in a new tab** in the same section. Development preview sessions
-use secure partitioned cookies; production retains its separate cookie policy.
+On the landing page, find **Development preview** and choose **Preview
+consultant workspace** or **Preview business workspace**. These are real
+development demo sessions, not production authentication bypasses, and they
+do not exist when `NODE_ENV=production`. You can also register a fresh
+development account without Stripe.
 
 ## Checks
 
@@ -72,10 +72,9 @@ only its own users, rather than deleting users from concurrent runs.
 - Request throttles are per application instance. They provide a first layer
   for the small beta, not a distributed rate-limit guarantee. Review shared
   enforcement before scaling or increasing AI/import traffic.
-- Organization logos require a connected, private default **App Storage** bucket.
-  Use the same bucket for development and publishing; do not replace the default
-  bucket without migrating its objects. New uploads do not use runtime disk.
-  See `LOGO_STORAGE.md` for existing-logo migration and verification.
+- Organization logos live in the Postgres database (`stored_objects`), so they
+  follow database backups. Logos uploaded on Replit must be re-uploaded. See
+  `LOGO_STORAGE.md`.
 - The frontend bundle remains large. Check loading behavior on testers'
   networks; performance optimization is separate from correctness.
 - Beta mode prevents new in-app billing operations; it does not cancel any

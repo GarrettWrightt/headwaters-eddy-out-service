@@ -224,9 +224,9 @@ describe("pdf-analyzer", () => {
     expect(userMsg).toContain("fleet.pdf");
   });
 
-  it("getClient is constructed with env-provided base URL", async () => {
-    process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY = "test-anthropic";
-    process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL = "https://anthropic.test";
+  it("getClient reads ANTHROPIC_API_KEY and ANTHROPIC_BASE_URL", async () => {
+    process.env.ANTHROPIC_API_KEY = "test-anthropic";
+    process.env.ANTHROPIC_BASE_URL = "https://anthropic.test";
     messagesCreate.mockResolvedValue(textResponse("{}"));
     const { analyzePDFText } = await import("../../server/pdf-analyzer");
     await analyzePDFText("hi", "x.pdf");

@@ -3,7 +3,7 @@ import { makeDedupHash } from "./dedup.js";
 
 // Adds + populates a dedup_hash on your EXISTING factor table so new ingests
 // can dedup against your 2,300 rows. Point TABLE / column names at your real
-// schema (ask Replit to confirm the column names if unsure).
+// schema (check shared/schema.ts for the column names).
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 

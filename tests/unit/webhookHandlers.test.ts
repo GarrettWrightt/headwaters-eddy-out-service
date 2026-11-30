@@ -1,28 +1,34 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { PLAN_TIERS } from "../../shared/plan-tiers";
 
-const sync = {
-  processWebhook: vi.fn(async () => undefined),
-};
-const getStripeSync = vi.fn(async () => sync);
+const constructEvent = vi.fn((payload: Buffer, _sig: string, _secret: string) => JSON.parse(payload.toString()));
+const subRetrieve = vi.fn();
+const fakeStripe = { webhooks: { constructEvent }, subscriptions: { retrieve: subRetrieve } };
 
 const storage = {
   getOrganizationByStripeCustomerId: vi.fn(),
   updateOrganizationStripe: vi.fn(),
 };
 
-const dbExecute = vi.fn();
-
-vi.mock("../../server/stripeClient", () => ({ getStripeSync }));
+vi.mock("../../server/stripeClient", () => ({
+  getUncachableStripeClient: vi.fn(async () => fakeStripe),
+  getStripeWebhookSecret: () => "whsec_test",
+}));
 vi.mock("../../server/storage", () => ({ storage }));
-vi.mock("../../server/db", () => ({ db: { execute: (...a: unknown[]) => dbExecute(...a) } }));
+
+/** Make subscriptions.retrieve return an active subscription whose product carries `tier`. */
+function setTier(tier: string | undefined) {
+  subRetrieve.mockResolvedValue({
+    status: "active",
+    items: { data: [{ price: { product: { metadata: tier ? { tier } : {} } } }] },
+  });
+}
 
 beforeEach(() => {
-  sync.processWebhook.mockClear();
-  getStripeSync.mockClear();
+  constructEvent.mockClear();
+  subRetrieve.mockReset();
   storage.getOrganizationByStripeCustomerId.mockReset();
   storage.updateOrganizationStripe.mockReset();
-  dbExecute.mockReset();
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "warn").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
@@ -40,20 +46,27 @@ describe("WebhookHandlers.processWebhook", () => {
     ).rejects.toThrow(/Payload must be a Buffer/);
   });
 
-  it("invokes the Stripe sync and then dispatches handleEvent", async () => {
+  it("verifies the signature and then dispatches handleEvent", async () => {
     const { WebhookHandlers } = await import("../../server/webhookHandlers");
     const payload = Buffer.from(
       JSON.stringify(ev("checkout.session.completed", { customer: "cus_X", subscription: "sub_X" }))
     );
     storage.getOrganizationByStripeCustomerId.mockResolvedValue(undefined);
     await WebhookHandlers.processWebhook(payload, "sig");
-    expect(sync.processWebhook).toHaveBeenCalledWith(payload, "sig");
+    expect(constructEvent).toHaveBeenCalledWith(payload, "sig", "whsec_test");
     expect(storage.getOrganizationByStripeCustomerId).toHaveBeenCalledWith("cus_X");
   });
 
-  it("swallows post-sync errors so webhook delivery still 200s", async () => {
+  it("rejects payloads whose signature does not verify", async () => {
+    constructEvent.mockImplementationOnce(() => { throw new Error("No signatures found matching the expected signature"); });
     const { WebhookHandlers } = await import("../../server/webhookHandlers");
-    const payload = Buffer.from("not json at all");
+    await expect(WebhookHandlers.processWebhook(Buffer.from("{}"), "bad")).rejects.toThrow(/signature/);
+  });
+
+  it("swallows org-update errors after a verified event so delivery still 200s", async () => {
+    storage.getOrganizationByStripeCustomerId.mockRejectedValue(new Error("db down"));
+    const { WebhookHandlers } = await import("../../server/webhookHandlers");
+    const payload = Buffer.from(JSON.stringify(ev("invoice.payment_failed", { customer: "cus_1" })));
     await expect(WebhookHandlers.processWebhook(payload, "sig")).resolves.toBeUndefined();
   });
 });
@@ -63,7 +76,7 @@ describe("WebhookHandlers.handleEvent", () => {
     const org = { id: "org_1" };
     storage.getOrganizationByStripeCustomerId.mockResolvedValue(org);
     storage.updateOrganizationStripe.mockResolvedValue(org);
-    dbExecute.mockResolvedValue({ rows: [{ metadata: { tier: PLAN_TIERS.CONFLUENCE } }] });
+    setTier(PLAN_TIERS.CONFLUENCE);
 
     const { WebhookHandlers } = await import("../../server/webhookHandlers");
     await WebhookHandlers.handleEvent(
@@ -98,7 +111,7 @@ describe("WebhookHandlers.handleEvent", () => {
   it("customer.subscription.updated mirrors status to org", async () => {
     storage.getOrganizationByStripeCustomerId.mockResolvedValue({ id: "org_2" });
     storage.updateOrganizationStripe.mockResolvedValue({});
-    dbExecute.mockResolvedValue({ rows: [] });
+    setTier(undefined);
     const { WebhookHandlers } = await import("../../server/webhookHandlers");
     await WebhookHandlers.handleEvent(
       ev("customer.subscription.updated", {
@@ -116,7 +129,7 @@ describe("WebhookHandlers.handleEvent", () => {
   it("customer.subscription.created also syncs plan tier", async () => {
     storage.getOrganizationByStripeCustomerId.mockResolvedValue({ id: "org_3" });
     storage.updateOrganizationStripe.mockResolvedValue({});
-    dbExecute.mockResolvedValue({ rows: [{ metadata: { tier: "professional" } }] });
+    setTier("professional");
     const { WebhookHandlers } = await import("../../server/webhookHandlers");
     await WebhookHandlers.handleEvent(
       ev("customer.subscription.created", { id: "sub_3", customer: "cus_3", status: "trialing" })
@@ -158,7 +171,7 @@ describe("WebhookHandlers.handleEvent", () => {
   it("checkout.session.completed handles object-form customer/subscription refs", async () => {
     storage.getOrganizationByStripeCustomerId.mockResolvedValue({ id: "org_obj" });
     storage.updateOrganizationStripe.mockResolvedValue({});
-    dbExecute.mockResolvedValue({ rows: [] });
+    setTier(undefined);
     const { WebhookHandlers } = await import("../../server/webhookHandlers");
     await WebhookHandlers.handleEvent(
       ev("checkout.session.completed", {
@@ -216,23 +229,23 @@ describe("WebhookHandlers.handleEvent", () => {
 });
 
 describe("WebhookHandlers.syncOrgPlanTier", () => {
-  it("updates planTier when DB returns a tier in metadata", async () => {
+  it("updates planTier when the Stripe product carries a tier in metadata", async () => {
     storage.updateOrganizationStripe.mockResolvedValue({});
-    dbExecute.mockResolvedValue({ rows: [{ metadata: { tier: PLAN_TIERS.CONFLUENCE } }] });
+    setTier(PLAN_TIERS.CONFLUENCE);
     const { WebhookHandlers } = await import("../../server/webhookHandlers");
     await WebhookHandlers.syncOrgPlanTier("org_a", "sub_a");
     expect(storage.updateOrganizationStripe).toHaveBeenCalledWith("org_a", { planTier: PLAN_TIERS.CONFLUENCE });
   });
 
   it("does nothing when metadata lacks a tier", async () => {
-    dbExecute.mockResolvedValue({ rows: [{ metadata: {} }] });
+    setTier(undefined);
     const { WebhookHandlers } = await import("../../server/webhookHandlers");
     await WebhookHandlers.syncOrgPlanTier("org_a", "sub_a");
     expect(storage.updateOrganizationStripe).not.toHaveBeenCalled();
   });
 
-  it("warns but does not throw when the DB query fails", async () => {
-    dbExecute.mockRejectedValue(new Error("db down"));
+  it("warns but does not throw when the Stripe lookup fails", async () => {
+    subRetrieve.mockRejectedValue(new Error("stripe down"));
     const { WebhookHandlers } = await import("../../server/webhookHandlers");
     await expect(WebhookHandlers.syncOrgPlanTier("org_a", "sub_a")).resolves.toBeUndefined();
     expect(storage.updateOrganizationStripe).not.toHaveBeenCalled();

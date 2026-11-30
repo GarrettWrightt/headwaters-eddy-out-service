@@ -25,16 +25,11 @@ export async function comparePasswords(supplied: string, stored: string): Promis
 }
 
 export function sessionCookieOptions(): session.CookieOptions {
-  // Replit's embedded development preview is cross-site to the workspace.
-  // CHIPS keeps its cookie partitioned to that top-level site without opening
-  // production cookies to third-party contexts.
-  const embeddedPreview = process.env.NODE_ENV === "development" && !!process.env.REPLIT_DEV_DOMAIN;
   return {
     maxAge: 7 * 24 * 60 * 60 * 1000,
     httpOnly: true,
-    sameSite: embeddedPreview ? "none" : "lax",
-    secure: embeddedPreview || process.env.NODE_ENV === "production",
-    partitioned: embeddedPreview,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
   };
 }
 

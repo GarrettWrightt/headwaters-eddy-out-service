@@ -1,3 +1,4 @@
+import "./load-env";
 import express, { type Request, Response, NextFunction } from "express";
 import { registerRoutes } from "./routes";
 import { serveStatic } from "./static";
@@ -10,20 +11,19 @@ import { isBetaMode, isProduction } from "./beta";
 // Validate required environment variables before anything else starts.
 // This ensures the app fails fast with a clear message rather than crashing
 // with a cryptic error later.
-const REQUIRED_ENV_VARS = [
-  "DATABASE_URL",
-  "SESSION_SECRET",
-  "AI_INTEGRATIONS_ANTHROPIC_API_KEY",
-  "AI_INTEGRATIONS_ANTHROPIC_BASE_URL",
-];
+const REQUIRED_ENV_VARS = ["DATABASE_URL", "SESSION_SECRET"];
 
 const missingVars = REQUIRED_ENV_VARS.filter((key) => !process.env[key]);
 if (missingVars.length > 0) {
   console.error(
     `[FATAL] Missing required environment variables: ${missingVars.join(", ")}. ` +
-    "Set them as secrets in the Replit environment before starting."
+    "Copy .env.example to .env (local) or set them in your host's environment settings."
   );
   process.exit(1);
+}
+
+if (!process.env.ANTHROPIC_API_KEY && !process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY) {
+  console.warn("[startup] ANTHROPIC_API_KEY is not set. PDF import and the in-app assistant will return 503 until it is.");
 }
 
 const app = express();
@@ -367,29 +367,12 @@ app.use((req, res, next) => {
     console.log('[migration] Applied one-time billing grandfathering');
   }
 
-  // Initialize Stripe: run migrations, set up webhook, backfill sync
-  try {
-    const { runMigrations } = await import('stripe-replit-sync');
-    const databaseUrl = process.env.DATABASE_URL;
-    if (databaseUrl && !isBetaMode()) {
-      console.log('[Stripe] Running stripe schema migrations...');
-      await runMigrations({ databaseUrl });
-      console.log('[Stripe] Stripe schema ready');
-
-      const { getStripeSync } = await import('./stripeClient');
-      const stripeSync = await getStripeSync();
-
-      const webhookBaseUrl = `https://${process.env.REPLIT_DOMAINS?.split(',')[0]}`;
-      console.log('[Stripe] Setting up managed webhook at', `${webhookBaseUrl}/api/billing/webhook`);
-      await stripeSync.findOrCreateManagedWebhook(`${webhookBaseUrl}/api/billing/webhook`);
-      console.log('[Stripe] Webhook configured');
-
-      stripeSync.syncBackfill()
-        .then(() => console.log('[Stripe] Backfill sync complete'))
-        .catch((err: any) => console.error('[Stripe] Backfill sync error:', err.message));
-    }
-  } catch (stripeErr: any) {
-    console.error('[Stripe] Initialization error (non-fatal):', stripeErr.message);
+  // Stripe: billing is off during the beta. When BETA_MODE=false, set STRIPE_SECRET_KEY,
+  // STRIPE_PUBLISHABLE_KEY and STRIPE_WEBHOOK_SECRET, and point a Stripe webhook endpoint
+  // at ${APP_URL}/api/billing/webhook (see README "Billing").
+  if (!isBetaMode()) {
+    const { isStripeConfigured } = await import('./stripeClient');
+    if (!isStripeConfigured()) console.warn('[Stripe] BETA_MODE is off but STRIPE_SECRET_KEY is not set; billing endpoints will fail.');
   }
 
   // Seed emission factors

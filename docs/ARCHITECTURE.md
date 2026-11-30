@@ -1,4 +1,16 @@
-# Headwaters Carbon Accounting
+# Headwaters Carbon Accounting: architecture notes
+
+> **Moved off Replit (Nov 2026).** These notes came from the Replit project.
+> Where they mention Replit services, the code now works like this:
+> - Stripe keys come from `STRIPE_SECRET_KEY` / `STRIPE_PUBLISHABLE_KEY`; webhooks are
+>   verified with `STRIPE_WEBHOOK_SECRET` and Stripe's own signature check. There is no
+>   `stripe-replit-sync` package and no `stripe` database schema; subscription details
+>   come straight from the Stripe API.
+> - Logos live in the `stored_objects` Postgres table, not a Replit App Storage bucket.
+> - Claude calls read `ANTHROPIC_API_KEY` (model override: `HEADWATERS_AI_MODEL`).
+> - Public URLs come from `APP_URL`; `REPLIT_DOMAINS` is no longer read.
+> - Deployment: see README (Render blueprint, Dockerfile, CI workflow).
+
 
 ## Current launch instructions
 
@@ -37,7 +49,7 @@ The application is built with a React + Vite + TanStack Query + Wouter + Shadcn 
 - **Custom Emission Factors:** In addition to the built-in library, organizations can add their own factors. Schema adds `emissionFactors.organizationId` (nullable; NULL = global/shared) and `emissionFactors.isCustom`. `createCustomEmissionFactorSchema` validates input. Storage: `getEmissionFactors(orgId)` returns global + the org's custom factors, `createEmissionFactor`, and `deleteEmissionFactor(id, orgId)` (only deletes the org's own custom factors). Endpoints: `POST /api/emission-factors` (requireEditor), `DELETE /api/emission-factors/:id` (requireEditor). UI on `/emission-factors`: an "Add Custom Factor" dialog, a "Custom" badge, and delete (admin/editor only).
 - **Emission Factor Management:** Extensive database (2,922+ factors from DEFRA 2025, Open CEDA, EPA 2025, eGRID2023, Ember, IPCC) with search and assignment capabilities. All emissions are stored in kgCO2e and auto-scale for display.
 - **Reporting & Compliance:** Generates BlackRock-format GHG Reports, legal-defense-ready Audit Documents, and detailed CSV exports (GHG Protocol audit format, full audit trail). Supports both market-based and location-based Scope 2 reporting.
-- **Report Branding & Customization:** Organizations can upload a logo to a private default Replit App Storage bucket, set a firm name, and set a default preparer name via `/settings/organization`. Logo reads are authenticated and checked against the current organization's saved reference; DOCX reports receive image bytes, not runtime file paths. Existing local references remain supported behind authentication, with an explicit migration action and missing-file warnings. See `LOGO_STORAGE.md` before republishing an instance with legacy logos. Projects can override the report title and preparer via Report Settings. Endpoints: `GET/PATCH /api/organizations/branding`, `POST/DELETE /api/organizations/logo`, `POST /api/organizations/logo/migrate`, `PATCH /api/projects/:id/report-settings`.
+- **Report Branding & Customization:** Organizations can upload a logo (stored privately in Postgres), set a firm name, and set a default preparer name via `/settings/organization`. Logo reads are authenticated and checked against the current organization's saved reference; DOCX reports receive image bytes, not runtime file paths. Existing local references remain supported behind authentication, with an explicit migration action and missing-file warnings. See `LOGO_STORAGE.md` before republishing an instance with legacy logos. Projects can override the report title and preparer via Report Settings. Endpoints: `GET/PATCH /api/organizations/branding`, `POST/DELETE /api/organizations/logo`, `POST /api/organizations/logo/migrate`, `PATCH /api/projects/:id/report-settings`.
 - **Data Quality:** Includes anomaly and duplicate detection, scope gap analysis, and evidence tracking with a four-stage verification status (Unverified to Assured).
 - **Targets & Scenarios:** Allows setting SBTi-aligned reduction targets, progress tracking, and what-if scenario modeling.
 - **Reduction & Planning Ideas (Feasibility Assessment):** A fully client-side advisory section on `/reduction-targets` (`client/src/lib/feasibility.ts` engine + UI in `client/src/pages/reduction-targets.tsx`). `generateFeasibilityAssessment(entries, location)` derives a grid-carbon profile from the project's client country (`clients.country`; lookup table of kgCO2e/kWh with low/moderate/high tiers, global-average fallback 0.45), then maps the project's actual emissions by `scopeCategory` to a library of reduction levers (renewable electricity, fleet EV, building efficiency, supplier engagement, waste diversion, travel reduction, etc.). Each lever's reduction % is location-adjusted (electrification levers pay off more on cleaner grids), producing per-lever `impactKg`, ranked recommendations with scope/feasibility/effort/timeframe badges, and a de-duplicated `totalPotentialKg` (best lever per category, capped at the footprint). No new backend route. Unit-tested in `tests/unit/feasibility.test.ts`.
@@ -104,8 +116,8 @@ Run `npx vitest run --coverage` (or trigger the registered `coverage` validation
 
 ## External Dependencies
 
-- **PostgreSQL:** Primary database for all application data, including user sessions. Also hosts the `stripe` schema managed by stripe-replit-sync.
-- **Stripe (via Replit integration):** Subscription billing. Products: Starter ($49/mo or $470/yr) and Professional ($149/mo or $1,430/yr). Uses `stripe-replit-sync` for webhook management and data sync into the `stripe` schema. Organizations table stores `stripeCustomerId`, `stripeSubscriptionId`, `planTier`, and `subscriptionStatus`.
+- **PostgreSQL:** Primary database for all application data, including user sessions. 
+- **Stripe:** Subscription billing, configured through `STRIPE_*` environment variables; disabled while `BETA_MODE` is on. Organizations table stores `stripeCustomerId`, `stripeSubscriptionId`, `planTier`, and `subscriptionStatus`.
 - **Claude AI (Anthropic):** Used for PDF analysis, specifically for extracting structured activity data from utility bills and invoices via the `claude-sonnet-4-5` model.
 - **Nodemailer + SendGrid SMTP:** Used for transactional emails (email verification, password reset, and team invitations). Requires `SENDGRID_API_KEY` secret and optionally `EMAIL_FROM` env var. When `SENDGRID_API_KEY` is not set, invitation emails fall back to logging the invite URL to the server console and displaying the link in the UI for the admin to copy manually. To enable real email delivery for invitations, set the `SENDGRID_API_KEY` environment secret (see environment-secrets skill). The Resend connector was dismissed by the user; if switching to Resend in the future, add the integration via Replit's connector for `ccfg_resend_01K69QKYK789WN202XSE3QS17V` and update `server/email.ts`.
 - **PostHog (product analytics):** Captures page views and product events (`project_created`, `client_created`, `emission_entry_created`, `report_generated`, `csv_imported`, `pdf_imported`). Initialized in `client/src/lib/analytics.ts` and called from `client/src/App.tsx`, `client/src/hooks/use-auth.ts`, and individual pages. Requires `VITE_POSTHOG_KEY` (project key, starts with `phc_`); optional `VITE_POSTHOG_HOST` defaults to `https://us.i.posthog.com`. User identification is hashed (SHA-256, 16 chars) for privacy; persistence is in-memory only.
@@ -122,8 +134,8 @@ Run `npx vitest run --coverage` (or trigger the registered `coverage` validation
 
 ## Billing Architecture
 
-- `server/stripeClient.ts` — Fetches Stripe credentials from Replit connector API; exports `getUncachableStripeClient`, `getStripePublishableKey`, `getStripeSecretKey`, `getStripeSync`.
-- `server/webhookHandlers.ts` — Handles Stripe webhook events; calls `stripe-replit-sync`'s `processWebhook` for data sync, then manually updates `organizations` table for checkout.session.completed, customer.subscription.updated/deleted, and invoice.payment_failed events.
+- `server/stripeClient.ts` — Reads Stripe credentials from environment variables; exports `getUncachableStripeClient`, `getStripePublishableKey`, `getStripeSecretKey`, `getStripeWebhookSecret`.
+- `server/webhookHandlers.ts` — Handles Stripe webhook events; verifies the signature with `stripe.webhooks.constructEvent`, then updates `organizations` table for checkout.session.completed, customer.subscription.updated/deleted, and invoice.payment_failed events.
 - `server/index.ts` — Registers the `/api/stripe/webhook` route BEFORE `express.json()` middleware (required for raw body access), then initializes `runMigrations`, `getStripeSync`, `findOrCreateManagedWebhook`, and `syncBackfill` on startup.
 - Billing API endpoints in `server/routes.ts`: `GET /api/billing/publishable-key`, `GET /api/billing/plans`, `GET /api/billing/subscription`, `POST /api/billing/create-checkout-session`, `POST /api/billing/create-portal-session`.
 - Frontend pages: `client/src/pages/pricing.tsx` (public, full-page) and `client/src/pages/billing.tsx` (authenticated, sidebar layout at `/settings/billing`).

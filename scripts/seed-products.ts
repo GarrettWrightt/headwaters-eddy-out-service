@@ -124,7 +124,7 @@ async function seedProducts() {
     }
 
     console.log('\nStripe products seeded successfully!');
-    console.log('Restart the server to trigger stripe-replit-sync backfill and update the local DB.');
+    console.log('Webhooks keep organization plan tiers in sync once STRIPE_WEBHOOK_SECRET is set.');
   } catch (error: any) {
     console.error('Error seeding products:', error.message);
     process.exit(1);

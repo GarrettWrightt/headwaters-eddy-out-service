@@ -8,7 +8,6 @@ import { setTimeout as delay } from "node:timers/promises";
 import assert from "node:assert/strict";
 import WebSocket from "ws";
 
-if (!process.env.REPLIT_DEV_DOMAIN) throw new Error("Development preview domain is required");
 const profile = await mkdtemp(join(tmpdir(), "boundary-browser-"));
 const chrome = spawn("chromium", ["--headless", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage",
   "--remote-debugging-port=9231", `--user-data-dir=${profile}`, "about:blank"], { stdio: "ignore" });
@@ -54,7 +53,7 @@ try {
     await waitFor(`document.querySelector(${JSON.stringify(selector)})`);
     await evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
   }
-  const base = `https://${process.env.REPLIT_DEV_DOMAIN}`;
+  const base = (process.env.BASE_URL || "http://localhost:5000").replace(/\/+$/, "");
   await call("Page.enable"); await call("Runtime.enable");
   await call("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
   await call("Page.navigate", { url: base });

@@ -1,148 +1,173 @@
 # Headwaters Carbon Accounting
 
-A professional GHG emissions tracking SaaS for sustainability consultants
-managing multiple clients and small-to-medium businesses (SMBs) tracking
-their own carbon footprint. Built around the GHG Protocol and ISO 14064,
-with 2,922+ verified emission factors (DEFRA 2025, Open CEDA, EPA 2025, eGRID2023, Ember, IPCC),
-audit-ready reporting, multi-tenant org/role permissions, and Stripe
-billing.
+GHG emissions tracking for sustainability consultants who manage several
+clients and for small and mid-sized businesses that track their own footprint.
+Built by Eddy Out Sustainability Consulting around the GHG Protocol and
+ISO 14064, with 2,900+ emission factors (DEFRA 2025, Open CEDA, EPA 2025,
+eGRID2023, Ember, IPCC), audit-ready reporting and multi-tenant permissions.
 
-> Tagline: *Chart your path to a more sustainable stream.*
+> *Chart your path to a more sustainable stream.*
+
+This repository started as a Replit project. It now runs on any Node host with
+PostgreSQL; nothing depends on Replit services.
 
 ## Features
 
-- **Scope 1, 2, 3 accounting** — all values stored in kgCO2e and auto-scaled
-  to t / kt for display. Market-based and location-based Scope 2.
-- **Emission factor library** — 2,922+ factors with cascading category →
-  subcategory → factor selector and full source/GWP traceability.
-- **Data entry** — manual forms, drag-drop CSV import wizard with smart
-  column mapping, and Claude-powered PDF extraction for utility bills.
-- **Reporting** — GHG Inventory Report (DOCX), legal-defense audit document,
-  31-column GHG Protocol audit CSV, year-over-year comparison.
-- **Targets & scenarios** — SBTi-aligned reduction targets, what-if
-  scenario modeling, projection charts.
-- **Data quality** — anomaly/duplicate detection, scope gap analysis,
-  four-stage verification workflow with email notifications.
-- **Multi-tenant** — organization isolation with `admin` / `editor` /
-  `viewer` roles and invite-based team management.
-- **Auth** — local email/password, email verification, password reset,
-  session-backed (Postgres-stored) sessions.
-- **Billing** — Stripe subscriptions (Starter / Professional, monthly &
-  annual) via the Replit Stripe connector.
+- **Scope 1, 2 and 3 accounting** in kgCO2e, with location- and market-based Scope 2
+- **Emission factor library** with source and GWP traceability, plus custom factors
+- **Data entry**: manual forms, guided questions, CSV/Excel import with column
+  mapping, and PDF utility-bill extraction (Claude)
+- **Reports**: GHG inventory report (DOCX), audit document, GHG Protocol audit CSV
+- **Data quality**: anomaly and duplicate checks, scope gap analysis, four-stage verification
+- **Targets and scenarios**: SBTi-aligned targets, what-if modeling, reduction ideas
+- **Teams**: organizations with `admin` / `editor` / `viewer` roles and email invites
+- **Beta tooling**: allow-listed sign-up, in-app feedback button, demo workspaces in development
+- **Billing**: Stripe subscriptions, switched off during the free beta
 
-## Tech stack
+## Stack
 
-- **Frontend:** React 18, Vite, TanStack Query v5, Wouter, Shadcn UI,
-  Tailwind CSS, Recharts, PostHog (optional)
-- **Backend:** Express 5, Drizzle ORM, PostgreSQL, Passport.js,
-  connect-pg-simple, Nodemailer (SendGrid SMTP)
-- **AI:** Anthropic Claude (`claude-sonnet-4-6`) for PDF extraction
-- **Payments:** Stripe + `stripe-replit-sync`
-- **Tests:** Vitest (unit + integration) and Playwright (e2e)
+React 18 + Vite + TanStack Query + Wouter + shadcn/ui on the front end;
+Express 5 + Drizzle ORM + PostgreSQL + Passport on the back end;
+Vitest for tests. Organization logos live in Postgres, so the app needs no
+file storage or bucket.
 
-## Prerequisites
+## Run it locally
 
-- Node.js 20+
-- PostgreSQL 14+ (a hosted Neon database works out of the box)
-
-## Setup
+You need Node.js 22 (20.12+ works) and PostgreSQL 14+.
 
 ```bash
-# 1. Install dependencies
 npm install
+```
 
-# 2. Create your local env file from the template and fill it in
+```bash
 cp .env.example .env
-#    At minimum set DATABASE_URL and SESSION_SECRET. See `.env.example`
-#    for the full list of supported variables.
+```
 
-# 3. Push the Drizzle schema to your database
+Edit `.env` and set at least `DATABASE_URL` and `SESSION_SECRET`. Then create
+the tables and start the dev server:
+
+```bash
 npm run db:push
+```
 
-# 4. Start the dev server (Express + Vite on a single port — default 5000)
+```bash
 npm run dev
 ```
 
-The app will be available at http://localhost:5000.
+Open http://localhost:5000. On first start the server loads the factor library
+and, outside production, two demo workspaces. Use **Development preview** on
+the landing page to open either one (username `demo` or `demo-smb`, password
+`headwaters2026`), or register a fresh account.
 
-### Environment variables
+`npm run preview` serves the built client instead of Vite's dev modules, which
+matches production more closely.
 
-See [`.env.example`](./.env.example) for the complete, documented list.
-Highlights:
+## Configuration
 
-| Variable | Purpose |
+`.env.example` documents every variable. The ones that matter most:
+
+| Variable | Needed for |
 |---|---|
-| `DATABASE_URL` | PostgreSQL connection string (required) |
-| `SESSION_SECRET` | Express session signing key (required in prod) |
-| `PORT` | HTTP port (default 5000) |
-| `APP_URL` | Public URL used in email links |
-| `SENDGRID_API_KEY` | SendGrid SMTP key; if unset, emails log to console |
-| `EMAIL_FROM` | Sender address for transactional email |
-| `AI_INTEGRATIONS_ANTHROPIC_API_KEY` | Anthropic key (auto-injected on Replit) |
-| `VITE_POSTHOG_KEY` / `VITE_POSTHOG_HOST` | Optional product analytics |
+| `DATABASE_URL` | Always |
+| `SESSION_SECRET` | Always |
+| `APP_URL` | Production: email links and Stripe redirects (exact HTTPS origin) |
+| `BETA_MODE` | Free beta, on by default: billing off, all features unlocked |
+| `BETA_ALLOWED_EMAILS` | Production sign-up allow list (comma-separated) |
+| `ANTHROPIC_API_KEY` | PDF import and the in-app assistant; both return 503 without it |
+| `SENDGRID_API_KEY` or `SMTP_USER` + `SMTP_PASS` | Real email delivery; otherwise emails print to the log |
+| `EMAIL_FROM`, `FEEDBACK_EMAIL` | Sender address and feedback inbox |
+| `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY`, `STRIPE_WEBHOOK_SECRET` | Billing, only when `BETA_MODE=false` |
 
-Stripe credentials are fetched at runtime from the Replit connector API
-using `REPL_IDENTITY` / `WEB_REPL_RENEWAL` / `REPLIT_CONNECTORS_HOSTNAME`.
-Outside Replit, wire your own Stripe secrets into `server/stripeClient.ts`.
+## Deploy
+
+Every option runs the same two steps at startup: `npm run db:push` to sync the
+schema, then `node dist/index.cjs`. The health check lives at `/api/health`.
+
+### Render (blueprint included)
+
+1. In Render, choose **New → Blueprint** and pick this repository.
+2. Render reads `render.yaml`, creates a Postgres database and a web service,
+   and generates `SESSION_SECRET`.
+3. Fill in the prompted values: `APP_URL`, `BETA_ALLOWED_EMAILS`,
+   `ANTHROPIC_API_KEY`, and your email settings.
+4. Point your domain (for example `app.headwatersreporting.com`) at the service
+   and set `APP_URL` to match.
+
+### Docker (Fly.io, Railway, a VPS, anything that runs containers)
+
+```bash
+docker build -t headwaters .
+```
+
+```bash
+docker run -p 5000:5000 --env-file .env headwaters
+```
+
+### Plain Node host
+
+```bash
+npm ci && npm run build
+```
+
+```bash
+npm run db:push && npm start
+```
+
+`npm start` sets `NODE_ENV=production`, which disables demo accounts and
+requires `APP_URL`, verified email and an allow-listed address to sign up.
+
+### Billing (after the beta)
+
+Set `BETA_MODE=false` and the three `STRIPE_*` variables. In the Stripe
+dashboard, add a webhook endpoint at `${APP_URL}/api/billing/webhook` for
+`checkout.session.completed`, `customer.subscription.created`,
+`customer.subscription.updated`, `customer.subscription.deleted` and
+`invoice.payment_failed`, and copy its signing secret into
+`STRIPE_WEBHOOK_SECRET`. Create the products with
+`npx tsx scripts/seed-products.ts`.
 
 ## Tests
 
+CI (`.github/workflows/ci.yml`) runs all of these against a Postgres service on
+every push and pull request.
+
 ```bash
-# Unit + integration (Vitest)
-npx vitest run
-
-# Coverage report (HTML at coverage/index.html, lcov at coverage/lcov.info)
-npx vitest run --coverage
-
-# End-to-end (Playwright; install browsers once with `npx playwright install chromium`)
-npx playwright test
+npx tsc --noEmit --incremental false
 ```
 
-Test layout:
+```bash
+npx vitest run
+```
 
-- `tests/unit/` — pure-function unit tests (calculations, schemas, helpers)
-- `tests/integration/` — Express route tests using an in-memory `IStorage`
-  mock plus a small set of DB-backed tests against the live database
-- `tests/e2e/` — Playwright user journeys (onboarding, data entry, reports)
+```bash
+npm run build && node scripts/smoke-production.mjs
+```
+
+Vitest needs `DATABASE_URL` pointing at a database with the schema pushed; a
+few integration tests use it directly and clean up after themselves.
+`tests/e2e/` holds Playwright journeys.
 
 ## Free closed beta
 
-The current release is a free, invitation-controlled beta: no payment card,
-trial expiry, or automatic paid enrollment. See [BETA_LAUNCH.md](./BETA_LAUNCH.md)
-for preview instructions, production signup/email configuration, verification
-commands, and the remaining launch checklist. Billing implementation remains
-in the repository but checkout is disabled during beta mode.
-
-## Deployment
-
-The repo is configured for Replit Autoscale deployments via `.replit`:
-
-- Build: `npm run build`
-- Start: `node dist/index.cjs`
-- Port: `5000` (mapped to external `80`)
-
-For other hosts, build with `npm run build` and run `npm start`. Make
-sure all required environment variables from `.env.example` are set in
-the production environment. For Replit-managed databases, publishing reviews
-and applies the development-to-production schema changes; do not run development
-schema-push commands against production.
+See [BETA_LAUNCH.md](./BETA_LAUNCH.md) for the sign-up rules and the checklist
+to finish before you invite testers.
 
 ## Project layout
 
 ```
-client/      React + Vite frontend
-server/      Express + Drizzle backend
-shared/      Drizzle schemas, Zod schemas, shared types
-scripts/     One-off scripts (db push, seed, post-merge)
-script/      Build script (esbuild)
-tests/       Vitest + Playwright suites
-data/        Emission factor JSON (separately licensed — see data/LICENSE.md)
+client/      React + Vite front end
+server/      Express + Drizzle back end
+shared/      Drizzle tables, Zod schemas, shared types
+scripts/     Schema push, Stripe product seeding, migrations, browser checks
+script/      Production build (Vite + esbuild)
+tests/       Vitest unit/integration suites and Playwright e2e
+data/        Emission factor JSON (separately licensed, see data/LICENSE.md)
+marketing/   The original headwatersreporting.com landing page (static HTML)
+docs/        Architecture notes carried over from the Replit project
 ```
 
 ## License
 
-MIT — see [`LICENSE`](./LICENSE).
-
-The emission factor datasets under `data/` are licensed separately
-(Open CEDA 2025 under CC BY-SA 4.0; DEFRA 2025 under the UK Open
-Government Licence v3.0). See [`data/LICENSE.md`](./data/LICENSE.md).
+MIT, see [`LICENSE`](./LICENSE). The emission factor datasets under `data/`
+carry their own licenses (Open CEDA 2025 under CC BY-SA 4.0; DEFRA 2025 under
+the UK Open Government Licence v3.0); see [`data/LICENSE.md`](./data/LICENSE.md).

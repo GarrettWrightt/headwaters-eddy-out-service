@@ -1,4 +1,4 @@
-import { Client } from "@replit/object-storage";
+import { PostgresObjectClient } from "./object-store";
 import { randomUUID } from "crypto";
 import { readFile } from "fs/promises";
 import path from "path";
@@ -33,10 +33,10 @@ function objectKey(orgId: string, reference: string): string {
   return `organization-logos/${encodeURIComponent(orgId)}/${filename}`;
 }
 
-// Only the server uses the private bucket. No public object URLs or signed URLs
+// Only the server reads stored logos. No public object URLs or signed URLs
 // are persisted; every browser read is checked against its session organization.
 export class LogoStorage {
-  constructor(private client = () => new Client()) {}
+  constructor(private client = () => new PostgresObjectClient()) {}
 
   async upload(orgId: string, data: Buffer): Promise<string> {
     const type = detectLogoType(data);
@@ -46,7 +46,7 @@ export class LogoStorage {
       const result = await this.client().uploadFromBytes(objectKey(orgId, reference), data, { compress: false });
       if (!result.ok) throw result.error;
     } catch {
-      throw new LogoError("Logo storage is unavailable. Check that a default App Storage bucket is connected, then retry.");
+      throw new LogoError("Logo storage is unavailable. Check the database connection, then retry.");
     }
     return reference;
   }
@@ -64,8 +64,7 @@ export class LogoStorage {
       try {
         const result = await this.client().downloadAsBytes(key);
         if (!result.ok) throw result.error;
-        // The current SDK returns the GCS [Buffer] tuple (not a plain Buffer).
-        data = Buffer.isBuffer(result.value) ? result.value : result.value[0];
+        data = result.value;
       } catch {
         throw new LogoError("The saved logo could not be loaded. Retry or replace the logo in Organization settings.");
       }

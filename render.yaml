@@ -1,0 +1,47 @@
+# Render Blueprint: one web service + one managed Postgres database.
+# Deploy: Render dashboard -> New -> Blueprint -> pick this repository.
+# Render prompts for every variable marked `sync: false` on first deploy.
+# Plans cost money; free Postgres databases expire after 30 days, so the beta uses a paid one.
+
+databases:
+  - name: headwaters-db
+    plan: basic-256mb
+    databaseName: headwaters
+    postgresMajorVersion: "16"
+
+services:
+  - type: web
+    name: headwaters
+    runtime: node
+    plan: starter
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm run db:push && node dist/index.cjs
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: BETA_MODE
+        value: "true"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: headwaters-db
+          property: connectionString
+      - key: SESSION_SECRET
+        generateValue: true
+      # Exact public HTTPS origin, e.g. https://app.headwatersreporting.com
+      - key: APP_URL
+        sync: false
+      # Comma-separated tester emails allowed to create organizations
+      - key: BETA_ALLOWED_EMAILS
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      # Email delivery: set SENDGRID_API_KEY, or SMTP_USER + SMTP_PASS (+ SMTP_HOST/SMTP_PORT)
+      - key: SENDGRID_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: FEEDBACK_EMAIL
+        sync: false

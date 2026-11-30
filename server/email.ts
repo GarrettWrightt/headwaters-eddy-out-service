@@ -61,7 +61,7 @@ export async function sendBetaFeedbackEmail(params: {
   const result = await transport.sendMail({
     from: getFromAddress(),
     // Fixed server-side recipient: callers cannot turn this into an email relay.
-    to: "garrett@eddyoutenv.com",
+    to: process.env.FEEDBACK_EMAIL || "garrett@eddyoutenv.com",
     ...(params.email ? { replyTo: params.email } : {}),
     subject: `[Headwaters beta] ${categories[params.category]}`,
     text: [
@@ -86,9 +86,6 @@ export async function sendBetaFeedbackEmail(params: {
 function getAppUrl(req?: { protocol: string; get(name: string): string | undefined }) {
   if (req) return `${req.protocol}://${req.get("host")}`;
   if (process.env.APP_URL) return process.env.APP_URL;
-  // In production (Replit Deploy) REPLIT_DOMAINS contains the public hostname.
-  const replitDomain = process.env.REPLIT_DOMAINS?.split(",")[0]?.trim();
-  if (replitDomain) return `https://${replitDomain}`;
   return "https://headwaters.app";
 }
 

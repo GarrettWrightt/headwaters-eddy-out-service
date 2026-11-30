@@ -9,8 +9,8 @@ import type { IStorage } from "../../server/storage";
 const bucket = vi.hoisted(() => ({
   objects: new Map<string, Buffer>(), uploadFails: false, readFails: false, deleteFails: false,
 }));
-vi.mock("@replit/object-storage", () => ({
-  Client: class {
+vi.mock("../../server/object-store", () => ({
+  PostgresObjectClient: class {
     async uploadFromBytes(key: string, bytes: Buffer) {
       if (bucket.uploadFails) return { ok: false, error: new Error("offline") };
       bucket.objects.set(key, Buffer.from(bytes));
@@ -18,7 +18,7 @@ vi.mock("@replit/object-storage", () => ({
     }
     async downloadAsBytes(key: string) {
       const bytes = bucket.objects.get(key);
-      return !bucket.readFails && bytes ? { ok: true, value: [bytes] } : { ok: false, error: new Error("unavailable") };
+      return !bucket.readFails && bytes ? { ok: true, value: bytes } : { ok: false, error: new Error("unavailable") };
     }
     async delete(key: string) {
       if (bucket.deleteFails) return { ok: false, error: new Error("offline") };

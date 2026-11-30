@@ -1,3 +1,4 @@
+import "../server/load-env";
 import { Pool } from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { pushSchema } from "drizzle-kit/api";

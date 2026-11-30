@@ -1,21 +1,43 @@
 import { db } from "./db";
-import { users, clients, projects, emissionEntries, reductionTargets, auditLogs, organizations } from "@shared/schema";
-import { eq } from "drizzle-orm";
+import { users, clients, projects, emissionEntries, reductionTargets, auditLogs, organizations, emissionFactors } from "@shared/schema";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { hashPassword } from "./auth";
 import { PLAN_TIERS } from "@shared/plan-tiers";
 import { isProduction } from "./beta";
 
-const EF = {
-  naturalGas: "c4c7a122-07fb-4bdb-8230-7fefb7379395",       // 0.18456 kgCO2e/kWh - IPCC 2006
-  dieselStationary: "e9a2fb18-15db-47d6-bee2-f9033d52fe94", // 2.5359 kgCO2e/litre - IPCC 2006
-  dieselVehicle: "47dee34b-b8df-478a-ba16-76d068a05527",    // 2.5349 kgCO2e/litre - IPCC 2006
-  petrolVehicle: "f9b89f41-2084-47e7-91b9-2e6cf577f09d",    // 2.1755 kgCO2e/litre - IPCC 2006
-  usElectricity: "bdc518df-f978-44b6-8978-1f82048f9b4f",    // 0.3857 kgCO2e/kWh  - EPA eGRID
-  shortHaulFlight: "acb73795-871f-4836-8ad2-7e87cd3dda16",  // 0.15031 kgCO2e/pass-km - DEFRA
-  longHaulFlight: "766e1e0e-efc1-4ba4-b58a-df20ce805674",   // 0.1466 kgCO2e/pass-km - DEFRA
-  wasteToLandfill: "a3359fea-7088-4504-b8ee-c2b93e533cf1",  // 1.26338 kgCO2e/tonne - DEFRA
-  hotelStay: "4a33bd56-bdc8-4e32-80fd-00cc2705d85f",        // 10.4 kgCO2e/room-night - DEFRA
-};
+// Demo entries reference library factors. IDs differ per database, so look them up
+// by activity type and value after the factor library is seeded.
+const EF_LOOKUP = {
+  naturalGas: ["Natural Gas", 0.18456],               // kgCO2e/kWh - IPCC 2006
+  dieselStationary: ["Diesel/Gas Oil (stationary)", 2.5359], // kgCO2e/litre - IPCC 2006
+  dieselVehicle: ["Diesel (vehicle)", 2.5349],         // kgCO2e/litre - IPCC 2006
+  petrolVehicle: ["Petrol/Gasoline (vehicle)", 2.1755], // kgCO2e/litre - IPCC 2006
+  usElectricity: ["Grid Electricity (US Average)", 0.3857], // kgCO2e/kWh - EPA eGRID
+  shortHaulFlight: ["Short-haul flight (economy)", 0.15031], // kgCO2e/pass-km - DEFRA
+  longHaulFlight: ["Long-haul flight (economy)", 0.1466],    // kgCO2e/pass-km - DEFRA
+  wasteToLandfill: ["Aggregates - Landfill", 1.26338],  // kgCO2e/tonne - DEFRA
+  hotelStay: ["Hotel Stay - UK", 10.4],                 // kgCO2e/room-night - DEFRA
+} as const;
+
+type EfKey = keyof typeof EF_LOOKUP;
+const EF = {} as Record<EfKey, string>;
+
+async function resolveFactorIds(): Promise<void> {
+  for (const [key, [activityType, value]] of Object.entries(EF_LOOKUP) as [EfKey, readonly [string, number]][]) {
+    const [row] = await db
+      .select({ id: emissionFactors.id })
+      .from(emissionFactors)
+      .where(and(
+        eq(emissionFactors.activityType, activityType),
+        sql`abs(${emissionFactors.co2eFactor} - ${value}) < 0.00001`,
+        isNull(emissionFactors.organizationId),
+      ))
+      .limit(1);
+    if (!row) throw new Error(`Demo seed needs library factor "${activityType}" (${value}); seed the factor library first.`);
+    EF[key] = row.id;
+  }
+}
+
 
 export async function seedDemoData() {
   if (isProduction()) return;
@@ -24,6 +46,7 @@ export async function seedDemoData() {
     if (existing.length > 0) return;
 
     console.log("[demo-seed] Seeding demo account and data...");
+    await resolveFactorIds();
 
     const hashed = await hashPassword("headwaters2026");
 
@@ -346,6 +369,7 @@ export async function seedSMBDemoData() {
     if (existing.length > 0) return;
 
     console.log("[demo-seed] Seeding SMB demo account (Greenfield Bakeries)...");
+    await resolveFactorIds();
 
     const hashed = await hashPassword("headwaters2026");
 

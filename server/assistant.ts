@@ -1,11 +1,4 @@
-import Anthropic from "@anthropic-ai/sdk";
-
-function getClient() {
-  return new Anthropic({
-    apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-    baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-  });
-}
+import { getAnthropicClient as getClient, getAiModel } from "./ai-client";
 
 export interface ChatMessage {
   role: "user" | "assistant";
@@ -39,7 +32,7 @@ GUIDELINES
 export async function getAssistantReply(messages: ChatMessage[]): Promise<string> {
   const client = getClient();
   const response = await client.messages.create({
-    model: "claude-sonnet-4-5",
+    model: getAiModel(),
     max_tokens: 1024,
     system: SYSTEM_PROMPT,
     messages: messages.map((m) => ({ role: m.role, content: m.content })),

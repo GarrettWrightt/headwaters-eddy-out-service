@@ -2,7 +2,7 @@ import express from "express";
 import pg from "pg";
 import { resolveState } from "./sources/egrid-state-map.js";
 
-// Drop these routes into your existing Replit Express app.
+// Drop these routes into the Express app (server/routes.ts).
 // GET /egrid/state/:state        -> subregion(s) for a state (+ disambiguation flag)
 // GET /egrid/factor/:subregion   -> the actual eGRID factor row for one subregion
 

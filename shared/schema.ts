@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, varchar, integer, real, timestamp, boolean, jsonb, json, index } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, integer, real, timestamp, boolean, jsonb, json, index, customType } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 import { PLAN_TIERS } from "./plan-tiers";
@@ -17,6 +17,21 @@ export const sessions = pgTable(
     expireIdx: index("IDX_session_expire").on(table.expire),
   }),
 );
+
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({
+  dataType() {
+    return "bytea";
+  },
+});
+
+// Private binary objects (organization logos). Served only through
+// authenticated routes; replaces the Replit App Storage bucket.
+export const storedObjects = pgTable("stored_objects", {
+  key: text("key").primaryKey(),
+  data: bytea("data").notNull(),
+  size: integer("size").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
 
 export const organizations = pgTable("organizations", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),

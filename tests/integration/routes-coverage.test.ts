@@ -60,6 +60,9 @@ const fakeStripeClient = {
       create: vi.fn().mockResolvedValue({ url: "https://stripe.example/checkout", id: "cs_test" }),
     },
   },
+  subscriptions: {
+    retrieve: vi.fn(),
+  },
   billingPortal: {
     sessions: {
       create: vi.fn().mockResolvedValue({ url: "https://stripe.example/portal" }),
@@ -104,7 +107,6 @@ vi.mock("../../server/stripeClient", () => {
     getUncachableStripeClient: vi.fn().mockResolvedValue(fakeStripeClient),
     getStripePublishableKey: vi.fn().mockResolvedValue("pk_test_dummy"),
     getStripeSecretKey: vi.fn().mockResolvedValue("sk_test_dummy"),
-    getStripeSync: vi.fn().mockResolvedValue({}),
   };
 });
 
@@ -929,21 +931,22 @@ describe("Billing: plans + subscription with mocked db", () => {
     await (mockStorage as any).updateOrganizationStripe(state.orgId, {
       stripeCustomerId: "cus_x", stripeSubscriptionId: "sub_x",
     });
-    dbExecute.mockResolvedValue({
-      rows: [{ id: "sub_x", status: "active", current_period_end: 9999999999, cancel_at_period_end: false }],
+    fakeStripeClient.subscriptions.retrieve.mockResolvedValue({
+      id: "sub_x", status: "active", cancel_at_period_end: false, trial_end: null,
+      items: { data: [{ current_period_end: 9999999999 }] },
     });
     const res = await state.agent.get("/api/billing/subscription");
     expect(res.status).toBe(200);
     expect(res.body.stripeSubscriptionId).toBe("sub_x");
-    expect(res.body.subscription).toEqual(expect.objectContaining({ id: "sub_x", status: "active" }));
+    expect(res.body.subscription).toEqual(expect.objectContaining({ id: "sub_x", status: "active", current_period_end: 9999999999 }));
   });
 
-  it("GET /api/billing/subscription tolerates db errors and still returns the org snapshot", async () => {
+  it("GET /api/billing/subscription tolerates Stripe errors and still returns the org snapshot", async () => {
     const state = await bootAsAdmin();
     await (mockStorage as any).updateOrganizationStripe(state.orgId, {
       stripeCustomerId: "cus_x", stripeSubscriptionId: "sub_y",
     });
-    dbExecute.mockRejectedValue(new Error("db down"));
+    fakeStripeClient.subscriptions.retrieve.mockRejectedValue(new Error("stripe down"));
     const res = await state.agent.get("/api/billing/subscription");
     expect(res.status).toBe(200);
     expect(res.body.subscription).toBeNull();

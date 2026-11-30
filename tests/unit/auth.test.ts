@@ -82,21 +82,15 @@ describe("hashPassword / comparePasswords", () => {
 });
 
 describe("setupAuth", () => {
-  it("partitions HTTPS development-preview cookies while retaining production and local restrictions", () => {
+  it("uses lax HttpOnly cookies, secure only in production", () => {
     const env = process.env.NODE_ENV;
-    const domain = process.env.REPLIT_DEV_DOMAIN;
     try {
-      process.env.NODE_ENV = "development";
-      process.env.REPLIT_DEV_DOMAIN = "example.replit.dev";
-      expect(sessionCookieOptions()).toMatchObject({ sameSite: "none", secure: true, partitioned: true, httpOnly: true });
       process.env.NODE_ENV = "production";
-      expect(sessionCookieOptions()).toMatchObject({ sameSite: "lax", secure: true, partitioned: false });
+      expect(sessionCookieOptions()).toMatchObject({ sameSite: "lax", secure: true, httpOnly: true });
       process.env.NODE_ENV = "development";
-      delete process.env.REPLIT_DEV_DOMAIN;
-      expect(sessionCookieOptions()).toMatchObject({ sameSite: "lax", secure: false, partitioned: false });
+      expect(sessionCookieOptions()).toMatchObject({ sameSite: "lax", secure: false, httpOnly: true });
     } finally {
       if (env === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = env;
-      if (domain === undefined) delete process.env.REPLIT_DEV_DOMAIN; else process.env.REPLIT_DEV_DOMAIN = domain;
     }
   });
   it("aborts the process when SESSION_SECRET is missing", () => {

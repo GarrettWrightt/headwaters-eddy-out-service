@@ -24,7 +24,7 @@ redistribute it inside Headwaters. Leaving it out is what keeps you out of troub
 ## Setup
 
 1. `npm install` (installs pg, xlsx, csv-parse, express)
-2. Set `DATABASE_URL` in Replit Secrets (your Neon connection string).
+2. Set `DATABASE_URL` in your `.env` or host environment.
 3. Run the schema: paste `schema.sql` into the Neon SQL console.
 4. **Backfill your existing 2,300 rows** so dedup can see them:
    - In `backfill.js`, set `EXISTING_TABLE` and the `COLS` map to your real table/column names.

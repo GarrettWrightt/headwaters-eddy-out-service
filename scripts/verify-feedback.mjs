@@ -51,7 +51,7 @@ try {
     }
     throw new Error(message);
   }
-  const base = `https://${process.env.REPLIT_DEV_DOMAIN}`;
+  const base = (process.env.BASE_URL || "http://localhost:5000").replace(/\/+$/, "");
   await call("Page.enable");
   await call("Emulation.setDeviceMetricsOverride", { width: 1280, height: 850, deviceScaleFactor: 1, mobile: false });
   for (const path of ["/", "/login", "/help", "/privacy"]) {

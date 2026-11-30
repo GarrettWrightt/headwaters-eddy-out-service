@@ -1,86 +1,45 @@
 import Stripe from 'stripe';
-import type { StripeSync } from 'stripe-replit-sync';
 
-interface ConnectionSettings {
-  settings: {
-    publishable: string;
-    secret: string;
-  };
+// Stripe credentials come from environment variables:
+//   STRIPE_SECRET_KEY       sk_test_... / sk_live_...
+//   STRIPE_PUBLISHABLE_KEY  pk_test_... / pk_live_...
+//   STRIPE_WEBHOOK_SECRET   whsec_...  (from the webhook endpoint in the Stripe dashboard)
+// Billing is disabled while BETA_MODE is on, so none of these are needed for the beta.
+
+function requireEnv(name: string): string {
+  const value = process.env[name]?.trim();
+  if (!value) throw new Error(`${name} is not set`);
+  return value;
 }
 
-async function getCredentials() {
-  const hostname = process.env.REPLIT_CONNECTORS_HOSTNAME;
-  const xReplitToken = process.env.REPL_IDENTITY
-    ? 'repl ' + process.env.REPL_IDENTITY
-    : process.env.WEB_REPL_RENEWAL
-      ? 'depl ' + process.env.WEB_REPL_RENEWAL
-      : null;
-
-  if (!xReplitToken) {
-    throw new Error('X-Replit-Token not found for repl/depl');
-  }
-
-  const connectorName = 'stripe';
-  const isProduction = process.env.REPLIT_DEPLOYMENT === '1';
-  const targetEnvironment = isProduction ? 'production' : 'development';
-
-  const url = new URL(`https://${hostname}/api/v2/connection`);
-  url.searchParams.set('include_secrets', 'true');
-  url.searchParams.set('connector_names', connectorName);
-  url.searchParams.set('environment', targetEnvironment);
-
-  const response = await fetch(url.toString(), {
-    headers: {
-      'Accept': 'application/json',
-      'X-Replit-Token': xReplitToken,
-    },
-  });
-
-  const data: { items?: ConnectionSettings[] } = await response.json();
-  const connectionSettings = data.items?.[0];
-
-  if (!connectionSettings || !connectionSettings.settings.publishable || !connectionSettings.settings.secret) {
-    throw new Error(`Stripe ${targetEnvironment} connection not found`);
-  }
-
-  return {
-    publishableKey: connectionSettings.settings.publishable,
-    secretKey: connectionSettings.settings.secret,
-  };
+export function isStripeConfigured(): boolean {
+  return Boolean(process.env.STRIPE_SECRET_KEY?.trim());
 }
+
+let cachedClient: { key: string; client: Stripe } | null = null;
 
 export async function getUncachableStripeClient(): Promise<Stripe> {
-  const { secretKey } = await getCredentials();
-  return new Stripe(secretKey, {
-    // Stripe.API_VERSION is the pinned SDK version string; cast via unknown
-    // because older SDK builds don't export Stripe.LatestApiVersion.
-    apiVersion: Stripe.API_VERSION as any,
-  });
+  const secretKey = requireEnv('STRIPE_SECRET_KEY');
+  if (!cachedClient || cachedClient.key !== secretKey) {
+    cachedClient = {
+      key: secretKey,
+      client: new Stripe(secretKey, {
+        // Stripe.API_VERSION is the pinned SDK version string.
+        apiVersion: Stripe.API_VERSION as any,
+      }),
+    };
+  }
+  return cachedClient.client;
 }
 
 export async function getStripePublishableKey(): Promise<string> {
-  const { publishableKey } = await getCredentials();
-  return publishableKey;
+  return requireEnv('STRIPE_PUBLISHABLE_KEY');
 }
 
 export async function getStripeSecretKey(): Promise<string> {
-  const { secretKey } = await getCredentials();
-  return secretKey;
+  return requireEnv('STRIPE_SECRET_KEY');
 }
 
-let stripeSync: StripeSync | null = null;
-
-export async function getStripeSync(): Promise<StripeSync> {
-  if (!stripeSync) {
-    const { StripeSync } = await import('stripe-replit-sync');
-    const secretKey = await getStripeSecretKey();
-    stripeSync = new StripeSync({
-      poolConfig: {
-        connectionString: process.env.DATABASE_URL!,
-        max: 2,
-      },
-      stripeSecretKey: secretKey,
-    });
-  }
-  return stripeSync;
+export function getStripeWebhookSecret(): string {
+  return requireEnv('STRIPE_WEBHOOK_SECRET');
 }

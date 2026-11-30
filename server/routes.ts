@@ -28,6 +28,7 @@ import {
 import multer from "multer";
 import { parsePDF } from "./pdf-parse-compat";
 import { analyzePDFBuffer, analyzePDFText } from "./pdf-analyzer";
+import { isAiConfigured } from "./ai-client";
 import { randomBytes } from "crypto";
 import { sendVerificationEmail, sendPasswordResetEmail, sendVerificationStatusEmail, sendReportGeneratedEmail, sendInvitationEmail } from "./email";
 import { getUncachableStripeClient, getStripePublishableKey } from "./stripeClient";
@@ -42,10 +43,6 @@ import { registerFeedbackRoutes } from "./feedback";
 import { historicalReportFactor, resolveAppliedFactor, describeHistoricalBasis } from "@shared/applied-factor";
 
 // --- Billing types (used by /api/billing/* endpoints) ---
-interface StripeQueryResult<T> {
-  rows?: T[];
-}
-
 interface BillingPrice {
   id: string;
   unit_amount: number | null;
@@ -80,8 +77,7 @@ interface SubscriptionRow {
   [key: string]: unknown;
 }
 
-// Build a trusted base URL for Stripe redirects. Prefer the configured Replit
-// public domain over request-derived headers (which can be spoofed via Host header
+// Build a trusted base URL for Stripe redirects. Prefer the configured APP_URL over request-derived headers (which can be spoofed via Host header
 // in proxied environments). Falls back to req-derived URL only if no domain is set.
 function getTrustedBaseUrl(req: Request): string {
   const configured = process.env.APP_URL?.trim();
@@ -91,10 +87,6 @@ function getTrustedBaseUrl(req: Request): string {
     return url.origin;
   }
   if (isProduction()) throw new Error("APP_URL must be configured before sending production email");
-  const replitDomains = process.env.REPLIT_DOMAINS?.split(",")[0]?.trim();
-  if (replitDomains) {
-    return `https://${replitDomains}`;
-  }
   const publicUrl = process.env.PUBLIC_URL?.trim();
   if (publicUrl) {
     return publicUrl.replace(/\/+$/, "");
@@ -854,7 +846,7 @@ export async function registerRoutes(
       }
 
       console.log(`[PDF Import] File received: ${req.file.originalname} (${req.file.size} bytes, ${req.file.mimetype})`);
-      console.log(`[PDF Import] Anthropic base URL set: ${!!process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL}, key set: ${!!process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY}`);
+      console.log(`[PDF Import] Anthropic key set: ${isAiConfigured()}`);
 
       // Try to extract text with pdf-parse as a secondary signal (not required)
       let pageCount = 1;
@@ -2330,10 +2322,18 @@ export async function registerRoutes(
     let subscriptionDetails: SubscriptionRow | null = null;
     if (org.stripeSubscriptionId && !isBetaMode()) {
       try {
-        const result = (await db.execute(sql`
-          SELECT * FROM stripe.subscriptions WHERE id = ${org.stripeSubscriptionId}
-        `)) as unknown as StripeQueryResult<SubscriptionRow>;
-        subscriptionDetails = result.rows?.[0] ?? null;
+        const stripe = await getUncachableStripeClient();
+        const sub = await stripe.subscriptions.retrieve(org.stripeSubscriptionId);
+        // Newer Stripe API versions report the billing period on each subscription item.
+        const item = sub.items?.data?.[0] as { current_period_end?: number } | undefined;
+        const legacy = sub as unknown as { current_period_end?: number };
+        subscriptionDetails = {
+          id: sub.id,
+          status: sub.status,
+          current_period_end: item?.current_period_end ?? legacy.current_period_end ?? null,
+          cancel_at_period_end: sub.cancel_at_period_end ?? null,
+          trial_end: sub.trial_end ?? null,
+        };
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         console.warn("[Billing] Subscription lookup failed:", message);
