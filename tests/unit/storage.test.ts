@@ -342,15 +342,16 @@ describe("DatabaseStorage clients & projects", () => {
     // Sequence of awaited results:
     //  1) getClient → [client]
     //  2) select projects → [project]
-    //  3..6) deletes for child rows
-    //  7) delete projects
-    //  8) delete client
+    //  3) deleteProject's getProject → [project]
+    //  4..9) deletes for child rows, 10) delete project
+    //  11) delete client
     let step = 0;
     const sequence: unknown[] = [
       [{ id: "c1", organizationId: "o1" }],
       [{ id: "p1", organizationId: "o1" }],
-      [], [], [], [],
-      [], [],
+      [{ id: "p1", organizationId: "o1" }],
+      [], [], [], [], [], [], [],
+      [],
     ];
     Object.defineProperty(globalThis, "__nextResult__", { value: undefined, configurable: true });
     const realThen = (Object.getPrototypeOf({ then: () => {} }) as any).then;
@@ -383,8 +384,8 @@ describe("DatabaseStorage clients & projects", () => {
     }
 
     const deletes = callLog.filter((c) => c.kind === "delete");
-    // 4 child-row deletes per project + 1 projects-by-client delete + 1 client delete = 6
-    expect(deletes.length).toBeGreaterThanOrEqual(6);
+    // 6 child-row deletes + 1 project delete (via deleteProject) + 1 client delete = 8
+    expect(deletes.length).toBe(8);
   });
 
   it("getProjects, getProject, getProjectsByClient", async () => {
@@ -418,10 +419,10 @@ describe("DatabaseStorage clients & projects", () => {
 
   it("deleteProject deletes child rows and the project itself", async () => {
     const s = await loadStorage();
-    // Sequence: getProject -> 5 child deletes -> delete project
+    // Sequence: getProject -> 6 child deletes -> delete project
     const sequence: unknown[] = [
       [{ id: "p1", organizationId: "o1" }],
-      [], [], [], [], [], [],
+      [], [], [], [], [], [], [],
     ];
     let step = 0;
     const origSelect = dbStub.select;
@@ -441,7 +442,7 @@ describe("DatabaseStorage clients & projects", () => {
       (dbStub as any).delete = origDelete;
     }
     const deletes = callLog.filter((c) => c.kind === "delete");
-    expect(deletes.length).toBe(6);
+    expect(deletes.length).toBe(7);
   });
 });
 
