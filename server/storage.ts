@@ -14,6 +14,7 @@ import {
   type Document, type InsertDocument,
   type ReductionTarget, type InsertReductionTarget,
   type Scope2Instrument, type InsertScope2Instrument, scope2Instruments,
+  type SupplierRequest, type InsertSupplierRequest, supplierRequests,
   type Organization, type InsertOrganization,
   type Invitation, type InsertInvitation,
   type PasswordResetToken,
@@ -100,6 +101,11 @@ export interface IStorage {
   getScope2Instruments(projectId: string): Promise<Scope2Instrument[]>;
   createScope2Instrument(instrument: InsertScope2Instrument): Promise<Scope2Instrument>;
   deleteScope2Instrument(id: string, projectId: string): Promise<boolean>;
+  getSupplierRequests(projectId: string): Promise<SupplierRequest[]>;
+  getSupplierRequest(id: string, organizationId: string): Promise<SupplierRequest | undefined>;
+  getSupplierRequestByToken(token: string): Promise<SupplierRequest | undefined>;
+  createSupplierRequest(request: InsertSupplierRequest): Promise<SupplierRequest>;
+  updateSupplierRequest(id: string, fields: Partial<SupplierRequest>): Promise<SupplierRequest | undefined>;
 
   getTelemetryReading(organizationId: string, sensorId: string): Promise<TelemetryMeterReading | undefined>;
   getTelemetryReadingsByProject(projectId: string, organizationId: string): Promise<TelemetryMeterReading[]>;
@@ -342,6 +348,7 @@ export class DatabaseStorage implements IStorage {
     await db.delete(documents).where(eq(documents.projectId, id));
     await db.delete(telemetryMeterReadings).where(eq(telemetryMeterReadings.projectId, id));
     await db.delete(scope2Instruments).where(eq(scope2Instruments.projectId, id));
+    await db.delete(supplierRequests).where(eq(supplierRequests.projectId, id));
     await db.delete(projects).where(
       and(eq(projects.id, id), eq(projects.organizationId, organizationId))
     );
@@ -537,6 +544,31 @@ export class DatabaseStorage implements IStorage {
       .where(and(eq(scope2Instruments.id, id), eq(scope2Instruments.projectId, projectId)))
       .returning({ id: scope2Instruments.id });
     return deleted.length > 0;
+  }
+
+  async getSupplierRequests(projectId: string) {
+    return db.select().from(supplierRequests).where(eq(supplierRequests.projectId, projectId));
+  }
+
+  async getSupplierRequest(id: string, organizationId: string) {
+    const [row] = await db.select().from(supplierRequests)
+      .where(and(eq(supplierRequests.id, id), eq(supplierRequests.organizationId, organizationId)));
+    return row;
+  }
+
+  async getSupplierRequestByToken(token: string) {
+    const [row] = await db.select().from(supplierRequests).where(eq(supplierRequests.token, token));
+    return row;
+  }
+
+  async createSupplierRequest(request: InsertSupplierRequest) {
+    const [created] = await db.insert(supplierRequests).values(request).returning();
+    return created;
+  }
+
+  async updateSupplierRequest(id: string, fields: Partial<SupplierRequest>) {
+    const [updated] = await db.update(supplierRequests).set(fields).where(eq(supplierRequests.id, id)).returning();
+    return updated;
   }
 
   async getTelemetryReading(organizationId: string, sensorId: string) {

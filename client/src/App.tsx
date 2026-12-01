@@ -26,6 +26,8 @@ import Disclosures from "@/pages/disclosures";
 import AuditDocument from "@/pages/audit-document";
 import ImportData from "@/pages/import-data";
 import ImportAccounting from "@/pages/import-accounting";
+import SupplierRequests from "@/pages/supplier-requests";
+import SupplierResponse from "@/pages/supplier-response";
 import DataValidation from "@/pages/data-validation";
 import ReductionTargets from "@/pages/reduction-targets";
 import Guided from "@/pages/guided";
@@ -116,6 +118,7 @@ function AppRoutes() {
       <Route path="/projects" component={Projects} />
       <Route path="/projects/:id/ghg-report" component={GHGReport} />
       <Route path="/projects/:id/disclosures" component={Disclosures} />
+      <Route path="/projects/:id/suppliers" component={SupplierRequests} />
       <Route path="/projects/:id/audit-document" component={AuditDocument} />
       <Route path="/projects/:id" component={ProjectDetail} />
       <Route path="/emission-factors" component={EmissionFactors} />
@@ -219,6 +222,7 @@ function RouterWithAuth() {
       <Route path="/data-checklist" component={DataChecklist} />
       <Route path="/help" component={Help} />
       <Route path="/shared/checklist" component={SharedChecklist} />
+      <Route path="/supplier/:token" component={SupplierResponse} />
       <Route path="/privacy" component={Privacy} />
       <Route path="/terms" component={Terms} />
       <Route>
@@ -230,6 +234,18 @@ function RouterWithAuth() {
 
 initAnalytics();
 
+// Feedback and analytics consent belong to app users, not suppliers answering a data request.
+function AppChrome() {
+  const [location] = useLocation();
+  if (location.startsWith("/supplier/")) return null;
+  return (
+    <>
+      <FeedbackWidget />
+      <AnalyticsConsentBanner />
+    </>
+  );
+}
+
 function App() {
   return (
     <ErrorBoundary>
@@ -237,8 +253,7 @@ function App() {
         <QueryClientProvider client={queryClient}>
           <TooltipProvider>
             <RouterWithAuth />
-            <FeedbackWidget />
-            <AnalyticsConsentBanner />
+            <AppChrome />
             <Toaster />
           </TooltipProvider>
         </QueryClientProvider>

@@ -2,13 +2,14 @@ import type { Express, Request, Response, NextFunction } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { requireAuth, requireEditor, requireAdmin, requireActiveSubscription, getOrgId } from "./middleware";
-import { insertClientSchema, insertProjectSchema, insertEmissionEntrySchema, insertDocumentSchema, insertReductionTargetSchema, insertScope2InstrumentSchema, insertUserSchema, updateOrganizationBrandingSchema, createCustomEmissionFactorSchema, CURRENT_TERMS_VERSION } from "@shared/schema";
+import { insertClientSchema, insertProjectSchema, insertEmissionEntrySchema, insertDocumentSchema, insertReductionTargetSchema, insertScope2InstrumentSchema, insertSupplierRequestSchema, type SupplierRequest, insertUserSchema, updateOrganizationBrandingSchema, createCustomEmissionFactorSchema, CURRENT_TERMS_VERSION } from "@shared/schema";
 import { PLAN_TIERS, PLAN_NAMES, PLAN_LIMITS } from "@shared/plan-tiers";
 import { getAssistantReply } from "./assistant";
 import type { EmissionFactor, InsertEmissionEntry } from "@shared/schema";
 import { boundaryDecisionSchema, boundaryReportLines } from "@shared/inventory-boundary";
 import { runProjectVerification, verifyEntry } from "@shared/verification";
 import { scoreInventory } from "@shared/data-quality";
+import { allocateSupplierEmissions, supplierResponseSchema } from "@shared/supplier-data";
 import { assessInstrument, buildDisclosures, consolidationApproaches, disclosuresToCsv, summarizeInventory } from "@shared/disclosure";
 import { z } from "zod";
 import passport from "passport";
@@ -33,7 +34,7 @@ import { analyzePDFBuffer, analyzePDFText } from "./pdf-analyzer";
 import { isAiConfigured } from "./ai-client";
 import { bestFactorForLocation, describeLocation, legacyMatchType, normalizeProjectLocation, type ProjectLocation } from "@shared/locations";
 import { randomBytes } from "crypto";
-import { sendVerificationEmail, sendPasswordResetEmail, sendVerificationStatusEmail, sendReportGeneratedEmail, sendInvitationEmail } from "./email";
+import { sendVerificationEmail, sendPasswordResetEmail, sendVerificationStatusEmail, sendReportGeneratedEmail, sendInvitationEmail, sendSupplierRequestEmail } from "./email";
 import { getUncachableStripeClient, getStripePublishableKey } from "./stripeClient";
 import { db } from "./db";
 import { sql } from "drizzle-orm";
@@ -1494,6 +1495,149 @@ export async function registerRoutes(
       entityId: p(req.params.instrumentId), userId: (req.user as any)?.id, notes: "Removed Scope 2 instrument",
     });
     res.status(204).send();
+  });
+
+  // ── Supplier data requests ────────────────────────────────────────────────
+  const supplierPublicLimit = process.env.NODE_ENV === "test" ? ((_q: Request, _r: Response, n: () => void) => n()) : createRateLimiter(30, 15 * 60 * 1000);
+  const publicSupplierView = (r: SupplierRequest) => ({ id: r.id, supplierName: r.supplierName, status: r.status, respondedAt: r.respondedAt, response: r.response });
+  const requestView = (r: SupplierRequest, req: Request) => {
+    const response = r.response ? supplierResponseSchema.safeParse(r.response) : null;
+    return {
+      ...r,
+      link: `${getAppUrl(req)}/supplier/${r.token}`,
+      allocation: response?.success ? allocateSupplierEmissions(response.data, r.spend, r.spendCurrency) : null,
+    };
+  };
+
+  app.get("/api/projects/:id/supplier-requests", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const project = await storage.getProject(p(req.params.id), orgId);
+    if (!project) return res.status(403).json({ message: "Access denied" });
+    const rows = await storage.getSupplierRequests(project.id);
+    rows.sort((a, b) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0));
+    res.json(rows.map((r) => requestView(r, req)));
+  });
+
+  app.post("/api/projects/:id/supplier-requests", requireEditor, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const project = await storage.getProject(p(req.params.id), orgId);
+    if (!project) return res.status(403).json({ message: "Access denied" });
+    const parsed = insertSupplierRequestSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json(formatZodError(parsed.error));
+    if (parsed.data.replacesEntryId) {
+      const entry = await storage.getEmissionEntry(parsed.data.replacesEntryId, orgId);
+      if (!entry || entry.projectId !== project.id) return res.status(400).json({ message: "The entry to replace is not in this project." });
+    }
+    const created = await storage.createSupplierRequest({
+      ...parsed.data, organizationId: orgId, projectId: project.id, token: randomBytes(32).toString("hex"), createdBy: (req.user as any)?.id,
+    });
+    const view = requestView(created, req);
+    let emailed = false;
+    if (created.supplierEmail) {
+      const org = await storage.getOrganization(orgId);
+      emailed = await sendSupplierRequestEmail({
+        to: created.supplierEmail, requester: org?.firmName || org?.name || "A customer", supplierName: created.supplierName,
+        url: view.link, message: created.message, dueDate: created.dueDate,
+      });
+    }
+    await storage.createAuditLog({
+      organizationId: orgId, projectId: project.id, action: "create_supplier_request", entityType: "supplier_request",
+      entityId: created.id, userId: (req.user as any)?.id, notes: `Requested emissions data from ${created.supplierName}${emailed ? " by email" : ""}`,
+    });
+    res.status(201).json({ ...view, emailed });
+  });
+
+  app.post("/api/supplier-requests/:id/cancel", requireEditor, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const row = await storage.getSupplierRequest(p(req.params.id), orgId);
+    if (!row) return res.status(404).json({ message: "Request not found" });
+    if (row.status === "applied") return res.status(409).json({ message: "This response is already in the inventory." });
+    const updated = await storage.updateSupplierRequest(row.id, { status: "cancelled" });
+    res.json(requestView(updated!, req));
+  });
+
+  // Turn a supplier's answer into a Scope 3 entry, replacing the spend estimate if one was linked.
+  app.post("/api/supplier-requests/:id/apply", requireEditor, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const row = await storage.getSupplierRequest(p(req.params.id), orgId);
+    if (!row) return res.status(404).json({ message: "Request not found" });
+    if (row.status !== "responded") return res.status(409).json({ message: row.status === "applied" ? "Already applied." : "The supplier has not responded yet." });
+    if (await isProjectLocked(row.projectId, orgId)) return res.status(409).json({ message: LOCKED_MESSAGE });
+    const response = supplierResponseSchema.safeParse(row.response);
+    if (!response.success) return res.status(400).json({ message: "The stored response is incomplete." });
+    const allocation = allocateSupplierEmissions(response.data, row.spend, row.spendCurrency);
+    if (allocation.tco2e == null) return res.status(400).json({ message: allocation.explanation });
+
+    const userId = (req.user as any)?.id;
+    const r = response.data;
+    const calc = calculateDirectCo2e(allocation.tco2e, "tCO2e", `Supplier-specific data from ${r.companyName} (${r.reportingYear})`);
+    const entry = await storage.createEmissionEntry({
+      projectId: row.projectId,
+      scope: 3,
+      scopeCategory: row.scopeCategory,
+      description: `${row.supplierName} (supplier-specific)`,
+      activityData: allocation.tco2e,
+      activityUnit: "tCO2e",
+      customFactorSource: `Supplier response, ${r.methodology === "ghg_protocol" ? "GHG Protocol" : r.methodology === "iso_14064" ? "ISO 14064" : "other method"}${r.thirdPartyVerified ? `, verified${r.verifier ? ` by ${r.verifier}` : ""}` : ", unverified"}`,
+      co2Emissions: calc.co2_kg, ch4Emissions: calc.ch4_kg, n2oEmissions: calc.n2o_kg, totalCo2e: calc.co2e_kg,
+      dataQuality: r.thirdPartyVerified ? "measured" : "calculated",
+      evidenceReference: `Supplier data request ${row.id} (responded ${row.respondedAt?.toISOString().slice(0, 10) ?? ""})`,
+      notes: `${allocation.explanation}${allocation.warnings.length ? ` Notes: ${allocation.warnings.join(" ")}` : ""}`,
+      calculationMethod: `Supplier-specific method: ${allocation.method === "supplier_allocated" ? "allocation provided by the supplier" : "supplier emissions allocated by revenue share"}`,
+      verificationStatus: "unverified",
+      methodologyReference: "GHG Protocol Scope 3 Standard, supplier-specific method",
+      gwpSource: calc.gwpUsed,
+    } as any);
+    await storage.createAuditLog({
+      organizationId: orgId, projectId: row.projectId, action: "create_emission_entry", entityType: "emission_entry",
+      entityId: entry.id, newValue: entry, userId, notes: `Applied supplier data from ${row.supplierName}: ${allocation.explanation}`,
+    });
+
+    let replaced: string | null = null;
+    if (row.replacesEntryId) {
+      const old = await storage.getEmissionEntry(row.replacesEntryId, orgId);
+      if (old && old.projectId === row.projectId) {
+        await storage.deleteEmissionEntry(old.id);
+        replaced = old.id;
+        await storage.createAuditLog({
+          organizationId: orgId, projectId: row.projectId, action: "delete_emission_entry", entityType: "emission_entry",
+          entityId: old.id, previousValue: old, userId, notes: `Replaced spend-based estimate with supplier-specific data from ${row.supplierName}`,
+        });
+      }
+    }
+    const updated = await storage.updateSupplierRequest(row.id, { status: "applied", appliedEntryId: entry.id });
+    res.json({ request: requestView(updated!, req), entryId: entry.id, replacedEntryId: replaced });
+  });
+
+  // Public: the supplier's form. The 64-character token is the only credential.
+  app.get("/api/public/supplier-requests/:token", supplierPublicLimit, async (req, res) => {
+    const row = await storage.getSupplierRequestByToken(p(req.params.token));
+    if (!row || row.status === "cancelled") return res.status(404).json({ message: "This request link is not valid. Ask your customer for a new one." });
+    const org = await storage.getOrganization(row.organizationId);
+    res.json({
+      ...publicSupplierView(row),
+      requester: org?.firmName || org?.name || "Your customer",
+      message: row.message, dueDate: row.dueDate,
+      locked: row.status === "applied",
+    });
+  });
+
+  app.post("/api/public/supplier-requests/:token", supplierPublicLimit, async (req, res) => {
+    const row = await storage.getSupplierRequestByToken(p(req.params.token));
+    if (!row || row.status === "cancelled") return res.status(404).json({ message: "This request link is not valid. Ask your customer for a new one." });
+    if (row.status === "applied") return res.status(409).json({ message: "Your customer has already used this response. Contact them to change it." });
+    const parsed = supplierResponseSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json(formatZodError(parsed.error));
+    const updated = await storage.updateSupplierRequest(row.id, { status: "responded", response: parsed.data as Record<string, unknown>, respondedAt: new Date() });
+    await storage.createAuditLog({
+      organizationId: row.organizationId, projectId: row.projectId, action: "supplier_response", entityType: "supplier_request",
+      entityId: row.id, newValue: parsed.data, notes: `${parsed.data.companyName} responded to the data request`,
+    });
+    res.json(publicSupplierView(updated!));
   });
 
   // List ALL emission entries for the current org (used by the dashboard overview).

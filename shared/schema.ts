@@ -382,6 +382,44 @@ export const insertScope2InstrumentSchema = createInsertSchema(scope2Instruments
 export type InsertScope2Instrument = z.infer<typeof insertScope2InstrumentSchema>;
 export type Scope2Instrument = typeof scope2Instruments.$inferSelect;
 
+// Supplier data requests: a tokenized link a supplier opens without an account
+// to report its emissions (VSME B3 figures, or an allocation to this customer).
+export const supplierRequests = pgTable("supplier_requests", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  organizationId: varchar("organization_id").notNull().references(() => organizations.id),
+  projectId: varchar("project_id").notNull().references(() => projects.id),
+  supplierName: text("supplier_name").notNull(),
+  supplierEmail: text("supplier_email"),
+  // Annual spend with the supplier, used for revenue-share allocation.
+  spend: real("spend"),
+  spendCurrency: text("spend_currency").notNull().default("USD"),
+  scopeCategory: text("scope_category").notNull().default("cat1_purchased_goods"),
+  // Spend-based entry the supplier's answer replaces when applied.
+  replacesEntryId: varchar("replaces_entry_id"),
+  message: text("message"),
+  dueDate: timestamp("due_date"),
+  token: varchar("token", { length: 64 }).notNull().unique(),
+  status: text("status").notNull().default("sent"),
+  response: jsonb("response").$type<Record<string, unknown>>(),
+  respondedAt: timestamp("responded_at"),
+  appliedEntryId: varchar("applied_entry_id"),
+  createdBy: varchar("created_by"),
+  createdAt: timestamp("created_at").defaultNow(),
+}, (t) => [index("supplier_requests_project_idx").on(t.projectId)]);
+
+export const insertSupplierRequestSchema = z.object({
+  supplierName: z.string().trim().min(1).max(200),
+  supplierEmail: z.string().trim().email().max(320).optional().or(z.literal("")).transform((v) => v || undefined),
+  spend: z.coerce.number().positive().max(1e12).optional().or(z.literal("")).transform((v) => (v === "" ? undefined : v)),
+  spendCurrency: z.string().trim().length(3).toUpperCase().default("USD"),
+  scopeCategory: z.string().regex(/^cat\d{1,2}_[a-z_]+$/).default("cat1_purchased_goods"),
+  replacesEntryId: z.string().max(64).optional().or(z.literal("")).transform((v) => v || undefined),
+  message: z.string().trim().max(2000).optional(),
+  dueDate: z.coerce.date().optional().or(z.literal("")).transform((v) => (v === "" ? undefined : v)),
+});
+export type SupplierRequest = typeof supplierRequests.$inferSelect;
+export type InsertSupplierRequest = typeof supplierRequests.$inferInsert;
+
 export const reductionTargets = pgTable("reduction_targets", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   projectId: varchar("project_id").notNull().references(() => projects.id),

@@ -88,6 +88,7 @@ import {
   ShieldAlert,
   AlertTriangle,
   XCircle,
+  Truck,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -902,6 +903,11 @@ export default function ProjectDetail() {
               <DropdownMenuItem asChild>
                 <Link href={`/projects/${id}/disclosures`} data-testid="link-view-disclosures">
                   <FileText className="h-4 w-4 mr-2" /> Disclosure center
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <Link href={`/projects/${id}/suppliers`} data-testid="link-view-suppliers">
+                  <Truck className="h-4 w-4 mr-2" /> Supplier data
                 </Link>
               </DropdownMenuItem>
               <DropdownMenuItem asChild>

@@ -1,0 +1,239 @@
+import { useState } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { Link, useParams } from "wouter";
+import { ArrowLeft, Check, Copy, Loader2, Mail, Plus, Send, Truck, X } from "lucide-react";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/hooks/use-auth";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import type { EmissionEntry, Project, SupplierRequest } from "@shared/schema";
+import type { SupplierAllocation } from "@shared/supplier-data";
+
+type Row = SupplierRequest & { link: string; allocation: SupplierAllocation | null };
+const STATUS: Record<string, { label: string; variant: "default" | "secondary" | "outline" }> = {
+  sent: { label: "Waiting for supplier", variant: "secondary" },
+  responded: { label: "Responded", variant: "default" },
+  applied: { label: "In inventory", variant: "outline" },
+  cancelled: { label: "Cancelled", variant: "outline" },
+};
+const CATEGORIES: Record<string, string> = {
+  cat1_purchased_goods: "Cat 1 Purchased goods & services",
+  cat2_capital_goods: "Cat 2 Capital goods",
+  cat4_upstream_transport: "Cat 4 Upstream transport",
+  cat5_waste: "Cat 5 Waste",
+  cat6_business_travel: "Cat 6 Business travel",
+  cat8_upstream_leased: "Cat 8 Upstream leased assets",
+};
+const t = (kg: number) => (kg / 1000).toLocaleString(undefined, { maximumFractionDigits: 2 });
+
+/**
+ * Supplier engagement: request primary data from suppliers, track who has
+ * answered, and swap spend-based estimates for supplier-specific figures.
+ */
+export default function SupplierRequests() {
+  const { id } = useParams<{ id: string }>();
+  const { toast } = useToast();
+  const { canWrite } = useAuth();
+  const key = ["/api/projects", id, "supplier-requests"];
+  const { data: project } = useQuery<Project>({ queryKey: ["/api/projects", id] });
+  const { data: rows = [], isLoading } = useQuery<Row[]>({ queryKey: key });
+  const { data: entries = [] } = useQuery<EmissionEntry[]>({ queryKey: ["/api/projects", id, "entries"] });
+  const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState<string | null>(null);
+
+  // Spend-based Scope 3 entries are the ones supplier data should replace, largest first.
+  const spendEntries = entries
+    .filter((e) => e.scope === 3 && /^(USD|EUR|GBP|CAD|AUD)$/i.test(e.activityUnit ?? ""))
+    .sort((a, b) => (b.totalCo2e ?? 0) - (a.totalCo2e ?? 0));
+  const scope3Total = entries.filter((e) => e.scope === 3).reduce((s, e) => s + (e.totalCo2e ?? 0), 0);
+  const spendTotal = spendEntries.reduce((s, e) => s + (e.totalCo2e ?? 0), 0);
+  const replacedIds = new Set(rows.filter((r) => r.status !== "cancelled").map((r) => r.replacesEntryId).filter(Boolean));
+  const counts = rows.reduce((c, r) => ({ ...c, [r.status]: (c[r.status] ?? 0) + 1 }), {} as Record<string, number>);
+
+  const invalidate = () => {
+    for (const k of [key, ["/api/projects", id, "entries"], ["/api/projects", id], ["/api/projects", id, "data-quality"], ["/api/projects", id, "disclosures"]]) queryClient.invalidateQueries({ queryKey: k });
+  };
+  const act = useMutation({
+    mutationFn: async ({ row, action }: { row: Row; action: "apply" | "cancel" }) => (await apiRequest("POST", `/api/supplier-requests/${row.id}/${action}`, {})).json(),
+    onSuccess: (_d, { action, row }) => { invalidate(); toast({ title: action === "apply" ? `${row.supplierName} data added to the inventory` : "Request cancelled" }); },
+    onError: (e: Error) => toast({ title: "Action failed", description: e.message, variant: "destructive" }),
+  });
+
+  const copy = async (row: Row) => {
+    try { await navigator.clipboard.writeText(row.link); setCopied(row.id); setTimeout(() => setCopied(null), 1500); } catch { toast({ title: "Copy this link", description: row.link }); }
+  };
+
+  return (
+    <div className="p-6 max-w-5xl mx-auto space-y-6">
+      <div>
+        <Link href={`/projects/${id}`} className="text-sm text-muted-foreground inline-flex items-center gap-1 hover:text-foreground"><ArrowLeft className="h-4 w-4" /> {project?.name ?? "Project"}</Link>
+        <div className="flex flex-wrap items-end justify-between gap-3 mt-2">
+          <div>
+            <h1 className="text-2xl font-semibold flex items-center gap-2"><Truck className="h-6 w-6 text-primary" /> Supplier data</h1>
+            <p className="text-muted-foreground mt-1 max-w-2xl">
+              Ask suppliers for their real emissions. They answer through a link, no account needed, using the VSME basic module.
+              Their figures replace your spend-based estimates and raise your data quality score.
+            </p>
+          </div>
+          {canWrite && <Button onClick={() => setOpen(true)} className="gap-1" disabled={!!project?.lockedAt} data-testid="button-new-supplier-request"><Plus className="h-4 w-4" /> Request data</Button>}
+        </div>
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-4">
+        <Stat label="Spend-based Scope 3" value={`${t(spendTotal)} t`} sub={scope3Total ? `${Math.round((spendTotal / scope3Total) * 100)}% of Scope 3` : "No Scope 3 yet"} />
+        <Stat label="Waiting" value={String(counts.sent ?? 0)} sub="requests sent" />
+        <Stat label="Ready to apply" value={String(counts.responded ?? 0)} sub="responses received" />
+        <Stat label="In inventory" value={String(counts.applied ?? 0)} sub="supplier-specific" />
+      </div>
+
+      {spendEntries.filter((e) => !replacedIds.has(e.id)).length > 0 && canWrite && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Largest estimates to replace</CardTitle>
+            <CardDescription>Ask the suppliers behind these spend-based entries first; they carry the most uncertainty.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {spendEntries.filter((e) => !replacedIds.has(e.id)).slice(0, 5).map((e) => (
+              <div key={e.id} className="flex items-center justify-between gap-3 text-sm">
+                <span className="truncate">{e.description}</span>
+                <span className="flex items-center gap-3 shrink-0">
+                  <span className="tabular-nums text-muted-foreground">{t(e.totalCo2e ?? 0)} tCO2e</span>
+                  <NewRequestButton projectId={id} entry={e} onDone={invalidate} disabled={!!project?.lockedAt} />
+                </span>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+
+      <Card>
+        <CardHeader><CardTitle className="text-base">Requests</CardTitle></CardHeader>
+        <CardContent className="space-y-3">
+          {isLoading && <Loader2 className="h-5 w-5 animate-spin" />}
+          {!isLoading && rows.length === 0 && <p className="text-sm text-muted-foreground">No requests yet. Start with your largest suppliers by spend.</p>}
+          {rows.map((r) => (
+            <div key={r.id} className="rounded-md border p-3 space-y-2" data-testid={`row-supplier-${r.id}`}>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-medium">{r.supplierName}</span>
+                <Badge variant={STATUS[r.status]?.variant ?? "secondary"}>{STATUS[r.status]?.label ?? r.status}</Badge>
+                <span className="text-xs text-muted-foreground">{CATEGORIES[r.scopeCategory] ?? r.scopeCategory}</span>
+                {r.supplierEmail && <span className="text-xs text-muted-foreground inline-flex items-center gap-1"><Mail className="h-3 w-3" />{r.supplierEmail}</span>}
+                {r.dueDate && r.status === "sent" && <span className="text-xs text-muted-foreground">due {new Date(r.dueDate).toLocaleDateString()}</span>}
+                <span className="ml-auto flex gap-2">
+                  {r.status === "sent" && <Button size="sm" variant="outline" className="h-8 gap-1" onClick={() => copy(r)}>{copied === r.id ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />} Copy link</Button>}
+                  {r.status === "responded" && canWrite && r.allocation?.tco2e != null && (
+                    <Button size="sm" className="h-8 gap-1" disabled={act.isPending || !!project?.lockedAt} onClick={() => act.mutate({ row: r, action: "apply" })} data-testid={`button-apply-${r.id}`}>
+                      <Check className="h-3 w-3" /> {r.replacesEntryId ? "Replace estimate" : "Add to inventory"}
+                    </Button>
+                  )}
+                  {(r.status === "sent" || r.status === "responded") && canWrite && <Button size="sm" variant="ghost" className="h-8" onClick={() => act.mutate({ row: r, action: "cancel" })} aria-label="Cancel request"><X className="h-3 w-3" /></Button>}
+                </span>
+              </div>
+              {r.allocation && (
+                <div className="text-sm">
+                  {r.allocation.tco2e != null && <p><strong>{r.allocation.tco2e.toLocaleString(undefined, { maximumFractionDigits: 2 })} tCO2e</strong> attributable to you{(() => { const old = entries.find((e) => e.id === r.replacesEntryId); return old && r.status === "responded" ? `, versus ${t(old.totalCo2e ?? 0)} t from the spend estimate` : ""; })()}.</p>}
+                  <p className="text-xs text-muted-foreground">{r.allocation.explanation}</p>
+                  {r.allocation.warnings.length > 0 && <p className="text-xs text-amber-700 dark:text-amber-400">{r.allocation.warnings.join(" ")}</p>}
+                </div>
+              )}
+            </div>
+          ))}
+        </CardContent>
+      </Card>
+
+      <RequestDialog open={open} onOpenChange={setOpen} projectId={id} spendEntries={spendEntries} onDone={invalidate} />
+    </div>
+  );
+}
+
+function Stat({ label, value, sub }: { label: string; value: string; sub: string }) {
+  return (
+    <Card><CardContent className="py-4"><p className="text-xs text-muted-foreground">{label}</p><p className="text-2xl font-semibold tabular-nums">{value}</p><p className="text-xs text-muted-foreground">{sub}</p></CardContent></Card>
+  );
+}
+
+function NewRequestButton({ projectId, entry, onDone, disabled }: { projectId: string; entry: EmissionEntry; onDone: () => void; disabled: boolean }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button size="sm" variant="outline" className="h-7 gap-1" disabled={disabled} onClick={() => setOpen(true)}><Send className="h-3 w-3" /> Ask supplier</Button>
+      <RequestDialog open={open} onOpenChange={setOpen} projectId={projectId} spendEntries={[entry]} preset={entry} onDone={onDone} />
+    </>
+  );
+}
+
+function RequestDialog({ open, onOpenChange, projectId, spendEntries, preset, onDone }: {
+  open: boolean; onOpenChange: (o: boolean) => void; projectId: string; spendEntries: EmissionEntry[]; preset?: EmissionEntry; onDone: () => void;
+}) {
+  const { toast } = useToast();
+  const blank = () => ({
+    supplierName: preset ? preset.description.replace(/\s*\(spend-based\)\s*$/i, "") : "",
+    supplierEmail: "", spend: preset ? String(preset.activityData ?? "") : "", spendCurrency: preset?.activityUnit?.toUpperCase() ?? "USD",
+    scopeCategory: preset?.scopeCategory ?? "cat1_purchased_goods", replacesEntryId: preset?.id ?? "", message: "", dueDate: "",
+  });
+  const [f, setF] = useState(blank);
+  const set = (k: keyof ReturnType<typeof blank>, v: string) => setF((x) => ({ ...x, [k]: v }));
+
+  const create = useMutation({
+    mutationFn: async () => (await apiRequest("POST", `/api/projects/${projectId}/supplier-requests`, f)).json(),
+    onSuccess: async (row: Row & { emailed: boolean }) => {
+      onDone(); onOpenChange(false); setF(blank());
+      let copied = false;
+      if (!row.emailed) { try { await navigator.clipboard.writeText(row.link); copied = true; } catch { /* shown below */ } }
+      toast({ title: row.emailed ? `Request emailed to ${row.supplierName}` : "Request created", description: row.emailed ? undefined : copied ? "Link copied. Send it to your supplier." : row.link });
+    },
+    onError: (e: Error) => toast({ title: "Could not create request", description: e.message, variant: "destructive" }),
+  });
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Request emissions data</DialogTitle>
+          <DialogDescription>The supplier gets a link to a short form. Add an email to send it now, or copy the link yourself.</DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="space-y-1 sm:col-span-2"><Label>Supplier *</Label><Input value={f.supplierName} onChange={(e) => set("supplierName", e.target.value)} data-testid="input-supplier-name" /></div>
+          <div className="space-y-1 sm:col-span-2"><Label>Supplier contact email</Label><Input type="email" value={f.supplierEmail} onChange={(e) => set("supplierEmail", e.target.value)} placeholder="Optional" /></div>
+          <div className="space-y-1"><Label>Your annual spend</Label><Input type="number" min="0" value={f.spend} onChange={(e) => set("spend", e.target.value)} /><p className="text-xs text-muted-foreground">Used to allocate their emissions to you.</p></div>
+          <div className="space-y-1"><Label>Currency</Label><Input value={f.spendCurrency} maxLength={3} onChange={(e) => set("spendCurrency", e.target.value.toUpperCase())} /></div>
+          <div className="space-y-1 sm:col-span-2">
+            <Label>Category</Label>
+            <Select value={f.scopeCategory} onValueChange={(v) => set("scopeCategory", v)}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>{Object.entries(CATEGORIES).map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}</SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1 sm:col-span-2">
+            <Label>Replaces this estimate</Label>
+            <Select value={f.replacesEntryId || "none"} onValueChange={(v) => {
+              const e = spendEntries.find((x) => x.id === v);
+              setF((x) => ({ ...x, replacesEntryId: v === "none" ? "" : v, ...(e ? { spend: String(e.activityData ?? x.spend), spendCurrency: e.activityUnit?.toUpperCase() ?? x.spendCurrency, scopeCategory: e.scopeCategory ?? x.scopeCategory } : {}) }));
+            }}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="none">Nothing (add as a new entry)</SelectItem>
+                {spendEntries.map((e) => <SelectItem key={e.id} value={e.id}>{e.description} ({t(e.totalCo2e ?? 0)} t)</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1"><Label>Due date</Label><Input type="date" value={f.dueDate} onChange={(e) => set("dueDate", e.target.value)} /></div>
+          <div className="space-y-1 sm:col-span-2"><Label>Message</Label><Textarea rows={2} value={f.message} onChange={(e) => set("message", e.target.value)} placeholder="Optional note to the supplier" /></div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button disabled={!f.supplierName.trim() || create.isPending} onClick={() => create.mutate()} data-testid="button-create-supplier-request">
+            {create.isPending && <Loader2 className="h-4 w-4 mr-1 animate-spin" />} {f.supplierEmail ? "Send request" : "Create link"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

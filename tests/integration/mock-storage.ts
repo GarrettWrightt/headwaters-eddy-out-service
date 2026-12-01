@@ -6,7 +6,7 @@ import type { IStorage } from "../../server/storage";
 import type {
   User, InsertUser, Client, InsertClient, Project, InsertProject,
   EmissionFactor, InsertEmissionFactor, EmissionEntry, InsertEmissionEntry,
-  AuditLog, InsertAuditLog, Document, InsertDocument, ReductionTarget, InsertReductionTarget, Scope2Instrument,
+  AuditLog, InsertAuditLog, Document, InsertDocument, ReductionTarget, InsertReductionTarget, Scope2Instrument, SupplierRequest,
   Organization, InsertOrganization, Invitation, InsertInvitation, PasswordResetToken,
   TelemetryMeterReading, InsertTelemetryMeterReading,
 } from "../../shared/schema";
@@ -27,6 +27,7 @@ export function createMockStorage(): IStorage {
   const documents = new Map<string, Document>();
   const reductionTargets = new Map<string, ReductionTarget>();
   const scope2Instruments = new Map<string, Scope2Instrument>();
+  const supplierRequests = new Map<string, SupplierRequest>();
   const invitations = new Map<string, Invitation>();
   const passwordResetTokens = new Map<string, PasswordResetToken>();
   const telemetryReadings = new Map<string, TelemetryMeterReading>();
@@ -353,6 +354,29 @@ export function createMockStorage(): IStorage {
       if (!found || found.projectId !== projectId) return false;
       scope2Instruments.delete(id);
       return true;
+    },
+
+    async getSupplierRequests(projectId) { return [...supplierRequests.values()].filter(r => r.projectId === projectId); },
+    async getSupplierRequest(id, organizationId) {
+      const r = supplierRequests.get(id);
+      return r && r.organizationId === organizationId ? r : undefined;
+    },
+    async getSupplierRequestByToken(token) { return [...supplierRequests.values()].find(r => r.token === token); },
+    async createSupplierRequest(request) {
+      const created = {
+        id: nextId(), createdAt: new Date(), supplierEmail: null, spend: null, spendCurrency: "USD", scopeCategory: "cat1_purchased_goods",
+        replacesEntryId: null, message: null, dueDate: null, status: "sent", response: null, respondedAt: null, appliedEntryId: null, createdBy: null,
+        ...request,
+      } as SupplierRequest;
+      supplierRequests.set(created.id, created);
+      return created;
+    },
+    async updateSupplierRequest(id, fields) {
+      const existing = supplierRequests.get(id);
+      if (!existing) return undefined;
+      const updated = { ...existing, ...fields };
+      supplierRequests.set(id, updated);
+      return updated;
     },
 
     async getTelemetryReading(organizationId, sensorId) {

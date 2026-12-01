@@ -1656,3 +1656,69 @@ describe("Inventory sign-off, Scope 2 instruments and disclosures", () => {
     expect(q.body.entries).toHaveLength(1);
   });
 });
+
+describe("Supplier data requests", () => {
+  const period = { reportingPeriodStart: "2026-01-01", reportingPeriodEnd: "2026-12-31" };
+
+  it("lets a supplier answer through a public link and replaces the spend estimate when applied", async () => {
+    const state = await bootAsAdmin();
+    const client = await mockStorage.createClient({ name: "Buyer Co", organizationId: state.orgId } as any);
+    const project = await mockStorage.createProject({ ...period, name: "FY2026", clientId: client.id, organizationId: state.orgId } as any);
+    const spendEntry = await mockStorage.createEmissionEntry({
+      projectId: project.id, scope: 3, scopeCategory: "cat1_purchased_goods", description: "Steel (spend-based)",
+      activityData: 100000, activityUnit: "USD", totalCo2e: 90000, dataQuality: "calculated",
+    } as any);
+
+    expect((await state.agent.post(`/api/projects/${project.id}/supplier-requests`).send({ supplierName: "" })).status).toBe(400);
+    const created = await state.agent.post(`/api/projects/${project.id}/supplier-requests`).send({
+      supplierName: "Acme Steel", spend: 100000, replacesEntryId: spendEntry.id, message: "Please share FY2025 figures",
+    });
+    expect(created.status).toBe(201);
+    expect(created.body.link).toMatch(/\/supplier\/[0-9a-f]{64}$/);
+    const token = created.body.token as string;
+
+    const anon = request(state.app);
+    const view = await anon.get(`/api/public/supplier-requests/${token}`);
+    expect(view.status).toBe(200);
+    expect(view.body).toMatchObject({ supplierName: "Acme Steel", status: "sent", message: "Please share FY2025 figures" });
+    expect(view.body).not.toHaveProperty("spend");
+    expect(view.body).not.toHaveProperty("organizationId");
+    expect((await anon.get(`/api/public/supplier-requests/${"0".repeat(64)}`)).status).toBe(404);
+
+    // Apply before a response is refused.
+    expect((await state.agent.post(`/api/supplier-requests/${created.body.id}/apply`).send({})).status).toBe(409);
+
+    expect((await anon.post(`/api/public/supplier-requests/${token}`).send({ companyName: "Acme Steel", reportingYear: 2025 })).status).toBe(400);
+    const answer = await anon.post(`/api/public/supplier-requests/${token}`).send({
+      companyName: "Acme Steel", reportingYear: 2025, scope1Tco2e: 4000, scope2MarketTco2e: 1000, revenue: 10_000_000, thirdPartyVerified: true, verifier: "Example Assurance",
+    });
+    expect(answer.status).toBe(200);
+    expect(answer.body.status).toBe("responded");
+
+    const list = await state.agent.get(`/api/projects/${project.id}/supplier-requests`);
+    expect(list.body[0].allocation).toMatchObject({ method: "revenue_share" });
+    expect(list.body[0].allocation.tco2e).toBeCloseTo(50);
+
+    const applied = await state.agent.post(`/api/supplier-requests/${created.body.id}/apply`).send({});
+    expect(applied.status).toBe(200);
+    expect(applied.body.replacedEntryId).toBe(spendEntry.id);
+    const entries = await mockStorage.getEmissionEntriesByProject(project.id, state.orgId);
+    expect(entries.map((e: any) => e.description)).toEqual(["Acme Steel (supplier-specific)"]);
+    expect(entries[0].totalCo2e).toBeCloseTo(50000);
+    expect(entries[0].dataQuality).toBe("measured");
+
+    // Once applied the supplier cannot overwrite it, and it cannot be applied twice.
+    expect((await anon.post(`/api/public/supplier-requests/${token}`).send({ companyName: "Acme Steel", reportingYear: 2025, allocatedTco2e: 1 })).status).toBe(409);
+    expect((await state.agent.post(`/api/supplier-requests/${created.body.id}/apply`).send({})).status).toBe(409);
+  });
+
+  it("keeps requests private to their organization", async () => {
+    const a = await bootAsAdmin();
+    const client = await mockStorage.createClient({ name: "A Co", organizationId: a.orgId } as any);
+    const project = await mockStorage.createProject({ ...period, name: "A", clientId: client.id, organizationId: a.orgId } as any);
+    const created = await a.agent.post(`/api/projects/${project.id}/supplier-requests`).send({ supplierName: "Vendor" });
+    const b = await bootAsAdmin();
+    expect((await b.agent.get(`/api/projects/${project.id}/supplier-requests`)).status).toBe(403);
+    expect((await b.agent.post(`/api/supplier-requests/${created.body.id}/cancel`).send({})).status).toBe(404);
+  });
+});

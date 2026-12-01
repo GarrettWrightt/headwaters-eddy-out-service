@@ -288,3 +288,34 @@ export async function sendPasswordResetEmail(
     html,
   });
 }
+
+const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
+
+/** Supplier data request: a link the supplier opens without an account. */
+export async function sendSupplierRequestEmail(params: {
+  to: string; requester: string; supplierName: string; url: string; message?: string | null; dueDate?: Date | null;
+}): Promise<boolean> {
+  const { to, requester, supplierName, url, message, dueDate } = params;
+  const due = dueDate ? ` by ${dueDate.toLocaleDateString("en-US", { dateStyle: "long" })}` : "";
+  const html = `
+    <div style="font-family: sans-serif; max-width: 520px; margin: 0 auto;">
+      <h2 style="color: #1a1a1a;">${escapeHtml(requester)} has asked ${escapeHtml(supplierName)} for emissions data</h2>
+      <p style="color: #444;">${escapeHtml(requester)} is preparing its greenhouse gas inventory and would like your company's emissions figures${escapeHtml(due)}. The form takes about five minutes and asks for the headline numbers in the EFRAG VSME basic module: Scope 1, Scope 2 and revenue, or the emissions you allocate to ${escapeHtml(requester)}.</p>
+      ${message ? `<p style="color: #444; border-left: 3px solid #166534; padding-left: 12px;">${escapeHtml(message)}</p>` : ""}
+      <a href="${url}" style="display: inline-block; margin: 16px 0; padding: 12px 24px; background: #166534; color: #fff; border-radius: 6px; text-decoration: none; font-weight: 600;">Share emissions data</a>
+      <p style="color: #888; font-size: 13px;">No account needed. Only ${escapeHtml(requester)} sees your answer.</p>
+      <p style="color: #aaa; font-size: 12px;">Or copy this URL: ${url}</p>
+    </div>`;
+  const transport = createTransport();
+  if (!transport) {
+    console.log(`[Email] SUPPLIER REQUEST to ${to}: ${url}`);
+    return false;
+  }
+  try {
+    await transport.sendMail({ from: getFromAddress(), to, subject: `${requester} requests your emissions data`, html });
+    return true;
+  } catch (err) {
+    console.error(`[Email] Failed to send supplier request to ${to}:`, err);
+    return false;
+  }
+}

@@ -343,14 +343,14 @@ describe("DatabaseStorage clients & projects", () => {
     //  1) getClient → [client]
     //  2) select projects → [project]
     //  3) deleteProject's getProject → [project]
-    //  4..9) deletes for child rows, 10) delete project
-    //  11) delete client
+    //  4..10) deletes for child rows, 11) delete project
+    //  12) delete client
     let step = 0;
     const sequence: unknown[] = [
       [{ id: "c1", organizationId: "o1" }],
       [{ id: "p1", organizationId: "o1" }],
       [{ id: "p1", organizationId: "o1" }],
-      [], [], [], [], [], [], [],
+      [], [], [], [], [], [], [], [],
       [],
     ];
     Object.defineProperty(globalThis, "__nextResult__", { value: undefined, configurable: true });
@@ -384,8 +384,8 @@ describe("DatabaseStorage clients & projects", () => {
     }
 
     const deletes = callLog.filter((c) => c.kind === "delete");
-    // 6 child-row deletes + 1 project delete (via deleteProject) + 1 client delete = 8
-    expect(deletes.length).toBe(8);
+    // 7 child-row deletes + 1 project delete (via deleteProject) + 1 client delete = 9
+    expect(deletes.length).toBe(9);
   });
 
   it("getProjects, getProject, getProjectsByClient", async () => {
@@ -419,10 +419,10 @@ describe("DatabaseStorage clients & projects", () => {
 
   it("deleteProject deletes child rows and the project itself", async () => {
     const s = await loadStorage();
-    // Sequence: getProject -> 6 child deletes -> delete project
+    // Sequence: getProject -> 7 child deletes -> delete project
     const sequence: unknown[] = [
       [{ id: "p1", organizationId: "o1" }],
-      [], [], [], [], [], [], [],
+      [], [], [], [], [], [], [], [],
     ];
     let step = 0;
     const origSelect = dbStub.select;
@@ -442,7 +442,7 @@ describe("DatabaseStorage clients & projects", () => {
       (dbStub as any).delete = origDelete;
     }
     const deletes = callLog.filter((c) => c.kind === "delete");
-    expect(deletes.length).toBe(7);
+    expect(deletes.length).toBe(8);
   });
 });
 
