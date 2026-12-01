@@ -49,6 +49,12 @@ PostgreSQL; nothing depends on Replit services.
 - **Consultant portfolio** (`/portfolio`): every client inventory on one sortable screen with footprint,
   scope mix, data quality, sign-off, framework readiness and intensity benchmarked against your other
   clients (by industry when three or more share one); exports to CSV. No data crosses organizations
+- **Upgrade prompts**: on each project, the spend-based or estimated entries where better data moves the
+  result most, with the specific data to ask for (kWh, passenger-km, tonne-km, tonnes, supplier emissions)
+  and a one-click data or supplier request
+- **Templates** (project → Reports → Templates): apply a starter setup (office-based firm, manufacturer,
+  logistics) or one saved from your own projects: Scope 3 screening decisions, data requests and reduction
+  ideas. Applying never overwrites what a project already has
 - **Data collection** (`/projects/:id/data-collection`): assign each data item (bills, fuel records, GL
   export) to a person with a due date, from templates or your own; they answer through a link with no
   account, and Headwaters emails reminders 3 days before, on the day, and every 3 days after (up to 6).

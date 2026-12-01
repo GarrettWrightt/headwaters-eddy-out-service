@@ -6,7 +6,7 @@ import { insertClientSchema, insertProjectSchema, insertEmissionEntrySchema, ins
 import { PLAN_TIERS, PLAN_NAMES, PLAN_LIMITS } from "@shared/plan-tiers";
 import { getAssistantReply } from "./assistant";
 import type { EmissionFactor, InsertEmissionEntry } from "@shared/schema";
-import { boundaryDecisionSchema, boundaryReportLines } from "@shared/inventory-boundary";
+import { boundaryDecisionSchema, boundaryReportLines, boundaryTargets } from "@shared/inventory-boundary";
 import { runProjectVerification, verifyEntry } from "@shared/verification";
 import { scoreInventory } from "@shared/data-quality";
 import { compareInventories } from "@shared/yoy";
@@ -16,6 +16,8 @@ import { CAT3_METHOD_PREFIX, planCat3 } from "@shared/cat3";
 import { classifyIndustry, industryLabels, screenCategories, type Industry } from "@shared/scope3-screening";
 import { generateDisclosurePdf } from "./disclosure-pdf";
 import { recommendFactors } from "@shared/factor-recommendation";
+import { upgradePaths } from "@shared/upgrade-paths";
+import { BUILTIN_TEMPLATES, templatePayloadSchema, type TemplatePayload } from "@shared/templates";
 import { reminderDue, reminderSchedule } from "@shared/reminders";
 import { buildMacc, costPerTonne, suggestActions, targetGap } from "@shared/macc";
 import { assessRecalculation, isBaseYearInventory, snapshotOf } from "@shared/recalculation";
@@ -1857,6 +1859,97 @@ export async function registerRoutes(
 
   // Public token endpoints (supplier forms, client share links) share one rate limit.
   const supplierPublicLimit = process.env.NODE_ENV === "test" ? ((_q: Request, _r: Response, n: () => void) => n()) : createRateLimiter(30, 15 * 60 * 1000);
+
+  app.get("/api/projects/:id/upgrades", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const project = await storage.getProject(p(req.params.id), orgId);
+    if (!project) return res.status(403).json({ message: "Access denied" });
+    const [entries, tasks, requests] = await Promise.all([storage.getEmissionEntriesByProject(project.id, orgId), storage.getDataTasks(project.id), storage.getSupplierRequests(project.id)]);
+    res.json(upgradePaths(entries, {
+      openTaskTitles: new Set(tasks.filter(t => t.status !== "cancelled").map(t => t.title)),
+      requestedEntryIds: new Set(requests.filter(r => r.status !== "cancelled" && r.replacesEntryId).map(r => r.replacesEntryId!)),
+    }).slice(0, 8));
+  });
+
+  // ── Inventory templates ─────────────────────────────────────────────────────
+  app.get("/api/templates", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const saved = await storage.getProjectTemplates(orgId);
+    const summarize = (pl: TemplatePayload) => ({ boundary: pl.boundary.length, dataTasks: pl.dataTasks.length, reductionActions: pl.reductionActions.length });
+    res.json([
+      ...saved.sort((a, b) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0)).map(t => ({ id: t.id, name: t.name, description: t.description, builtin: false, counts: summarize(t.payload as unknown as TemplatePayload) })),
+      ...BUILTIN_TEMPLATES.map(t => ({ id: t.id, name: t.name, description: t.description, builtin: true, counts: summarize(t.payload) })),
+    ]);
+  });
+
+  app.post("/api/projects/:id/templates", requireEditor, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const project = await storage.getProject(p(req.params.id), orgId);
+    if (!project) return res.status(403).json({ message: "Access denied" });
+    const parsed = z.object({ name: z.string().trim().min(1).max(120), description: z.string().trim().max(500).optional() }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json(formatZodError(parsed.error));
+    const [tasks, actions] = await Promise.all([storage.getDataTasks(project.id), storage.getReductionActions(project.id)]);
+    const payload: TemplatePayload = {
+      boundary: Object.entries(project.inventoryBoundary ?? {}).map(([target, d]) => ({ target, status: d.status, reason: d.reason })),
+      dataTasks: tasks.filter(t => t.status !== "cancelled").map(t => ({ title: t.title, details: t.details ?? undefined, scopeCategory: t.scopeCategory ?? undefined })),
+      reductionActions: actions.map(a => ({ name: a.name, category: a.category, scope: a.scope, lifetimeYears: a.lifetimeYears, notes: a.notes })),
+      settings: { consolidationApproach: project.consolidationApproach, recalcThresholdPct: project.recalcThresholdPct, planDiscountRatePct: project.planDiscountRatePct },
+    };
+    const created = await storage.createProjectTemplate({ organizationId: orgId, name: parsed.data.name, description: parsed.data.description || null, payload: payload as unknown as Record<string, unknown>, createdBy: (req.user as any)?.id });
+    res.status(201).json({ id: created.id, name: created.name, counts: { boundary: payload.boundary.length, dataTasks: payload.dataTasks.length, reductionActions: payload.reductionActions.length } });
+  });
+
+  app.delete("/api/templates/:id", requireEditor, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    if (!await storage.deleteProjectTemplate(p(req.params.id), orgId)) return res.status(404).json({ message: "Template not found" });
+    res.status(204).send();
+  });
+
+  app.post("/api/projects/:id/apply-template", requireEditor, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const project = await storage.getProject(p(req.params.id), orgId);
+    if (!project) return res.status(403).json({ message: "Access denied" });
+    if (project.lockedAt) return res.status(409).json({ message: LOCKED_MESSAGE });
+    const templateId = String(req.body?.templateId ?? "");
+    const builtin = BUILTIN_TEMPLATES.find(t => t.id === templateId);
+    const saved = builtin ? null : (await storage.getProjectTemplates(orgId)).find(t => t.id === templateId);
+    if (!builtin && !saved) return res.status(404).json({ message: "Template not found" });
+    const parsed = templatePayloadSchema.safeParse(builtin ? builtin.payload : saved!.payload);
+    if (!parsed.success) return res.status(400).json({ message: "This template is damaged and cannot be applied." });
+    const pl = parsed.data;
+    const userId = (req.user as any)?.id;
+    const dueInDays = Math.min(Math.max(Number(req.body?.dueInDays) || 14, 1), 180);
+    const counts = { boundary: 0, dataTasks: 0, reductionActions: 0, settings: 0 };
+
+    const existing = project.inventoryBoundary ?? {};
+    for (const b of pl.boundary) {
+      if (existing[b.target] || !boundaryTargets.some(t => t.key === b.target)) continue;
+      await storage.setBoundaryDecision(project.id, orgId, b.target, { status: b.status, reason: b.reason, updatedAt: new Date().toISOString(), updatedBy: userId }, req.ip);
+      counts.boundary++;
+    }
+    const taskTitles = new Set((await storage.getDataTasks(project.id)).filter(t => t.status !== "cancelled").map(t => t.title));
+    for (const t of pl.dataTasks) {
+      if (taskTitles.has(t.title)) continue;
+      await storage.createDataTask({ organizationId: orgId, projectId: project.id, title: t.title, details: t.details ?? null, scopeCategory: t.scopeCategory ?? null, dueDate: new Date(Date.now() + dueInDays * 86_400_000), token: randomBytes(32).toString("hex"), createdBy: userId });
+      counts.dataTasks++;
+    }
+    const actionNames = new Set((await storage.getReductionActions(project.id)).map(a => a.name.toLowerCase()));
+    for (const a of pl.reductionActions) {
+      if (actionNames.has(a.name.toLowerCase())) continue;
+      await storage.createReductionAction({ projectId: project.id, name: a.name, category: a.category, scope: a.scope, abatementT: 0, lifetimeYears: a.lifetimeYears ?? null, status: "idea", notes: a.notes ?? "From template: size the abatement for this client." });
+      counts.reductionActions++;
+    }
+    const settings: Record<string, unknown> = {};
+    if (!project.consolidationApproach && pl.settings.consolidationApproach) settings.consolidationApproach = pl.settings.consolidationApproach;
+    if (Object.keys(settings).length) { await storage.updateProject(project.id, settings as any, orgId); counts.settings = Object.keys(settings).length; }
+    await storage.createAuditLog({ organizationId: orgId, projectId: project.id, action: "apply_template", entityType: "project", entityId: project.id, userId, newValue: { templateId, counts }, notes: `Applied template "${builtin?.name ?? saved!.name}": ${counts.boundary} boundary decisions, ${counts.dataTasks} data requests, ${counts.reductionActions} reduction actions` });
+    res.json(counts);
+  });
 
   // ── Data collection tasks with automatic reminders ──────────────────────────
   const taskLink = (t: DataTask, req?: Request) => `${req ? getAppUrl(req) : (process.env.APP_URL || "").replace(/\/$/, "")}/respond/${t.token}`;

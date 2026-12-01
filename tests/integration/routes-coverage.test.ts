@@ -2033,3 +2033,48 @@ describe("Action inbox", () => {
     expect((await outsider.agent.get("/api/inbox")).body.items).toHaveLength(0);
   });
 });
+
+describe("Upgrade prompts", () => {
+  it("proposes better data for spend lines and stops once requested", async () => {
+    const state = await bootAsAdmin();
+    const client = await mockStorage.createClient({ name: "Up Co", organizationId: state.orgId } as any);
+    const project = await mockStorage.createProject({ name: "FY2025", reportingPeriodStart: "2025-01-01", reportingPeriodEnd: "2025-12-31", clientId: client.id, organizationId: state.orgId } as any);
+    const steel = await mockStorage.createEmissionEntry({ projectId: project.id, scope: 3, scopeCategory: "cat1_purchased_goods", description: "Acme Steel (spend-based)", activityData: 50000, activityUnit: "USD", totalCo2e: 40000 } as any);
+    await mockStorage.createEmissionEntry({ projectId: project.id, scope: 3, scopeCategory: "cat6_business_travel", description: "Travel - Airfare (spend-based)", activityData: 4000, activityUnit: "USD", totalCo2e: 2700 } as any);
+    const first = await state.agent.get(`/api/projects/${project.id}/upgrades`);
+    expect(first.body.map((u: any) => u.action)).toEqual(["supplier_request", "data_task"]);
+    await state.agent.post(`/api/projects/${project.id}/supplier-requests`).send({ supplierName: "Acme Steel", replacesEntryId: steel.id });
+    await state.agent.post(`/api/projects/${project.id}/data-tasks`).send(first.body[1].task);
+    expect((await state.agent.get(`/api/projects/${project.id}/upgrades`)).body).toHaveLength(0);
+  });
+});
+
+describe("Inventory templates", () => {
+  it("applies a built-in template without overwriting, saves a project as a template and reuses it", async () => {
+    const state = await bootAsAdmin();
+    const client = await mockStorage.createClient({ name: "Tpl Co", organizationId: state.orgId } as any);
+    const mk = (name: string) => mockStorage.createProject({ name, reportingPeriodStart: "2025-01-01", reportingPeriodEnd: "2025-12-31", clientId: client.id, organizationId: state.orgId } as any);
+    const a = await mk("A"), b = await mk("B");
+    await state.agent.patch(`/api/projects/${a.id}/boundary`).send({ target: "category:3:cat6_business_travel", status: "excluded", reason: "Client decision: travel is out of scope this year." });
+
+    const list = await state.agent.get("/api/templates");
+    expect(list.body.map((t: any) => t.id)).toEqual(expect.arrayContaining(["builtin:office", "builtin:manufacturer", "builtin:logistics"]));
+    const applied = await state.agent.post(`/api/projects/${a.id}/apply-template`).send({ templateId: "builtin:office" });
+    expect(applied.status).toBe(200);
+    expect(applied.body.dataTasks).toBe(5);
+    const proj = await mockStorage.getProject(a.id, state.orgId);
+    expect(proj!.inventoryBoundary["category:3:cat6_business_travel"].status).toBe("excluded"); // not overwritten
+    expect(proj!.consolidationApproach).toBe("operational_control");
+    expect((await state.agent.post(`/api/projects/${a.id}/apply-template`).send({ templateId: "builtin:office" })).body).toMatchObject({ dataTasks: 0, reductionActions: 0, boundary: 0 });
+
+    const saved = await state.agent.post(`/api/projects/${a.id}/templates`).send({ name: "Our office setup" });
+    expect(saved.status).toBe(201);
+    const reuse = await state.agent.post(`/api/projects/${b.id}/apply-template`).send({ templateId: saved.body.id });
+    expect(reuse.body.dataTasks).toBe(5);
+    expect((await mockStorage.getProject(b.id, state.orgId))!.inventoryBoundary["category:3:cat6_business_travel"].status).toBe("excluded");
+
+    const outsider = await bootAsAdmin();
+    expect((await outsider.agent.get("/api/templates")).body.some((t: any) => t.id === saved.body.id)).toBe(false);
+    expect((await outsider.agent.delete(`/api/templates/${saved.body.id}`)).status).toBe(404);
+  });
+});

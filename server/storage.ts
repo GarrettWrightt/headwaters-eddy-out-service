@@ -18,6 +18,7 @@ import {
   type ProjectShare, type InsertProjectShare, projectShares,
   type ReductionAction, type InsertReductionAction, reductionActions,
   type DataTask, type InsertDataTask, dataTasks,
+  type ProjectTemplate, type InsertProjectTemplate, projectTemplates,
   type Organization, type InsertOrganization,
   type Invitation, type InsertInvitation,
   type PasswordResetToken,
@@ -124,6 +125,9 @@ export interface IStorage {
   getOpenDataTasksWithEmail(): Promise<DataTask[]>;
   createDataTask(task: InsertDataTask): Promise<DataTask>;
   updateDataTask(id: string, fields: Partial<DataTask>): Promise<DataTask | undefined>;
+  getProjectTemplates(organizationId: string): Promise<ProjectTemplate[]>;
+  createProjectTemplate(t: InsertProjectTemplate): Promise<ProjectTemplate>;
+  deleteProjectTemplate(id: string, organizationId: string): Promise<boolean>;
 
   getTelemetryReading(organizationId: string, sensorId: string): Promise<TelemetryMeterReading | undefined>;
   getTelemetryReadingsByProject(projectId: string, organizationId: string): Promise<TelemetryMeterReading[]>;
@@ -663,6 +667,21 @@ export class DatabaseStorage implements IStorage {
   async updateDataTask(id: string, fields: Partial<DataTask>) {
     const [updated] = await db.update(dataTasks).set(fields).where(eq(dataTasks.id, id)).returning();
     return updated;
+  }
+
+  async getProjectTemplates(organizationId: string) {
+    return db.select().from(projectTemplates).where(eq(projectTemplates.organizationId, organizationId));
+  }
+
+  async createProjectTemplate(t: InsertProjectTemplate) {
+    const [created] = await db.insert(projectTemplates).values(t).returning();
+    return created;
+  }
+
+  async deleteProjectTemplate(id: string, organizationId: string) {
+    const deleted = await db.delete(projectTemplates)
+      .where(and(eq(projectTemplates.id, id), eq(projectTemplates.organizationId, organizationId))).returning({ id: projectTemplates.id });
+    return deleted.length > 0;
   }
 
   async getTelemetryReading(organizationId: string, sensorId: string) {

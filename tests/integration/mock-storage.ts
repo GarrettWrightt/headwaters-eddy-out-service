@@ -6,7 +6,7 @@ import type { IStorage } from "../../server/storage";
 import type {
   User, InsertUser, Client, InsertClient, Project, InsertProject,
   EmissionFactor, InsertEmissionFactor, EmissionEntry, InsertEmissionEntry,
-  AuditLog, InsertAuditLog, Document, InsertDocument, ReductionTarget, InsertReductionTarget, Scope2Instrument, SupplierRequest, ProjectShare, ReductionAction, DataTask,
+  AuditLog, InsertAuditLog, Document, InsertDocument, ReductionTarget, InsertReductionTarget, Scope2Instrument, SupplierRequest, ProjectShare, ReductionAction, DataTask, ProjectTemplate,
   Organization, InsertOrganization, Invitation, InsertInvitation, PasswordResetToken,
   TelemetryMeterReading, InsertTelemetryMeterReading,
 } from "../../shared/schema";
@@ -31,6 +31,7 @@ export function createMockStorage(): IStorage {
   const projectShares = new Map<string, ProjectShare>();
   const reductionActions = new Map<string, ReductionAction>();
   const dataTasks = new Map<string, DataTask>();
+  const projectTemplates = new Map<string, ProjectTemplate>();
   const invitations = new Map<string, Invitation>();
   const passwordResetTokens = new Map<string, PasswordResetToken>();
   const telemetryReadings = new Map<string, TelemetryMeterReading>();
@@ -442,6 +443,19 @@ export function createMockStorage(): IStorage {
       const updated = { ...existing, ...fields };
       dataTasks.set(id, updated);
       return updated;
+    },
+
+    async getProjectTemplates(organizationId) { return [...projectTemplates.values()].filter(t => t.organizationId === organizationId); },
+    async createProjectTemplate(t) {
+      const created = { id: nextId(), createdAt: new Date(), description: null, createdBy: null, ...t } as ProjectTemplate;
+      projectTemplates.set(created.id, created);
+      return created;
+    },
+    async deleteProjectTemplate(id, organizationId) {
+      const t = projectTemplates.get(id);
+      if (!t || t.organizationId !== organizationId) return false;
+      projectTemplates.delete(id);
+      return true;
     },
 
     async getTelemetryReading(organizationId, sensorId) {

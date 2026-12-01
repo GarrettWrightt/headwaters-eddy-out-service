@@ -532,6 +532,19 @@ export const dataTaskResponseSchema = z.object({
 export type DataTask = typeof dataTasks.$inferSelect;
 export type InsertDataTask = typeof dataTasks.$inferInsert;
 
+// Saved inventory setups a consultant reuses across similar clients.
+export const projectTemplates = pgTable("project_templates", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  organizationId: varchar("organization_id").notNull().references(() => organizations.id),
+  name: text("name").notNull(),
+  description: text("description"),
+  payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
+  createdBy: varchar("created_by"),
+  createdAt: timestamp("created_at").defaultNow(),
+}, (t) => [index("project_templates_org_idx").on(t.organizationId)]);
+export type ProjectTemplate = typeof projectTemplates.$inferSelect;
+export type InsertProjectTemplate = typeof projectTemplates.$inferInsert;
+
 export const reductionTargets = pgTable("reduction_targets", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   projectId: varchar("project_id").notNull().references(() => projects.id),
