@@ -190,6 +190,8 @@ export const projects = pgTable("projects", {
   signoffSnapshot: jsonb("signoff_snapshot").$type<InventorySnapshot>(),
   // Change that counts as significant under the recalculation policy, in percent.
   recalcThresholdPct: real("recalc_threshold_pct").notNull().default(5),
+  // Discount rate for annualizing reduction-action capex on the MAC curve, in percent.
+  planDiscountRatePct: real("plan_discount_rate_pct").notNull().default(8),
   inventoryBoundary: jsonb("inventory_boundary").$type<InventoryBoundary>().notNull().default({}),
   createdAt: timestamp("created_at").defaultNow(),
 });
@@ -201,6 +203,7 @@ export const insertProjectSchema = createInsertSchema(projects, {
   employeeCount: z.coerce.number().int().nonnegative().nullable().optional(),
   floorArea: z.coerce.number().nonnegative().nullable().optional(),
   recalcThresholdPct: z.coerce.number().min(0.5).max(50).optional(),
+  planDiscountRatePct: z.coerce.number().min(0).max(30).optional(),
 }).omit({
   id: true, createdAt: true, inventoryBoundary: true,
   // Sign-off fields change only through the sign-off endpoints.
@@ -453,6 +456,41 @@ export const insertProjectShareSchema = z.object({
 });
 export type ProjectShare = typeof projectShares.$inferSelect;
 export type InsertProjectShare = typeof projectShares.$inferInsert;
+
+// Reduction plan: actions with abatement and cost, for the MAC curve and gap-to-target.
+export const reductionActions = pgTable("reduction_actions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  projectId: varchar("project_id").notNull().references(() => projects.id),
+  name: text("name").notNull(),
+  category: text("category").notNull().default("other"),
+  scope: integer("scope").notNull(),
+  abatementT: real("abatement_t").notNull(),
+  capex: real("capex"),
+  annualSavings: real("annual_savings"),
+  lifetimeYears: integer("lifetime_years"),
+  startYear: integer("start_year"),
+  status: text("status").notNull().default("idea"),
+  owner: text("owner"),
+  notes: text("notes"),
+  createdAt: timestamp("created_at").defaultNow(),
+}, (t) => [index("reduction_actions_project_idx").on(t.projectId)]);
+
+const optionalNumber = (schema: z.ZodNumber) => z.union([schema, z.literal(""), z.null()]).optional().transform((v) => (v === "" || v == null ? null : v));
+export const insertReductionActionSchema = z.object({
+  name: z.string().trim().min(1).max(200),
+  category: z.enum(["efficiency", "renewable_electricity", "electrification", "fuel_switch", "refrigerants", "travel", "supply_chain", "waste", "other"]).default("other"),
+  scope: z.coerce.number().int().min(1).max(3),
+  abatementT: z.coerce.number().min(0).max(1e9),
+  capex: optionalNumber(z.coerce.number().min(0).max(1e12)),
+  annualSavings: optionalNumber(z.coerce.number().min(-1e12).max(1e12)),
+  lifetimeYears: optionalNumber(z.coerce.number().int().min(1).max(60)),
+  startYear: optionalNumber(z.coerce.number().int().min(2000).max(2100)),
+  status: z.enum(["idea", "planned", "in_progress", "done"]).default("idea"),
+  owner: z.string().trim().max(120).optional().nullable(),
+  notes: z.string().trim().max(2000).optional().nullable(),
+});
+export type ReductionAction = typeof reductionActions.$inferSelect;
+export type InsertReductionAction = typeof reductionActions.$inferInsert;
 
 export const reductionTargets = pgTable("reduction_targets", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),

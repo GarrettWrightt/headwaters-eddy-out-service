@@ -2,7 +2,7 @@ import type { Express, Request, Response, NextFunction } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { requireAuth, requireEditor, requireAdmin, requireActiveSubscription, getOrgId } from "./middleware";
-import { insertClientSchema, insertProjectSchema, insertEmissionEntrySchema, insertDocumentSchema, insertReductionTargetSchema, insertScope2InstrumentSchema, insertSupplierRequestSchema, type SupplierRequest, insertProjectShareSchema, type ProjectShare, insertUserSchema, updateOrganizationBrandingSchema, createCustomEmissionFactorSchema, CURRENT_TERMS_VERSION } from "@shared/schema";
+import { insertClientSchema, insertProjectSchema, insertEmissionEntrySchema, insertDocumentSchema, insertReductionTargetSchema, insertScope2InstrumentSchema, insertSupplierRequestSchema, type SupplierRequest, insertProjectShareSchema, type ProjectShare, insertReductionActionSchema, insertUserSchema, updateOrganizationBrandingSchema, createCustomEmissionFactorSchema, CURRENT_TERMS_VERSION } from "@shared/schema";
 import { PLAN_TIERS, PLAN_NAMES, PLAN_LIMITS } from "@shared/plan-tiers";
 import { getAssistantReply } from "./assistant";
 import type { EmissionFactor, InsertEmissionEntry } from "@shared/schema";
@@ -10,6 +10,7 @@ import { boundaryDecisionSchema, boundaryReportLines } from "@shared/inventory-b
 import { runProjectVerification, verifyEntry } from "@shared/verification";
 import { scoreInventory } from "@shared/data-quality";
 import { compareInventories } from "@shared/yoy";
+import { buildMacc, costPerTonne, suggestActions, targetGap } from "@shared/macc";
 import { assessRecalculation, isBaseYearInventory, snapshotOf } from "@shared/recalculation";
 import { benchmarkRows, portfolioTotals, type PortfolioRow } from "@shared/portfolio";
 import { allocateSupplierEmissions, supplierResponseSchema } from "@shared/supplier-data";
@@ -1588,6 +1589,87 @@ export async function registerRoutes(
       organizationId: orgId, projectId: project.id, action: "delete_scope2_instrument", entityType: "scope2_instrument",
       entityId: p(req.params.instrumentId), userId: (req.user as any)?.id, notes: "Removed Scope 2 instrument",
     });
+    res.status(204).send();
+  });
+
+  // ── Reduction plan: actions, MAC curve and gap to target ─────────────────────
+  app.get("/api/projects/:id/reduction-plan", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const data = await disclosureData(p(req.params.id), orgId);
+    if (!data) return res.status(403).json({ message: "Access denied" });
+    const { project, summary } = data;
+    const [actions, targets, entries] = await Promise.all([
+      storage.getReductionActions(project.id),
+      storage.getReductionTargetsByProject(project.id),
+      storage.getEmissionEntriesByProject(project.id, orgId),
+    ]);
+    const rate = (project.planDiscountRatePct ?? 8) / 100;
+    const planActions = actions.map(a => ({ ...a, abatementT: a.abatementT, costPerTonne: costPerTonne(a, rate) }));
+    const scopeT: Record<number, number> = { 1: summary.scope1T, 2: summary.scope2.marketT, 3: summary.scope3T };
+    const gaps = targets.map(t => {
+      const inScope = t.scope ? planActions.filter(a => a.scope === t.scope) : planActions;
+      const current = t.scope ? scopeT[t.scope] ?? 0 : summary.totalMarketT;
+      return { targetId: t.id, scope: t.scope, notes: t.notes, ...targetGap({ targetYear: t.targetYear, baselineT: t.baselineEmissions / 1000, reductionPct: t.targetReductionPct }, current, inScope) };
+    });
+    const byCategoryT: Record<string, number> = {};
+    for (const e of entries) {
+      const k = e.scopeCategory ?? "";
+      byCategoryT[k] = (byCategoryT[k] ?? 0) + (e.totalCo2e ?? 0) / 1000;
+    }
+    // Scope 2 suggestions use market-based totals so instruments already bought are not counted twice.
+    if (byCategoryT.purchased_electricity) byCategoryT.purchased_electricity = Math.min(byCategoryT.purchased_electricity, summary.scope2.marketT);
+    const existing = new Set(actions.map(a => a.name.toLowerCase()));
+    const macc = buildMacc(planActions, rate);
+    res.json({
+      discountRatePct: project.planDiscountRatePct ?? 8,
+      currentT: summary.totalMarketT,
+      scopeT,
+      actions: planActions.sort((a, b) => (a.costPerTonne ?? Infinity) - (b.costPerTonne ?? Infinity)),
+      macc: macc.bars,
+      uncostedIds: macc.uncosted.map(a => a.id),
+      totals: {
+        abatementT: planActions.reduce((s, a) => s + a.abatementT, 0),
+        annualNetCost: macc.bars.reduce((s, b) => s + b.annualCost, 0),
+        capex: planActions.reduce((s, a) => s + (a.capex ?? 0), 0),
+      },
+      gaps,
+      suggestions: suggestActions(byCategoryT).filter(s => !existing.has(s.name.toLowerCase())),
+    });
+  });
+
+  app.post("/api/projects/:id/reduction-actions", requireEditor, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const project = await storage.getProject(p(req.params.id), orgId);
+    if (!project) return res.status(403).json({ message: "Access denied" });
+    const parsed = insertReductionActionSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json(formatZodError(parsed.error));
+    const created = await storage.createReductionAction({ ...parsed.data, projectId: project.id });
+    await storage.createAuditLog({ organizationId: orgId, projectId: project.id, action: "create_reduction_action", entityType: "reduction_action", entityId: created.id, userId: (req.user as any)?.id, newValue: created, notes: `Added reduction action: ${created.name}` });
+    res.status(201).json(created);
+  });
+
+  app.patch("/api/projects/:id/reduction-actions/:actionId", requireEditor, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const project = await storage.getProject(p(req.params.id), orgId);
+    if (!project) return res.status(403).json({ message: "Access denied" });
+    const parsed = insertReductionActionSchema.partial().safeParse(req.body);
+    if (!parsed.success) return res.status(400).json(formatZodError(parsed.error));
+    const fields = Object.fromEntries(Object.entries(parsed.data).filter(([k]) => k in (req.body ?? {})));
+    const updated = await storage.updateReductionAction(p(req.params.actionId), project.id, fields);
+    if (!updated) return res.status(404).json({ message: "Action not found" });
+    res.json(updated);
+  });
+
+  app.delete("/api/projects/:id/reduction-actions/:actionId", requireEditor, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const project = await storage.getProject(p(req.params.id), orgId);
+    if (!project) return res.status(403).json({ message: "Access denied" });
+    if (!await storage.deleteReductionAction(p(req.params.actionId), project.id)) return res.status(404).json({ message: "Action not found" });
+    await storage.createAuditLog({ organizationId: orgId, projectId: project.id, action: "delete_reduction_action", entityType: "reduction_action", entityId: p(req.params.actionId), userId: (req.user as any)?.id, notes: "Removed reduction action" });
     res.status(204).send();
   });
 

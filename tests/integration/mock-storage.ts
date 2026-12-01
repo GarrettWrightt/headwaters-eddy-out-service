@@ -6,7 +6,7 @@ import type { IStorage } from "../../server/storage";
 import type {
   User, InsertUser, Client, InsertClient, Project, InsertProject,
   EmissionFactor, InsertEmissionFactor, EmissionEntry, InsertEmissionEntry,
-  AuditLog, InsertAuditLog, Document, InsertDocument, ReductionTarget, InsertReductionTarget, Scope2Instrument, SupplierRequest, ProjectShare,
+  AuditLog, InsertAuditLog, Document, InsertDocument, ReductionTarget, InsertReductionTarget, Scope2Instrument, SupplierRequest, ProjectShare, ReductionAction,
   Organization, InsertOrganization, Invitation, InsertInvitation, PasswordResetToken,
   TelemetryMeterReading, InsertTelemetryMeterReading,
 } from "../../shared/schema";
@@ -29,6 +29,7 @@ export function createMockStorage(): IStorage {
   const scope2Instruments = new Map<string, Scope2Instrument>();
   const supplierRequests = new Map<string, SupplierRequest>();
   const projectShares = new Map<string, ProjectShare>();
+  const reductionActions = new Map<string, ReductionAction>();
   const invitations = new Map<string, Invitation>();
   const passwordResetTokens = new Map<string, PasswordResetToken>();
   const telemetryReadings = new Map<string, TelemetryMeterReading>();
@@ -397,6 +398,26 @@ export function createMockStorage(): IStorage {
       const updated = { ...existing, ...fields };
       projectShares.set(id, updated);
       return updated;
+    },
+
+    async getReductionActions(projectId) { return [...reductionActions.values()].filter(a => a.projectId === projectId); },
+    async createReductionAction(action) {
+      const created = { id: nextId(), createdAt: new Date(), category: "other", capex: null, annualSavings: null, lifetimeYears: null, startYear: null, status: "idea", owner: null, notes: null, ...action } as ReductionAction;
+      reductionActions.set(created.id, created);
+      return created;
+    },
+    async updateReductionAction(id, projectId, fields) {
+      const existing = reductionActions.get(id);
+      if (!existing || existing.projectId !== projectId) return undefined;
+      const updated = { ...existing, ...fields };
+      reductionActions.set(id, updated);
+      return updated;
+    },
+    async deleteReductionAction(id, projectId) {
+      const existing = reductionActions.get(id);
+      if (!existing || existing.projectId !== projectId) return false;
+      reductionActions.delete(id);
+      return true;
     },
 
     async getTelemetryReading(organizationId, sensorId) {

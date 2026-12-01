@@ -195,6 +195,11 @@ export default function ReductionTargets() {
           <p className="text-sm text-muted-foreground mt-1">
             Set emission reduction targets and model "what-if" scenarios
           </p>
+          {selectedProject && (
+            <a href={`/projects/${selectedProject}/reduction-plan`} className="mt-2 inline-block text-sm text-primary underline-offset-2 hover:underline" data-testid="link-reduction-plan">
+              Build a costed reduction plan for this project
+            </a>
+          )}
         </div>
         <Badge variant="outline">Illustrative planning</Badge>
       </div>

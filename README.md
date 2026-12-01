@@ -52,6 +52,9 @@ PostgreSQL; nothing depends on Replit services.
   reopening needs a reason that goes to the audit trail
 - **Data checks**: anomaly and duplicate checks, scope gap analysis, four-stage verification
 - **Targets and scenarios**: SBTi-aligned targets, what-if modeling, reduction ideas
+- **Reduction plan** (`/projects/:id/reduction-plan`): saved actions with abatement, capex, savings and
+  lifetime; cost per tonne with capex annualized at a project discount rate (default 8%); a marginal
+  abatement cost curve; coverage of each target; and starter actions sized from the inventory
 - **Teams**: organizations with `admin` / `editor` / `viewer` roles and email invites
 - **Beta tooling**: allow-listed sign-up, in-app feedback button, demo workspaces in development
 - **Billing**: Stripe subscriptions, switched off during the free beta

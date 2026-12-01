@@ -1848,3 +1848,40 @@ describe("Client share links", () => {
     expect((await outsider.agent.post(`/api/shares/${created.body.id}/revoke`).send({})).status).toBe(404);
   });
 });
+
+describe("Reduction plan", () => {
+  it("builds a cost curve, suggests sized actions and measures the gap to target", async () => {
+    const state = await bootAsAdmin();
+    const client = await mockStorage.createClient({ name: "Plan Co", organizationId: state.orgId } as any);
+    const project = await mockStorage.createProject({ name: "FY2025", reportingPeriodStart: "2025-01-01", reportingPeriodEnd: "2025-12-31", clientId: client.id, organizationId: state.orgId } as any);
+    await mockStorage.createEmissionEntry({ projectId: project.id, scope: 2, scopeCategory: "purchased_electricity", description: "Grid", activityData: 1, activityUnit: "kWh", totalCo2e: 800_000 } as any);
+    await mockStorage.createEmissionEntry({ projectId: project.id, scope: 1, scopeCategory: "mobile_combustion", description: "Fleet", activityData: 1, activityUnit: "L", totalCo2e: 200_000 } as any);
+    await mockStorage.createReductionTarget({ projectId: project.id, targetYear: "2030", baselineYear: "2025", baselineEmissions: 1_000_000, targetReductionPct: 50 } as any);
+
+    const empty = await state.agent.get(`/api/projects/${project.id}/reduction-plan`);
+    expect(empty.status).toBe(200);
+    expect(empty.body.currentT).toBeCloseTo(1000);
+    expect(empty.body.suggestions.map((s: any) => s.category)).toEqual(expect.arrayContaining(["renewable_electricity", "electrification"]));
+    expect(empty.body.gaps[0]).toMatchObject({ requiredT: 500, plannedT: 0 });
+
+    expect((await state.agent.post(`/api/projects/${project.id}/reduction-actions`).send({ name: "", scope: 2, abatementT: 1 })).status).toBe(400);
+    const ppa = await state.agent.post(`/api/projects/${project.id}/reduction-actions`).send({ name: "Buy renewable electricity (PPA, green tariff or RECs)", category: "renewable_electricity", scope: 2, abatementT: 720, capex: 0, annualSavings: -7200, lifetimeYears: 10, status: "planned" });
+    expect(ppa.status).toBe(201);
+    await state.agent.post(`/api/projects/${project.id}/reduction-actions`).send({ name: "LED retrofit", category: "efficiency", scope: 2, abatementT: 60, capex: 20000, annualSavings: 9000, lifetimeYears: 12 });
+    await state.agent.post(`/api/projects/${project.id}/reduction-actions`).send({ name: "Idea without costs", scope: 1, abatementT: 20 });
+
+    const plan = await state.agent.get(`/api/projects/${project.id}/reduction-plan`);
+    expect(plan.body.macc.map((b: any) => b.name)).toEqual(["LED retrofit", "Buy renewable electricity (PPA, green tariff or RECs)"]);
+    expect(plan.body.macc[1].costPerTonne).toBeCloseTo(10);
+    expect(plan.body.uncostedIds).toHaveLength(1);
+    expect(plan.body.gaps[0].plannedT).toBeCloseTo(800);
+    expect(plan.body.gaps[0].gapT).toBeLessThan(0);
+    expect(plan.body.suggestions.some((s: any) => s.category === "renewable_electricity")).toBe(false);
+
+    const patched = await state.agent.patch(`/api/projects/${project.id}/reduction-actions/${ppa.body.id}`).send({ status: "done" });
+    expect(patched.body).toMatchObject({ status: "done", category: "renewable_electricity" });
+    expect((await state.agent.delete(`/api/projects/${project.id}/reduction-actions/${ppa.body.id}`)).status).toBe(204);
+    const outsider = await bootAsAdmin();
+    expect((await outsider.agent.get(`/api/projects/${project.id}/reduction-plan`)).status).toBe(403);
+  });
+});

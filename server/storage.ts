@@ -16,6 +16,7 @@ import {
   type Scope2Instrument, type InsertScope2Instrument, scope2Instruments,
   type SupplierRequest, type InsertSupplierRequest, supplierRequests,
   type ProjectShare, type InsertProjectShare, projectShares,
+  type ReductionAction, type InsertReductionAction, reductionActions,
   type Organization, type InsertOrganization,
   type Invitation, type InsertInvitation,
   type PasswordResetToken,
@@ -112,6 +113,10 @@ export interface IStorage {
   getProjectShareByToken(token: string): Promise<ProjectShare | undefined>;
   createProjectShare(share: InsertProjectShare): Promise<ProjectShare>;
   updateProjectShare(id: string, fields: Partial<ProjectShare>): Promise<ProjectShare | undefined>;
+  getReductionActions(projectId: string): Promise<ReductionAction[]>;
+  createReductionAction(action: InsertReductionAction): Promise<ReductionAction>;
+  updateReductionAction(id: string, projectId: string, fields: Partial<ReductionAction>): Promise<ReductionAction | undefined>;
+  deleteReductionAction(id: string, projectId: string): Promise<boolean>;
 
   getTelemetryReading(organizationId: string, sensorId: string): Promise<TelemetryMeterReading | undefined>;
   getTelemetryReadingsByProject(projectId: string, organizationId: string): Promise<TelemetryMeterReading[]>;
@@ -356,6 +361,7 @@ export class DatabaseStorage implements IStorage {
     await db.delete(scope2Instruments).where(eq(scope2Instruments.projectId, id));
     await db.delete(supplierRequests).where(eq(supplierRequests.projectId, id));
     await db.delete(projectShares).where(eq(projectShares.projectId, id));
+    await db.delete(reductionActions).where(eq(reductionActions.projectId, id));
     await db.delete(projects).where(
       and(eq(projects.id, id), eq(projects.organizationId, organizationId))
     );
@@ -600,6 +606,27 @@ export class DatabaseStorage implements IStorage {
   async updateProjectShare(id: string, fields: Partial<ProjectShare>) {
     const [updated] = await db.update(projectShares).set(fields).where(eq(projectShares.id, id)).returning();
     return updated;
+  }
+
+  async getReductionActions(projectId: string) {
+    return db.select().from(reductionActions).where(eq(reductionActions.projectId, projectId));
+  }
+
+  async createReductionAction(action: InsertReductionAction) {
+    const [created] = await db.insert(reductionActions).values(action).returning();
+    return created;
+  }
+
+  async updateReductionAction(id: string, projectId: string, fields: Partial<ReductionAction>) {
+    const [updated] = await db.update(reductionActions).set(fields)
+      .where(and(eq(reductionActions.id, id), eq(reductionActions.projectId, projectId))).returning();
+    return updated;
+  }
+
+  async deleteReductionAction(id: string, projectId: string) {
+    const deleted = await db.delete(reductionActions)
+      .where(and(eq(reductionActions.id, id), eq(reductionActions.projectId, projectId))).returning({ id: reductionActions.id });
+    return deleted.length > 0;
   }
 
   async getTelemetryReading(organizationId: string, sensorId: string) {
