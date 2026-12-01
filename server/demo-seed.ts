@@ -1,5 +1,6 @@
 import { db } from "./db";
-import { users, clients, projects, emissionEntries, reductionTargets, auditLogs, organizations, type EmissionFactor } from "@shared/schema";
+import { users, clients, projects, emissionEntries, reductionTargets, auditLogs, organizations, complianceObligations, benchmarkSamples, supplierProfiles, type EmissionFactor } from "@shared/schema";
+import { suggestDueDate, regulationById } from "@shared/compliance";
 import { eq } from "drizzle-orm";
 import { libraryFactorsById } from "./seed";
 import { calculateWithEmissionFactor } from "./calculations";
@@ -22,7 +23,7 @@ const LIB = {
   longHaulFlight: "efhub2026.s3-travel.r35+efhub2026.s3-travel.r36+efhub2026.s3-travel.r37#cat6_business_travel",
   landfillMixedMsw: "efhub2026.s3-waste.r139",
   hotelUS: "desnz2026.29_600_4053_13_1",
-  commuteCar: "efhub2026.s3-travel.r2+efhub2026.s3-travel.r3+efhub2026.s3-travel.r4#cat7_employee_commuting",
+  commuteCar: "efhub2026.s3-travel.r2+efhub2026.s3-travel.r3+efhub2026.s3-travel.r4#cat7_commuting",
   refrigerantR410A: "desnz2026.3_201_2156_3_1",
 } as const;
 type LibKey = keyof typeof LIB;
@@ -387,6 +388,27 @@ export async function seedDemoData() {
       { projectId: pacificProject.id, action: "create_project", entityType: "project", entityId: pacificProject.id, newValue: { name: "Fleet & Transport Emissions Report" }, notes: "Project created for Pacific Logistics Ltd." },
     ]);
 
+    // --- Differentiators demo data ---
+    // Compliance deadlines for two clients.
+    await db.insert(complianceObligations).values([
+      { organizationId: demoOrg.id, projectId: alpineProject.id, regulationId: "sb253", reportingYear: 2024, dueDate: suggestDueDate(regulationById("sb253")!, 2024), status: "in_progress" },
+      { organizationId: demoOrg.id, projectId: cascadeProject.id, regulationId: "cdp", reportingYear: 2024, dueDate: suggestDueDate(regulationById("cdp")!, 2024), status: "tracking" },
+      { organizationId: demoOrg.id, projectId: pacificProject.id, regulationId: "secr", reportingYear: 2024, dueDate: suggestDueDate(regulationById("secr")!, 2024), status: "tracking" },
+    ]);
+    // Anonymous benchmark peers so the industry ranking card has a pool for manufacturing and hospitality.
+    const peer = (industry: string, perRevenueM: number, perEmployee: number | null) => ({ projectId: `demo-peer-${industry}-${perRevenueM}`, organizationId: `benchmark-seed`, industry, periodEndYear: 2024, revenueCurrency: "USD", perRevenueM, perEmployee, totalMarketT: perRevenueM * 40, scope1Share: 0.3, scope2Share: 0.4, scope3Share: 0.3 });
+    await db.insert(benchmarkSamples).values([
+      peer("manufacturing", 60, 14), peer("manufacturing", 95, 21), peer("manufacturing", 130, 30), peer("manufacturing", 175, 44), peer("manufacturing", 240, 60),
+      peer("hospitality", 90, 7), peer("hospitality", 130, 10), peer("hospitality", 180, 14), peer("hospitality", 240, 19),
+      peer("transport", 150, 40), peer("transport", 220, 58), peer("transport", 300, 80), peer("transport", 420, 110),
+    ]).onConflictDoNothing();
+    // A supplier already in the network, reusable across clients.
+    await db.insert(supplierProfiles).values({
+      organizationId: demoOrg.id, name: "Rocky Mountain Steel Co.", normalizedName: "rocky mountain steel",
+      reportingYear: 2024, thirdPartyVerified: true,
+      response: { companyName: "Rocky Mountain Steel Co.", reportingYear: 2024, scope1Tco2e: 12000, scope2MarketTco2e: 3000, scope3Tco2e: 8000, revenue: 40000000, revenueCurrency: "USD", methodology: "ghg_protocol", thirdPartyVerified: true },
+    }).onConflictDoNothing();
+
     console.log(`[demo-seed] ✓ Demo account ready — username: demo, password: headwaters2026`);
     console.log(`[demo-seed] ✓ ${allEntries.length} emission entries across 3 clients`);
     console.log(`[demo-seed] ✓ Alpine: ${Math.round(alpineTotal / 1000)} tCO2e | Cascade: ${Math.round(cascadeTotal / 1000)} tCO2e | Pacific: ${Math.round(pacificTotal / 1000)} tCO2e`);
@@ -512,7 +534,7 @@ export async function seedSMBDemoData() {
       },
       {
         projectId: project.id,
-        scope: 3, scopeCategory: "cat7_employee_commuting",
+        scope: 3, scopeCategory: "cat7_commuting",
         description: "Employee commuting — 28 staff across 3 locations (estimated)",
         activityData: 420000, activityUnit: "km",
         ...fromLibrary("commuteCar", 420000, "km"),

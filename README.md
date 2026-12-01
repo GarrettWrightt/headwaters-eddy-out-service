@@ -13,6 +13,17 @@ multi-tenant permissions.
 This repository started as a Replit project. It now runs on any Node host with
 PostgreSQL; nothing depends on Replit services.
 
+## Why it is hard to switch away from
+
+These are the differentiators, explained in-app on the **Why Headwaters** page (overview nav):
+
+- **Supplier emissions network**: a supplier's answer is saved once and reusable on every client who buys from them. The network grows with every answer and a competitor starts from an empty list.
+- **Anonymous industry benchmarking**: each signed-off inventory contributes an anonymized intensity figure (opt-in, no client names); any client is ranked against its industry across every Headwaters user.
+- **Compliance deadline engine** (`/compliance`): track each client's filings (California SB 253/261, EU CSRD/VSME, CDP, UK SECR, IFRS S2) with a due date each and inbox reminders.
+- **Assurance pack**: one-click readiness score, an evidence index CSV (every entry with its factor, source cell, checksum, evidence and sign-off), and an assurance PDF.
+- **Connected feeds**: a per-project ingestion token any system can POST activity rows to.
+- **Verifiable factor library, white-label branding, and the client portal** make the data trustworthy and the brand yours.
+
 ## Features
 
 - **Scope 1, 2 and 3 accounting** in kgCO2e, with location- and market-based Scope 2

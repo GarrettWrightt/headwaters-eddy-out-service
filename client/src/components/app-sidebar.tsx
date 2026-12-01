@@ -2,6 +2,7 @@ import {
   LayoutDashboard,
   Inbox,
   CalendarClock,
+  Sparkles,
   BarChart3,
   Users,
   FolderKanban,
@@ -93,6 +94,7 @@ export function AppSidebar() {
         { title: "Dashboard", url: "/", icon: LayoutDashboard },
         { title: "Inbox", url: "/inbox", icon: Inbox },
         { title: "Compliance", url: "/compliance", icon: CalendarClock },
+        { title: "Why Headwaters", url: "/why", icon: Sparkles },
         {
           title: "My Company",
           url: user?.companyClientId ? `/clients/${user.companyClientId}` : "/clients",
@@ -104,6 +106,7 @@ export function AppSidebar() {
         { title: "Dashboard", url: "/", icon: LayoutDashboard },
         { title: "Inbox", url: "/inbox", icon: Inbox },
         { title: "Compliance", url: "/compliance", icon: CalendarClock },
+        { title: "Why Headwaters", url: "/why", icon: Sparkles },
         { title: "Clients", url: "/clients", icon: Users },
         { title: "Projects", url: "/projects", icon: FolderKanban },
         { title: "Portfolio", url: "/portfolio", icon: BarChart3 },

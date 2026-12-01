@@ -1706,7 +1706,7 @@ describe("Supplier data requests", () => {
     expect(applied.status).toBe(200);
     expect(applied.body.replacedEntryId).toBe(spendEntry.id);
     const entries = await mockStorage.getEmissionEntriesByProject(project.id, state.orgId);
-    expect(entries.map((e: any) => e.description)).toEqual(["Acme Steel Inc (supplier-specific)"]);
+    expect(entries.map((e: any) => e.description)).toEqual(["Acme Steel (supplier-specific)"]);
     expect(entries[0].totalCo2e).toBeCloseTo(50000);
     expect(entries[0].dataQuality).toBe("measured");
 
