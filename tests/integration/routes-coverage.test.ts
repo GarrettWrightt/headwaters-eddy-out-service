@@ -1772,3 +1772,16 @@ describe("Base-year recalculation check", () => {
     expect(logs.some((l: any) => l.action === "signoff_approve" && /Restatement since previous sign-off/.test(l.notes))).toBe(true);
   });
 });
+
+describe("White-label branding settings", () => {
+  it("saves a normalized accent colour and the white-label switch, and rejects bad colours", async () => {
+    const state = await bootAsAdmin();
+    await mockStorage.updateOrganization(state.orgId, { planTier: "mainstream", subscriptionStatus: "active" } as any);
+    expect((await state.agent.patch("/api/organizations/branding").send({ brandColor: "teal" })).status).toBe(400);
+    const ok = await state.agent.patch("/api/organizations/branding").send({ brandColor: "aa3366", whiteLabel: true });
+    expect(ok.status).toBe(200);
+    expect(ok.body).toMatchObject({ brandColor: "#AA3366", whiteLabel: true });
+    expect((await state.agent.get("/api/organizations/branding")).body).toMatchObject({ brandColor: "#AA3366", whiteLabel: true });
+    expect((await state.agent.patch("/api/organizations/branding").send({ brandColor: "" })).body.brandColor).toBeNull();
+  });
+});

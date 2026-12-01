@@ -24,6 +24,8 @@ PostgreSQL; nothing depends on Replit services.
   Headwaters nets spend by account, suggests a Scope 3 category and spend factor with the reason,
   excludes payroll, taxes and financing, and flags utilities to enter as activity data instead
 - **Reports**: GHG inventory report (DOCX), audit document, GHG Protocol audit CSV
+- **White-label reports**: your logo, firm name, preparer and accent colour on the DOCX report, with an
+  option to remove the Headwaters name entirely (Settings, Organization)
 - **Disclosure center** (`/projects/:id/disclosures`): one inventory mapped to California SB 253,
   EFRAG VSME, ESRS E1, IFRS S2 and CDP, with readiness per framework, intensity metrics
   (per revenue, employee and floor area) and CSV export per framework

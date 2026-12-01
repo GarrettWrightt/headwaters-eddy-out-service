@@ -780,7 +780,7 @@ export async function registerRoutes(
       try { await logoStorage.read(orgId, org.logoUrl!); }
       catch (error) { logoWarning = error instanceof Error ? error.message : "Existing logo unavailable. Upload it again."; }
     }
-    res.json({ firmName: org.firmName, reportPreparer: org.reportPreparer, logoUrl: org.logoUrl, name: org.name, logoNeedsMigration, logoWarning });
+    res.json({ firmName: org.firmName, reportPreparer: org.reportPreparer, logoUrl: org.logoUrl, name: org.name, brandColor: org.brandColor, whiteLabel: org.whiteLabel, logoNeedsMigration, logoWarning });
   });
 
   app.patch("/api/organizations/branding", requireAuth, requireAdmin, async (req, res) => {
@@ -800,7 +800,7 @@ export async function registerRoutes(
     try {
       const parsed = updateOrganizationBrandingSchema.parse(req.body);
       const updated = await storage.updateOrganization(orgId, parsed);
-      res.json({ firmName: updated.firmName, reportPreparer: updated.reportPreparer, logoUrl: updated.logoUrl, name: updated.name });
+      res.json({ firmName: updated.firmName, reportPreparer: updated.reportPreparer, logoUrl: updated.logoUrl, name: updated.name, brandColor: updated.brandColor, whiteLabel: updated.whiteLabel });
     } catch (err: any) {
       if (err instanceof z.ZodError) return res.status(400).json({ message: err.errors.map(e => e.message).join(", ") });
       res.status(400).json({ message: err.message });
@@ -2456,10 +2456,11 @@ export async function registerRoutes(
         preparedBy: {
           name: project.preparerName || org?.reportPreparer || org?.firmName || "Sustainability Consultant",
           title: "Sustainability Consultant",
-          organization: org?.firmName || "Headwaters Carbon Accounting",
+          organization: org?.firmName || (org?.whiteLabel ? org?.name : "Headwaters Carbon Accounting"),
           date: new Date().toISOString().split("T")[0],
         },
         logoImage: org?.logoUrl ? await logoStorage.read(orgId, org.logoUrl) : undefined,
+        brand: { accentColor: org?.brandColor, whiteLabel: org?.whiteLabel },
       });
 
       await markReportDoneForUser((req.user as any).id);

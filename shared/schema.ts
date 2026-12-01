@@ -50,6 +50,9 @@ export const organizations = pgTable("organizations", {
   logoUrl: text("logo_url"),
   firmName: text("firm_name"),
   reportPreparer: text("report_preparer"),
+  // White-label: report accent colour (hex) and whether reports omit the Headwaters name.
+  brandColor: text("brand_color"),
+  whiteLabel: boolean("white_label").notNull().default(false),
   createdAt: timestamp("created_at").defaultNow(),
   stripeCustomerId: text("stripe_customer_id"),
   stripeSubscriptionId: text("stripe_subscription_id"),
@@ -65,6 +68,9 @@ export type Organization = typeof organizations.$inferSelect;
 export const updateOrganizationBrandingSchema = z.object({
   firmName: z.string().optional(),
   reportPreparer: z.string().optional(),
+  brandColor: z.string().regex(/^#?[0-9a-fA-F]{6}$/, "Brand colour must be a 6-digit hex value such as #0D9488").nullable().optional()
+    .or(z.literal("")).transform((v) => (v ? (v.startsWith("#") ? v : `#${v}`).toUpperCase() : v === "" ? null : v)),
+  whiteLabel: z.boolean().optional(),
 });
 
 export const users = pgTable("users", {

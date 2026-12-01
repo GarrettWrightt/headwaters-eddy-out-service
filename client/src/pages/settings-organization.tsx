@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Building2, Upload, Trash2, Save } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
@@ -13,6 +14,8 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 interface OrgBranding {
   firmName?: string | null;
   reportPreparer?: string | null;
+  brandColor?: string | null;
+  whiteLabel?: boolean;
   logoUrl?: string | null;
   logoNeedsMigration?: boolean;
   logoWarning?: string;
@@ -25,6 +28,8 @@ export default function SettingsOrganization() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [firmName, setFirmName] = useState("");
   const [reportPreparer, setReportPreparer] = useState("");
+  const [brandColor, setBrandColor] = useState("");
+  const [whiteLabel, setWhiteLabel] = useState(false);
   const [initialized, setInitialized] = useState(false);
   const [failedLogo, setFailedLogo] = useState<string | null>(null);
 
@@ -37,13 +42,15 @@ export default function SettingsOrganization() {
     if (branding && !initialized) {
       setFirmName(branding.firmName || "");
       setReportPreparer(branding.reportPreparer || "");
+      setBrandColor(branding.brandColor || "");
+      setWhiteLabel(!!branding.whiteLabel);
       setInitialized(true);
     }
   }, [branding, initialized]);
 
   const saveBrandingMutation = useMutation({
     mutationFn: async () => {
-      const res = await apiRequest("PATCH", "/api/organizations/branding", { firmName, reportPreparer });
+      const res = await apiRequest("PATCH", "/api/organizations/branding", { firmName, reportPreparer, brandColor, whiteLabel });
       return res.json();
     },
     onSuccess: () => {
@@ -255,6 +262,29 @@ export default function SettingsOrganization() {
             <p className="text-xs text-muted-foreground">
               Default name for the "Prepared by" field on reports (can be overridden per project)
             </p>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="brandColor">Report accent colour</Label>
+            <div className="flex items-center gap-2">
+              <input
+                type="color"
+                aria-label="Pick report accent colour"
+                value={/^#[0-9a-fA-F]{6}$/.test(brandColor) ? brandColor : "#0D9488"}
+                onChange={(e) => setBrandColor(e.target.value.toUpperCase())}
+                disabled={!isAdmin}
+                className="h-9 w-12 cursor-pointer rounded border bg-transparent p-1"
+              />
+              <Input id="brandColor" value={brandColor} onChange={(e) => setBrandColor(e.target.value)} placeholder="#0D9488" className="max-w-[140px] font-mono" disabled={!isAdmin} data-testid="input-brand-color" />
+              {brandColor && isAdmin && <Button variant="ghost" size="sm" onClick={() => setBrandColor("")}>Reset</Button>}
+            </div>
+            <p className="text-xs text-muted-foreground">Used for headings, rules and table headers in the GHG report.</p>
+          </div>
+          <div className="flex items-start justify-between gap-4 rounded-md border p-3">
+            <div>
+              <Label htmlFor="whiteLabel">White-label reports</Label>
+              <p className="text-xs text-muted-foreground">Remove the Headwaters name from report footers and text, so reports carry only your firm's brand.</p>
+            </div>
+            <Switch id="whiteLabel" checked={whiteLabel} onCheckedChange={setWhiteLabel} disabled={!isAdmin} data-testid="switch-white-label" />
           </div>
           {isAdmin && (
             <Button
