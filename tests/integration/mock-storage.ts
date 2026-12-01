@@ -6,7 +6,7 @@ import type { IStorage } from "../../server/storage";
 import type {
   User, InsertUser, Client, InsertClient, Project, InsertProject,
   EmissionFactor, InsertEmissionFactor, EmissionEntry, InsertEmissionEntry,
-  AuditLog, InsertAuditLog, Document, InsertDocument, ReductionTarget, InsertReductionTarget, Scope2Instrument, SupplierRequest, SupplierProfile, ProjectShare, ReductionAction, DataTask, ProjectTemplate,
+  AuditLog, InsertAuditLog, Document, InsertDocument, ReductionTarget, InsertReductionTarget, Scope2Instrument, SupplierRequest, SupplierProfile, ComplianceObligation, ProjectShare, ReductionAction, DataTask, ProjectTemplate,
   Organization, InsertOrganization, Invitation, InsertInvitation, PasswordResetToken,
   TelemetryMeterReading, InsertTelemetryMeterReading,
 } from "../../shared/schema";
@@ -29,6 +29,7 @@ export function createMockStorage(): IStorage {
   const scope2Instruments = new Map<string, Scope2Instrument>();
   const supplierRequests = new Map<string, SupplierRequest>();
   const supplierProfiles = new Map<string, SupplierProfile>();
+  const complianceObligations = new Map<string, ComplianceObligation>();
   const projectShares = new Map<string, ProjectShare>();
   const reductionActions = new Map<string, ReductionAction>();
   const dataTasks = new Map<string, DataTask>();
@@ -462,6 +463,13 @@ export function createMockStorage(): IStorage {
       projectTemplates.delete(id);
       return true;
     },
+
+    async getComplianceObligations(organizationId) { return [...complianceObligations.values()].filter(o => o.organizationId === organizationId); },
+    async getComplianceObligationsByProject(projectId) { return [...complianceObligations.values()].filter(o => o.projectId === projectId); },
+    async getComplianceObligation(id, organizationId) { const o = complianceObligations.get(id); return o && o.organizationId === organizationId ? o : undefined; },
+    async createComplianceObligation(o) { const created = { id: nextId(), createdAt: new Date(), dueDate: null, status: "tracking", filedAt: null, notes: null, createdBy: null, ...o } as ComplianceObligation; complianceObligations.set(created.id, created); return created; },
+    async updateComplianceObligation(id, fields) { const o = complianceObligations.get(id); if (!o) return undefined; const u = { ...o, ...fields }; complianceObligations.set(id, u); return u; },
+    async deleteComplianceObligation(id, organizationId) { const o = complianceObligations.get(id); if (!o || o.organizationId !== organizationId) return false; complianceObligations.delete(id); return true; },
 
     async getSupplierProfiles(organizationId) { return [...supplierProfiles.values()].filter(x => x.organizationId === organizationId); },
     async getSupplierProfile(id, organizationId) { const x = supplierProfiles.get(id); return x && x.organizationId === organizationId ? x : undefined; },

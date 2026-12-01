@@ -2166,3 +2166,36 @@ describe("Supplier network", () => {
     expect((await outsider.agent.post(`/api/projects/${projB.id}/supplier-network/${profileId}/apply`).send({ spend: 1 })).status).toBe(403);
   });
 })
+
+describe("Compliance deadlines", () => {
+  it("tracks a regulation per project, sorts by urgency, and surfaces overdue in the inbox", async () => {
+    const state = await bootAsAdmin();
+    const client = await mockStorage.createClient({ name: "Reg Co", organizationId: state.orgId } as any);
+    const project = await mockStorage.createProject({ name: "FY2025", reportingPeriodStart: "2025-01-01", reportingPeriodEnd: "2025-12-31", clientId: client.id, organizationId: state.orgId } as any);
+
+    expect((await state.agent.get("/api/compliance/regulations")).body.length).toBeGreaterThanOrEqual(6);
+    const added = await state.agent.post(`/api/projects/${project.id}/obligations`).send({ regulationId: "sb253" });
+    expect(added.status).toBe(201);
+    expect(added.body.regulation.shortName).toBe("California SB 253");
+    expect(added.body.dueDate).toBeTruthy();
+    // Duplicate for same year is rejected.
+    expect((await state.agent.post(`/api/projects/${project.id}/obligations`).send({ regulationId: "sb253" })).status).toBe(409);
+    expect((await state.agent.post(`/api/projects/${project.id}/obligations`).send({ regulationId: "nope" })).status).toBe(400);
+
+    // Make it overdue and check the inbox picks it up.
+    await state.agent.patch(`/api/obligations/${added.body.id}`).send({ dueDate: "2020-01-01" });
+    const comp = await state.agent.get("/api/compliance");
+    expect(comp.body.obligations[0].urgency).toBe("overdue");
+    expect(comp.body.counts.overdue).toBe(1);
+    expect((await state.agent.get("/api/inbox")).body.items.some((i: any) => i.kind === "compliance_overdue")).toBe(true);
+
+    // Filed clears it.
+    await state.agent.patch(`/api/obligations/${added.body.id}`).send({ status: "filed" });
+    expect((await state.agent.get("/api/compliance")).body.counts.overdue).toBe(0);
+    expect((await state.agent.get("/api/inbox")).body.items.some((i: any) => i.kind === "compliance_overdue")).toBe(false);
+
+    expect((await state.agent.delete(`/api/obligations/${added.body.id}`)).status).toBe(204);
+    const outsider = await bootAsAdmin();
+    expect((await outsider.agent.get("/api/compliance")).body.obligations).toHaveLength(0);
+  });
+})

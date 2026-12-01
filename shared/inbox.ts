@@ -7,7 +7,8 @@ export type InboxKind =
   | "task_answered" | "task_overdue" | "task_due_soon"
   | "supplier_responded" | "supplier_waiting"
   | "approval_needed" | "recalculation"
-  | "share_expiring" | "not_started";
+  | "share_expiring" | "not_started"
+  | "compliance_overdue" | "compliance_due";
 
 export interface InboxItem {
   id: string;
@@ -35,6 +36,7 @@ export interface InboxInput {
   supplierRequests: Array<{ id: string; projectId: string; supplierName: string; status: string; createdAt: Date | null; respondedAt: Date | null }>;
   shares: Array<{ id: string; projectId: string; label: string | null; expiresAt: Date | null; revokedAt: Date | null }>;
   recalculations: Array<{ projectId: string; message: string; deltaPct: number | null }>;
+  obligations?: Array<{ id: string; projectId: string; regulationShort: string; reportingYear: number; dueDate: Date | null; urgency: string; daysLeft: number | null }>;
 }
 
 export function buildInbox(input: InboxInput): InboxItem[] {
@@ -80,6 +82,11 @@ export function buildInbox(input: InboxInput): InboxItem[] {
     if (s.revokedAt || !s.expiresAt) continue;
     const left = s.expiresAt.getTime() - now;
     if (left > 0 && left <= 7 * DAY) push(s.projectId, { id: `share:${s.id}`, kind: "share_expiring", priority: "low", title: `Client link expires ${fmt(s.expiresAt)}`, detail: `${s.label || "A client link"} stops working in ${Math.ceil(left / DAY)} day(s). Create a new one if the client still needs it.`, href: `/projects/${s.projectId}`, date: s.expiresAt.toISOString() });
+  }
+
+  for (const o of input.obligations ?? []) {
+    if (o.urgency === "overdue") push(o.projectId, { id: `oblig:${o.id}`, kind: "compliance_overdue", priority: "high", title: `Overdue filing: ${o.regulationShort} ${o.reportingYear}`, detail: `Due ${o.dueDate ? fmt(o.dueDate) : "date not set"}${o.daysLeft != null ? `, ${Math.abs(o.daysLeft)} days ago` : ""}. Confirm the date and file, or mark it filed or not applicable.`, href: `/compliance`, date: o.dueDate ? o.dueDate.toISOString() : null });
+    else if (o.urgency === "due_soon") push(o.projectId, { id: `oblig:${o.id}`, kind: "compliance_due", priority: "medium", title: `Filing due soon: ${o.regulationShort} ${o.reportingYear}`, detail: `Due ${o.dueDate ? fmt(o.dueDate) : "date not set"}${o.daysLeft != null ? ` (${o.daysLeft} days)` : ""}.`, href: `/compliance`, date: o.dueDate ? o.dueDate.toISOString() : null });
   }
 
   return items.sort((a, b) => RANK[a.priority] - RANK[b.priority] || (a.date ?? "9").localeCompare(b.date ?? "9"));

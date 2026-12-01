@@ -35,6 +35,7 @@ import DataTasks from "@/pages/data-tasks";
 import Cat3 from "@/pages/cat3";
 import Inbox from "@/pages/inbox";
 import Portal from "@/pages/portal";
+import Compliance from "@/pages/compliance";
 import DataTaskResponse from "@/pages/data-task-response";
 import SharedInventory from "@/pages/shared-inventory";
 import SupplierResponse from "@/pages/supplier-response";
@@ -141,6 +142,7 @@ function AppRoutes() {
       <Route path="/reports" component={Reports} />
       <Route path="/portfolio" component={Portfolio} />
       <Route path="/inbox" component={Inbox} />
+      <Route path="/compliance" component={Compliance} />
       <Route path="/import/accounting" component={ImportAccounting} />
       <Route path="/import" component={ImportData} />
       <Route path="/data-validation" component={DataValidation} />

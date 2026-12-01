@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
-import { AlertCircle, ArrowRight, BellRing, CheckCircle2, Clock, FileCheck2, Inbox as InboxIcon, Link2, RefreshCw, Truck } from "lucide-react";
+import { CalendarClock, AlertCircle, ArrowRight, BellRing, CheckCircle2, Clock, FileCheck2, Inbox as InboxIcon, Link2, RefreshCw, Truck } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,7 @@ import type { InboxItem, InboxKind } from "@shared/inbox";
 const ICON: Record<InboxKind, typeof InboxIcon> = {
   task_answered: CheckCircle2, task_overdue: AlertCircle, task_due_soon: Clock,
   supplier_responded: Truck, supplier_waiting: Truck, approval_needed: FileCheck2,
-  recalculation: RefreshCw, share_expiring: Link2, not_started: BellRing,
+  recalculation: RefreshCw, share_expiring: Link2, not_started: BellRing, compliance_overdue: CalendarClock, compliance_due: CalendarClock,
 };
 const PRIORITY = {
   high: { label: "Do now", className: "border-red-300 text-red-800 bg-red-50 dark:bg-red-950/40 dark:text-red-300 dark:border-red-900" },

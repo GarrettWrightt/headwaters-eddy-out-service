@@ -16,6 +16,7 @@ import {
   type Scope2Instrument, type InsertScope2Instrument, scope2Instruments,
   type SupplierRequest, type InsertSupplierRequest, supplierRequests,
   type SupplierProfile, type InsertSupplierProfile, supplierProfiles,
+  type ComplianceObligation, type InsertComplianceObligation, complianceObligations,
   type ProjectShare, type InsertProjectShare, projectShares,
   type ReductionAction, type InsertReductionAction, reductionActions,
   type DataTask, type InsertDataTask, dataTasks,
@@ -117,6 +118,12 @@ export interface IStorage {
   getSupplierProfileByName(organizationId: string, normalizedName: string): Promise<SupplierProfile | undefined>;
   upsertSupplierProfile(profile: InsertSupplierProfile): Promise<SupplierProfile>;
   incrementSupplierProfileApplied(id: string): Promise<void>;
+  getComplianceObligations(organizationId: string): Promise<ComplianceObligation[]>;
+  getComplianceObligationsByProject(projectId: string): Promise<ComplianceObligation[]>;
+  getComplianceObligation(id: string, organizationId: string): Promise<ComplianceObligation | undefined>;
+  createComplianceObligation(o: InsertComplianceObligation): Promise<ComplianceObligation>;
+  updateComplianceObligation(id: string, fields: Partial<ComplianceObligation>): Promise<ComplianceObligation | undefined>;
+  deleteComplianceObligation(id: string, organizationId: string): Promise<boolean>;
   getProjectShares(projectId: string): Promise<ProjectShare[]>;
   getProjectShare(id: string, organizationId: string): Promise<ProjectShare | undefined>;
   getProjectShareByToken(token: string): Promise<ProjectShare | undefined>;
@@ -386,6 +393,7 @@ export class DatabaseStorage implements IStorage {
     await db.delete(projectShares).where(eq(projectShares.projectId, id));
     await db.delete(reductionActions).where(eq(reductionActions.projectId, id));
     await db.delete(dataTasks).where(eq(dataTasks.projectId, id));
+    await db.delete(complianceObligations).where(eq(complianceObligations.projectId, id));
     await db.delete(projects).where(
       and(eq(projects.id, id), eq(projects.organizationId, organizationId))
     );
@@ -693,6 +701,29 @@ export class DatabaseStorage implements IStorage {
   async deleteProjectTemplate(id: string, organizationId: string) {
     const deleted = await db.delete(projectTemplates)
       .where(and(eq(projectTemplates.id, id), eq(projectTemplates.organizationId, organizationId))).returning({ id: projectTemplates.id });
+    return deleted.length > 0;
+  }
+
+  async getComplianceObligations(organizationId: string) {
+    return db.select().from(complianceObligations).where(eq(complianceObligations.organizationId, organizationId));
+  }
+  async getComplianceObligationsByProject(projectId: string) {
+    return db.select().from(complianceObligations).where(eq(complianceObligations.projectId, projectId));
+  }
+  async getComplianceObligation(id: string, organizationId: string) {
+    const [row] = await db.select().from(complianceObligations).where(and(eq(complianceObligations.id, id), eq(complianceObligations.organizationId, organizationId)));
+    return row;
+  }
+  async createComplianceObligation(o: InsertComplianceObligation) {
+    const [row] = await db.insert(complianceObligations).values(o).returning();
+    return row;
+  }
+  async updateComplianceObligation(id: string, fields: Partial<ComplianceObligation>) {
+    const [row] = await db.update(complianceObligations).set(fields).where(eq(complianceObligations.id, id)).returning();
+    return row;
+  }
+  async deleteComplianceObligation(id: string, organizationId: string) {
+    const deleted = await db.delete(complianceObligations).where(and(eq(complianceObligations.id, id), eq(complianceObligations.organizationId, organizationId))).returning({ id: complianceObligations.id });
     return deleted.length > 0;
   }
 

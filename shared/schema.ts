@@ -444,6 +444,23 @@ export const supplierProfiles = pgTable("supplier_profiles", {
 export type SupplierProfile = typeof supplierProfiles.$inferSelect;
 export type InsertSupplierProfile = typeof supplierProfiles.$inferInsert;
 
+// Compliance obligations: a regulation assigned to a project with a confirmed due date.
+export const complianceObligations = pgTable("compliance_obligations", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  organizationId: varchar("organization_id").notNull().references(() => organizations.id),
+  projectId: varchar("project_id").notNull().references(() => projects.id),
+  regulationId: text("regulation_id").notNull(),
+  reportingYear: integer("reporting_year").notNull(),
+  dueDate: timestamp("due_date"),
+  status: text("status").notNull().default("tracking"),
+  filedAt: timestamp("filed_at"),
+  notes: text("notes"),
+  createdBy: varchar("created_by"),
+  createdAt: timestamp("created_at").defaultNow(),
+}, (t) => [index("compliance_obligations_org_idx").on(t.organizationId), index("compliance_obligations_project_idx").on(t.projectId)]);
+export type ComplianceObligation = typeof complianceObligations.$inferSelect;
+export type InsertComplianceObligation = typeof complianceObligations.$inferInsert;
+
 export const insertSupplierRequestSchema = z.object({
   supplierName: z.string().trim().min(1).max(200),
   supplierEmail: z.string().trim().email().max(320).optional().or(z.literal("")).transform((v) => v || undefined),

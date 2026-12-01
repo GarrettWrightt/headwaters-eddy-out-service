@@ -7,6 +7,7 @@ import { PLAN_TIERS, PLAN_NAMES, PLAN_LIMITS } from "@shared/plan-tiers";
 import { getAssistantReply } from "./assistant";
 import type { EmissionFactor, InsertEmissionEntry } from "@shared/schema";
 import { boundaryDecisionSchema, boundaryReportLines, boundaryTargets } from "@shared/inventory-boundary";
+import { REGULATIONS, regulationById, suggestDueDate, obligationUrgency, obligationStatuses } from "@shared/compliance";
 import { runProjectVerification, verifyEntry } from "@shared/verification";
 import { scoreInventory } from "@shared/data-quality";
 import { compareInventories } from "@shared/yoy";
@@ -1452,6 +1453,10 @@ export async function registerRoutes(
     const [projectList, clientList, allEntries, members] = await Promise.all([
       storage.getProjects(orgId), storage.getClients(orgId), storage.getEmissionEntries(orgId), storage.getOrgMembers(orgId),
     ]);
+    const inboxObligations = (await storage.getComplianceObligations(orgId)).map(o => {
+      const u = obligationUrgency(o);
+      return { id: o.id, projectId: o.projectId, regulationShort: regulationById(o.regulationId)?.shortName ?? o.regulationId, reportingYear: o.reportingYear, dueDate: o.dueDate, urgency: u.urgency, daysLeft: u.daysLeft };
+    });
     const clientsById = new Map(clientList.map(c => [c.id, c.name]));
     const counts = new Map<string, number>();
     for (const e of allEntries) counts.set(e.projectId, (counts.get(e.projectId) ?? 0) + 1);
@@ -1472,6 +1477,7 @@ export async function registerRoutes(
       supplierRequests: perProject.flatMap(x => x.supplierRequests),
       shares: perProject.flatMap(x => x.shares),
       recalculations: perProject.flatMap(x => (x.recalc ? [x.recalc] : [])),
+      obligations: inboxObligations,
     });
     res.json({ items, counts: { high: items.filter(i => i.priority === "high").length, total: items.length } });
   });
@@ -2429,6 +2435,89 @@ export async function registerRoutes(
     }
     const updated = await storage.updateSupplierRequest(row.id, { status: "applied", appliedEntryId: entry.id });
     res.json({ request: requestView(updated!, req), entryId: entry.id, replacedEntryId: replaced });
+  });
+
+  // ── Compliance deadlines ────────────────────────────────────────────────────
+  app.get("/api/compliance/regulations", requireAuth, (_req, res) => {
+    res.json(REGULATIONS.map(r => ({ id: r.id, name: r.name, shortName: r.shortName, jurisdiction: r.jurisdiction, authority: r.authority, summary: r.summary, coverage: r.coverage, frequency: r.frequency, url: r.url })));
+  });
+
+  const obligationView = (o: any, projectName?: string, clientName?: string | null) => {
+    const reg = regulationById(o.regulationId);
+    const u = obligationUrgency(o);
+    return { ...o, regulation: reg ? { shortName: reg.shortName, name: reg.name, jurisdiction: reg.jurisdiction, coverage: reg.coverage, url: reg.url } : { shortName: o.regulationId }, urgency: u.urgency, daysLeft: u.daysLeft, projectName, clientName };
+  };
+
+  app.get("/api/compliance", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const [obligations, projectList, clientList] = await Promise.all([storage.getComplianceObligations(orgId), storage.getProjects(orgId), storage.getClients(orgId)]);
+    const projById = new Map(projectList.map(pr => [pr.id, pr]));
+    const clientById = new Map(clientList.map(c => [c.id, c.name]));
+    const rows = obligations.map(o => {
+      const pr = projById.get(o.projectId);
+      return obligationView(o, pr?.name, pr?.clientId ? clientById.get(pr.clientId) ?? null : null);
+    }).sort((a, b) => {
+      const rank = (x: any) => x.urgency === "overdue" ? 0 : x.urgency === "due_soon" ? 1 : x.urgency === "upcoming" ? 2 : 3;
+      return rank(a) - rank(b) || (new Date(a.dueDate ?? "9999").getTime()) - (new Date(b.dueDate ?? "9999").getTime());
+    });
+    res.json({ obligations: rows, counts: { overdue: rows.filter(r => r.urgency === "overdue").length, dueSoon: rows.filter(r => r.urgency === "due_soon").length } });
+  });
+
+  app.get("/api/projects/:id/obligations", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const project = await storage.getProject(p(req.params.id), orgId);
+    if (!project) return res.status(403).json({ message: "Access denied" });
+    const rows = (await storage.getComplianceObligationsByProject(project.id)).map(o => obligationView(o, project.name));
+    res.json(rows);
+  });
+
+  app.post("/api/projects/:id/obligations", requireEditor, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const project = await storage.getProject(p(req.params.id), orgId);
+    if (!project) return res.status(403).json({ message: "Access denied" });
+    const parsed = z.object({
+      regulationId: z.string().refine(id => !!regulationById(id), "Unknown regulation"),
+      reportingYear: z.coerce.number().int().min(2000).max(2100).optional(),
+      dueDate: z.coerce.date().optional().or(z.literal("")).transform(v => (v === "" ? undefined : v)),
+    }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json(formatZodError(parsed.error));
+    const reg = regulationById(parsed.data.regulationId)!;
+    const reportingYear = parsed.data.reportingYear ?? (Number(String(project.reportingPeriodEnd).slice(0, 4)) || new Date().getUTCFullYear());
+    const existing = (await storage.getComplianceObligationsByProject(project.id)).find(o => o.regulationId === reg.id && o.reportingYear === reportingYear);
+    if (existing) return res.status(409).json({ message: `${reg.shortName} is already tracked for ${reportingYear}.` });
+    const dueDate = parsed.data.dueDate ?? suggestDueDate(reg, reportingYear);
+    const created = await storage.createComplianceObligation({ organizationId: orgId, projectId: project.id, regulationId: reg.id, reportingYear, dueDate, createdBy: (req.user as any)?.id });
+    await storage.createAuditLog({ organizationId: orgId, projectId: project.id, action: "add_obligation", entityType: "compliance_obligation", entityId: created.id, userId: (req.user as any)?.id, notes: `Tracking ${reg.shortName} for ${reportingYear}, due ${dueDate.toISOString().slice(0,10)}` });
+    res.status(201).json(obligationView(created, project.name));
+  });
+
+  app.patch("/api/obligations/:id", requireEditor, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const row = await storage.getComplianceObligation(p(req.params.id), orgId);
+    if (!row) return res.status(404).json({ message: "Obligation not found" });
+    const parsed = z.object({
+      status: z.enum(obligationStatuses as unknown as [string, ...string[]]).optional(),
+      dueDate: z.coerce.date().optional().or(z.literal("")).transform(v => (v === "" ? undefined : v)),
+      notes: z.string().max(2000).optional(),
+    }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json(formatZodError(parsed.error));
+    const fields: any = {};
+    if (parsed.data.status !== undefined) { fields.status = parsed.data.status; fields.filedAt = parsed.data.status === "filed" ? new Date() : null; }
+    if (parsed.data.dueDate !== undefined) fields.dueDate = parsed.data.dueDate;
+    if (parsed.data.notes !== undefined) fields.notes = parsed.data.notes;
+    const updated = await storage.updateComplianceObligation(row.id, fields);
+    res.json(obligationView(updated));
+  });
+
+  app.delete("/api/obligations/:id", requireEditor, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    if (!await storage.deleteComplianceObligation(p(req.params.id), orgId)) return res.status(404).json({ message: "Obligation not found" });
+    res.status(204).send();
   });
 
   // ── Supplier network: reuse a supplier's answer across clients ──────────────
