@@ -17,6 +17,7 @@ import {
   type SupplierRequest, type InsertSupplierRequest, supplierRequests,
   type ProjectShare, type InsertProjectShare, projectShares,
   type ReductionAction, type InsertReductionAction, reductionActions,
+  type DataTask, type InsertDataTask, dataTasks,
   type Organization, type InsertOrganization,
   type Invitation, type InsertInvitation,
   type PasswordResetToken,
@@ -117,6 +118,12 @@ export interface IStorage {
   createReductionAction(action: InsertReductionAction): Promise<ReductionAction>;
   updateReductionAction(id: string, projectId: string, fields: Partial<ReductionAction>): Promise<ReductionAction | undefined>;
   deleteReductionAction(id: string, projectId: string): Promise<boolean>;
+  getDataTasks(projectId: string): Promise<DataTask[]>;
+  getDataTask(id: string, organizationId: string): Promise<DataTask | undefined>;
+  getDataTaskByToken(token: string): Promise<DataTask | undefined>;
+  getOpenDataTasksWithEmail(): Promise<DataTask[]>;
+  createDataTask(task: InsertDataTask): Promise<DataTask>;
+  updateDataTask(id: string, fields: Partial<DataTask>): Promise<DataTask | undefined>;
 
   getTelemetryReading(organizationId: string, sensorId: string): Promise<TelemetryMeterReading | undefined>;
   getTelemetryReadingsByProject(projectId: string, organizationId: string): Promise<TelemetryMeterReading[]>;
@@ -362,6 +369,7 @@ export class DatabaseStorage implements IStorage {
     await db.delete(supplierRequests).where(eq(supplierRequests.projectId, id));
     await db.delete(projectShares).where(eq(projectShares.projectId, id));
     await db.delete(reductionActions).where(eq(reductionActions.projectId, id));
+    await db.delete(dataTasks).where(eq(dataTasks.projectId, id));
     await db.delete(projects).where(
       and(eq(projects.id, id), eq(projects.organizationId, organizationId))
     );
@@ -627,6 +635,34 @@ export class DatabaseStorage implements IStorage {
     const deleted = await db.delete(reductionActions)
       .where(and(eq(reductionActions.id, id), eq(reductionActions.projectId, projectId))).returning({ id: reductionActions.id });
     return deleted.length > 0;
+  }
+
+  async getDataTasks(projectId: string) {
+    return db.select().from(dataTasks).where(eq(dataTasks.projectId, projectId));
+  }
+
+  async getDataTask(id: string, organizationId: string) {
+    const [row] = await db.select().from(dataTasks).where(and(eq(dataTasks.id, id), eq(dataTasks.organizationId, organizationId)));
+    return row;
+  }
+
+  async getDataTaskByToken(token: string) {
+    const [row] = await db.select().from(dataTasks).where(eq(dataTasks.token, token));
+    return row;
+  }
+
+  async getOpenDataTasksWithEmail() {
+    return db.select().from(dataTasks).where(and(eq(dataTasks.status, "open"), sql`${dataTasks.assigneeEmail} IS NOT NULL`));
+  }
+
+  async createDataTask(task: InsertDataTask) {
+    const [created] = await db.insert(dataTasks).values(task).returning();
+    return created;
+  }
+
+  async updateDataTask(id: string, fields: Partial<DataTask>) {
+    const [updated] = await db.update(dataTasks).set(fields).where(eq(dataTasks.id, id)).returning();
+    return updated;
   }
 
   async getTelemetryReading(organizationId: string, sensorId: string) {

@@ -319,3 +319,44 @@ export async function sendSupplierRequestEmail(params: {
     return false;
   }
 }
+
+/** Data collection task: first assignment or a scheduled reminder. */
+export async function sendDataTaskEmail(params: {
+  to: string; kind: "assigned" | "upcoming" | "due" | "overdue" | "nudge"; requester: string; assigneeName?: string | null;
+  title: string; details?: string | null; projectName: string; url: string; dueDate?: Date | null;
+}): Promise<boolean> {
+  const { to, kind, requester, assigneeName, title, details, projectName, url, dueDate } = params;
+  const due = dueDate ? dueDate.toLocaleDateString("en-US", { dateStyle: "long", timeZone: "UTC" }) : null;
+  const lead = {
+    assigned: `${requester} needs the following for the ${projectName} greenhouse gas inventory${due ? `, by ${due}` : ""}.`,
+    upcoming: `A reminder that ${requester} needs this by ${due}.`,
+    due: `This is due today for ${requester}'s ${projectName} inventory.`,
+    overdue: `This was due ${due}. ${requester} still needs it to finish the ${projectName} inventory.`,
+    nudge: `${requester} is still waiting on this for the ${projectName} inventory.`,
+  }[kind];
+  const subject = kind === "assigned" ? `Data request from ${requester}: ${title}` : kind === "overdue" ? `Overdue: ${title}` : `Reminder: ${title}`;
+  const html = `
+    <div style="font-family: sans-serif; max-width: 520px; margin: 0 auto;">
+      <p style="color: #444;">${assigneeName ? `Hi ${escapeHtml(assigneeName)},` : "Hello,"}</p>
+      <p style="color: #444;">${escapeHtml(lead)}</p>
+      <div style="border-left: 3px solid #166534; padding-left: 12px; margin: 16px 0;">
+        <p style="color: #1a1a1a; font-weight: 600; margin: 0;">${escapeHtml(title)}</p>
+        ${details ? `<p style="color: #444; margin: 6px 0 0;">${escapeHtml(details)}</p>` : ""}
+      </div>
+      <a href="${url}" style="display: inline-block; margin: 8px 0 16px; padding: 12px 24px; background: #166534; color: #fff; border-radius: 6px; text-decoration: none; font-weight: 600;">Send the information</a>
+      <p style="color: #888; font-size: 13px;">No account needed. Answering through the link stops these reminders.</p>
+      <p style="color: #aaa; font-size: 12px;">Or copy this URL: ${url}</p>
+    </div>`;
+  const transport = createTransport();
+  if (!transport) {
+    console.log(`[Email] DATA TASK (${kind}) to ${to}: ${url}`);
+    return false;
+  }
+  try {
+    await transport.sendMail({ from: getFromAddress(), to, subject, html });
+    return true;
+  } catch (err) {
+    console.error(`[Email] Failed to send data task ${kind} to ${to}:`, err);
+    return false;
+  }
+}

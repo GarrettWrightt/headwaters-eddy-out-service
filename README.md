@@ -38,6 +38,10 @@ PostgreSQL; nothing depends on Replit services.
 - **Consultant portfolio** (`/portfolio`): every client inventory on one sortable screen with footprint,
   scope mix, data quality, sign-off, framework readiness and intensity benchmarked against your other
   clients (by industry when three or more share one); exports to CSV. No data crosses organizations
+- **Data collection** (`/projects/:id/data-collection`): assign each data item (bills, fuel records, GL
+  export) to a person with a due date, from templates or your own; they answer through a link with no
+  account, and Headwaters emails reminders 3 days before, on the day, and every 3 days after (up to 6).
+  A daily Vercel Cron job (`vercel.json`) calls `/api/cron/reminders`, authorized by `CRON_SECRET`
 - **Supplier data requests** (`/projects/:id/suppliers`): send a supplier a link (by email or copied) to a
   short VSME-aligned form, no account needed; their Scope 1, 2 and revenue figures are allocated by your
   spend share, or they give an allocation directly, and one click replaces the spend-based estimate
@@ -127,6 +131,9 @@ the landing page to open either one (username `demo` or `demo-smb`, password
 matches production more closely.
 
 ## Configuration
+
+Scheduled reminders need `CRON_SECRET` (any long random string). On Vercel, Cron sends it automatically.
+
 
 `.env.example` documents every variable. The ones that matter most:
 

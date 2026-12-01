@@ -350,7 +350,7 @@ describe("DatabaseStorage clients & projects", () => {
       [{ id: "c1", organizationId: "o1" }],
       [{ id: "p1", organizationId: "o1" }],
       [{ id: "p1", organizationId: "o1" }],
-      [], [], [], [], [], [], [], [], [], [],
+      [], [], [], [], [], [], [], [], [], [], [],
       [],
     ];
     Object.defineProperty(globalThis, "__nextResult__", { value: undefined, configurable: true });
@@ -384,8 +384,8 @@ describe("DatabaseStorage clients & projects", () => {
     }
 
     const deletes = callLog.filter((c) => c.kind === "delete");
-    // 9 child-row deletes + 1 project delete (via deleteProject) + 1 client delete = 11
-    expect(deletes.length).toBe(11);
+    // 10 child-row deletes + 1 project delete (via deleteProject) + 1 client delete = 12
+    expect(deletes.length).toBe(12);
   });
 
   it("getProjects, getProject, getProjectsByClient", async () => {
@@ -419,10 +419,10 @@ describe("DatabaseStorage clients & projects", () => {
 
   it("deleteProject deletes child rows and the project itself", async () => {
     const s = await loadStorage();
-    // Sequence: getProject -> 9 child deletes -> delete project
+    // Sequence: getProject -> 10 child deletes -> delete project
     const sequence: unknown[] = [
       [{ id: "p1", organizationId: "o1" }],
-      [], [], [], [], [], [], [], [], [], [],
+      [], [], [], [], [], [], [], [], [], [], [],
     ];
     let step = 0;
     const origSelect = dbStub.select;
@@ -442,7 +442,7 @@ describe("DatabaseStorage clients & projects", () => {
       (dbStub as any).delete = origDelete;
     }
     const deletes = callLog.filter((c) => c.kind === "delete");
-    expect(deletes.length).toBe(10);
+    expect(deletes.length).toBe(11);
   });
 });
 

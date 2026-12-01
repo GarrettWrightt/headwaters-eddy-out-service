@@ -6,7 +6,7 @@ import type { IStorage } from "../../server/storage";
 import type {
   User, InsertUser, Client, InsertClient, Project, InsertProject,
   EmissionFactor, InsertEmissionFactor, EmissionEntry, InsertEmissionEntry,
-  AuditLog, InsertAuditLog, Document, InsertDocument, ReductionTarget, InsertReductionTarget, Scope2Instrument, SupplierRequest, ProjectShare, ReductionAction,
+  AuditLog, InsertAuditLog, Document, InsertDocument, ReductionTarget, InsertReductionTarget, Scope2Instrument, SupplierRequest, ProjectShare, ReductionAction, DataTask,
   Organization, InsertOrganization, Invitation, InsertInvitation, PasswordResetToken,
   TelemetryMeterReading, InsertTelemetryMeterReading,
 } from "../../shared/schema";
@@ -30,6 +30,7 @@ export function createMockStorage(): IStorage {
   const supplierRequests = new Map<string, SupplierRequest>();
   const projectShares = new Map<string, ProjectShare>();
   const reductionActions = new Map<string, ReductionAction>();
+  const dataTasks = new Map<string, DataTask>();
   const invitations = new Map<string, Invitation>();
   const passwordResetTokens = new Map<string, PasswordResetToken>();
   const telemetryReadings = new Map<string, TelemetryMeterReading>();
@@ -418,6 +419,29 @@ export function createMockStorage(): IStorage {
       if (!existing || existing.projectId !== projectId) return false;
       reductionActions.delete(id);
       return true;
+    },
+
+    async getDataTasks(projectId) { return [...dataTasks.values()].filter(t => t.projectId === projectId); },
+    async getDataTask(id, organizationId) {
+      const t = dataTasks.get(id);
+      return t && t.organizationId === organizationId ? t : undefined;
+    },
+    async getDataTaskByToken(token) { return [...dataTasks.values()].find(t => t.token === token); },
+    async getOpenDataTasksWithEmail() { return [...dataTasks.values()].filter(t => t.status === "open" && t.assigneeEmail); },
+    async createDataTask(task) {
+      const created = {
+        id: nextId(), createdAt: new Date(), details: null, scopeCategory: null, assigneeName: null, assigneeEmail: null, dueDate: null,
+        status: "open", response: null, reminderCount: 0, lastRemindedAt: null, createdBy: null, completedAt: null, ...task,
+      } as DataTask;
+      dataTasks.set(created.id, created);
+      return created;
+    },
+    async updateDataTask(id, fields) {
+      const existing = dataTasks.get(id);
+      if (!existing) return undefined;
+      const updated = { ...existing, ...fields };
+      dataTasks.set(id, updated);
+      return updated;
     },
 
     async getTelemetryReading(organizationId, sensorId) {

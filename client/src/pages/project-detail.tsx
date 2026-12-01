@@ -91,6 +91,7 @@ import {
   Truck,
   GitCompareArrows,
   ListChecks,
+  ClipboardList,
   TrendingDown,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
@@ -932,6 +933,11 @@ export default function ProjectDetail() {
               <DropdownMenuItem asChild>
                 <Link href={`/projects/${id}/scope3-screening`} data-testid="link-view-scope3-screening">
                   <ListChecks className="h-4 w-4 mr-2" /> Scope 3 screening
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <Link href={`/projects/${id}/data-collection`} data-testid="link-view-data-collection">
+                  <ClipboardList className="h-4 w-4 mr-2" /> Data collection
                 </Link>
               </DropdownMenuItem>
               <DropdownMenuItem asChild>

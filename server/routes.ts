@@ -2,7 +2,7 @@ import type { Express, Request, Response, NextFunction } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { requireAuth, requireEditor, requireAdmin, requireActiveSubscription, getOrgId } from "./middleware";
-import { insertClientSchema, insertProjectSchema, insertEmissionEntrySchema, insertDocumentSchema, insertReductionTargetSchema, insertScope2InstrumentSchema, insertSupplierRequestSchema, type SupplierRequest, insertProjectShareSchema, type ProjectShare, insertReductionActionSchema, insertUserSchema, updateOrganizationBrandingSchema, createCustomEmissionFactorSchema, CURRENT_TERMS_VERSION } from "@shared/schema";
+import { insertClientSchema, insertProjectSchema, insertEmissionEntrySchema, insertDocumentSchema, insertReductionTargetSchema, insertScope2InstrumentSchema, insertSupplierRequestSchema, type SupplierRequest, insertProjectShareSchema, type ProjectShare, insertReductionActionSchema, insertDataTaskSchema, dataTaskResponseSchema, type DataTask, insertUserSchema, updateOrganizationBrandingSchema, createCustomEmissionFactorSchema, CURRENT_TERMS_VERSION } from "@shared/schema";
 import { PLAN_TIERS, PLAN_NAMES, PLAN_LIMITS } from "@shared/plan-tiers";
 import { getAssistantReply } from "./assistant";
 import type { EmissionFactor, InsertEmissionEntry } from "@shared/schema";
@@ -11,6 +11,7 @@ import { runProjectVerification, verifyEntry } from "@shared/verification";
 import { scoreInventory } from "@shared/data-quality";
 import { compareInventories } from "@shared/yoy";
 import { classifyIndustry, industryLabels, screenCategories, type Industry } from "@shared/scope3-screening";
+import { reminderDue, reminderSchedule } from "@shared/reminders";
 import { buildMacc, costPerTonne, suggestActions, targetGap } from "@shared/macc";
 import { assessRecalculation, isBaseYearInventory, snapshotOf } from "@shared/recalculation";
 import { benchmarkRows, portfolioTotals, type PortfolioRow } from "@shared/portfolio";
@@ -38,8 +39,8 @@ import { parsePDF } from "./pdf-parse-compat";
 import { analyzePDFBuffer, analyzePDFText } from "./pdf-analyzer";
 import { isAiConfigured } from "./ai-client";
 import { bestFactorForLocation, describeLocation, legacyMatchType, normalizeProjectLocation, type ProjectLocation } from "@shared/locations";
-import { randomBytes } from "crypto";
-import { sendVerificationEmail, sendPasswordResetEmail, sendVerificationStatusEmail, sendReportGeneratedEmail, sendInvitationEmail, sendSupplierRequestEmail } from "./email";
+import { randomBytes, timingSafeEqual } from "crypto";
+import { sendVerificationEmail, sendPasswordResetEmail, sendVerificationStatusEmail, sendReportGeneratedEmail, sendInvitationEmail, sendSupplierRequestEmail, sendDataTaskEmail } from "./email";
 import { getUncachableStripeClient, getStripePublishableKey } from "./stripeClient";
 import { db } from "./db";
 import { sql } from "drizzle-orm";
@@ -1696,6 +1697,118 @@ export async function registerRoutes(
 
   // Public token endpoints (supplier forms, client share links) share one rate limit.
   const supplierPublicLimit = process.env.NODE_ENV === "test" ? ((_q: Request, _r: Response, n: () => void) => n()) : createRateLimiter(30, 15 * 60 * 1000);
+
+  // ── Data collection tasks with automatic reminders ──────────────────────────
+  const taskLink = (t: DataTask, req?: Request) => `${req ? getAppUrl(req) : (process.env.APP_URL || "").replace(/\/$/, "")}/respond/${t.token}`;
+  const taskView = (t: DataTask, req: Request) => {
+    const last = t.lastRemindedAt?.getTime() ?? t.createdAt?.getTime() ?? 0;
+    const next = t.status === "open" && t.assigneeEmail ? reminderSchedule(t).find(x => x > last) ?? null : null;
+    return { ...t, link: taskLink(t, req), nextReminderAt: next ? new Date(next).toISOString() : null, overdue: t.status === "open" && !!t.dueDate && t.dueDate.getTime() < Date.now() };
+  };
+  async function sendTaskEmail(t: DataTask, kind: Parameters<typeof sendDataTaskEmail>[0]["kind"], url: string) {
+    if (!t.assigneeEmail) return false;
+    const [org, project] = await Promise.all([storage.getOrganization(t.organizationId), storage.getProject(t.projectId, t.organizationId)]);
+    return sendDataTaskEmail({
+      to: t.assigneeEmail, kind, requester: org?.firmName || org?.name || "Your sustainability team", assigneeName: t.assigneeName,
+      title: t.title, details: t.details, projectName: project?.name ?? "carbon", url, dueDate: t.dueDate,
+    });
+  }
+
+  app.get("/api/projects/:id/data-tasks", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const project = await storage.getProject(p(req.params.id), orgId);
+    if (!project) return res.status(403).json({ message: "Access denied" });
+    const order: Record<string, number> = { submitted: 0, open: 1, done: 2, cancelled: 3 };
+    const rows = (await storage.getDataTasks(project.id)).sort((a, b) =>
+      (order[a.status] ?? 9) - (order[b.status] ?? 9) || (a.dueDate?.getTime() ?? Infinity) - (b.dueDate?.getTime() ?? Infinity));
+    res.json(rows.map(t => taskView(t, req)));
+  });
+
+  app.post("/api/projects/:id/data-tasks", requireEditor, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const project = await storage.getProject(p(req.params.id), orgId);
+    if (!project) return res.status(403).json({ message: "Access denied" });
+    const parsed = insertDataTaskSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json(formatZodError(parsed.error));
+    const created = await storage.createDataTask({ ...parsed.data, organizationId: orgId, projectId: project.id, token: randomBytes(32).toString("hex"), createdBy: (req.user as any)?.id });
+    const emailed = await sendTaskEmail(created, "assigned", taskLink(created, req));
+    await storage.createAuditLog({ organizationId: orgId, projectId: project.id, action: "create_data_task", entityType: "data_task", entityId: created.id, userId: (req.user as any)?.id, notes: `Requested "${created.title}"${created.assigneeName ? ` from ${created.assigneeName}` : ""}${emailed ? " by email" : ""}` });
+    res.status(201).json({ ...taskView(created, req), emailed });
+  });
+
+  app.patch("/api/data-tasks/:id", requireEditor, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const task = await storage.getDataTask(p(req.params.id), orgId);
+    if (!task) return res.status(404).json({ message: "Task not found" });
+    const parsed = z.object({ status: z.enum(["open", "done", "cancelled"]) }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json(formatZodError(parsed.error));
+    const updated = await storage.updateDataTask(task.id, { status: parsed.data.status, completedAt: parsed.data.status === "done" ? new Date() : null });
+    await storage.createAuditLog({ organizationId: orgId, projectId: task.projectId, action: "update_data_task", entityType: "data_task", entityId: task.id, userId: (req.user as any)?.id, previousValue: { status: task.status }, newValue: { status: parsed.data.status }, notes: `Data request "${task.title}" marked ${parsed.data.status}` });
+    res.json(taskView(updated!, req));
+  });
+
+  app.post("/api/data-tasks/:id/remind", requireEditor, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const task = await storage.getDataTask(p(req.params.id), orgId);
+    if (!task) return res.status(404).json({ message: "Task not found" });
+    if (task.status !== "open" || !task.assigneeEmail) return res.status(400).json({ message: "Only open tasks with an email address can be reminded." });
+    if (task.lastRemindedAt && Date.now() - task.lastRemindedAt.getTime() < 3_600_000) return res.status(429).json({ message: "A reminder went out within the last hour." });
+    const overdue = task.dueDate && task.dueDate.getTime() < Date.now();
+    const sent = await sendTaskEmail(task, overdue ? "overdue" : "nudge", taskLink(task, req));
+    if (!sent) return res.status(503).json({ message: "Email delivery is not configured or failed." });
+    const updated = await storage.updateDataTask(task.id, { reminderCount: task.reminderCount + 1, lastRemindedAt: new Date() });
+    res.json(taskView(updated!, req));
+  });
+
+  app.get("/api/public/data-tasks/:token", supplierPublicLimit, async (req, res) => {
+    const task = await storage.getDataTaskByToken(p(req.params.token));
+    if (!task || task.status === "cancelled") return res.status(404).json({ message: "This request link is not valid." });
+    const [org, project] = await Promise.all([storage.getOrganization(task.organizationId), storage.getProject(task.projectId, task.organizationId)]);
+    res.setHeader("Cache-Control", "private, no-store");
+    res.json({
+      title: task.title, details: task.details, assigneeName: task.assigneeName, dueDate: task.dueDate, status: task.status,
+      response: task.response, requester: org?.firmName || org?.name || "Your sustainability team", projectName: project?.name ?? null,
+    });
+  });
+
+  app.post("/api/public/data-tasks/:token", supplierPublicLimit, async (req, res) => {
+    const task = await storage.getDataTaskByToken(p(req.params.token));
+    if (!task || task.status === "cancelled") return res.status(404).json({ message: "This request link is not valid." });
+    if (task.status === "done") return res.status(409).json({ message: "This request is already complete. Contact the requester to change it." });
+    const parsed = dataTaskResponseSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json(formatZodError(parsed.error));
+    const response = { ...parsed.data, submittedAt: new Date().toISOString() };
+    await storage.updateDataTask(task.id, { status: "submitted", response });
+    await storage.createAuditLog({ organizationId: task.organizationId, projectId: task.projectId, action: "data_task_response", entityType: "data_task", entityId: task.id, newValue: response, notes: `${parsed.data.name || task.assigneeName || "Assignee"} answered "${task.title}"` });
+    res.json({ status: "submitted" });
+  });
+
+  // Daily reminder sweep. Vercel Cron calls this with "Authorization: Bearer $CRON_SECRET".
+  async function runReminderSweep(now = Date.now()) {
+    let sent = 0, checked = 0;
+    for (const task of await storage.getOpenDataTasksWithEmail()) {
+      checked++;
+      const kind = reminderDue(task, now);
+      if (!kind) continue;
+      if (await sendTaskEmail(task, kind, taskLink(task))) {
+        await storage.updateDataTask(task.id, { reminderCount: task.reminderCount + 1, lastRemindedAt: new Date(now) });
+        sent++;
+      }
+    }
+    return { checked, sent };
+  }
+  app.get("/api/cron/reminders", async (req, res) => {
+    const secret = process.env.CRON_SECRET;
+    if (!secret) return res.status(503).json({ message: "CRON_SECRET is not set." });
+    const given = req.get("authorization") ?? "";
+    const expected = `Bearer ${secret}`;
+    if (given.length !== expected.length || !timingSafeEqual(Buffer.from(given), Buffer.from(expected))) return res.status(401).json({ message: "Unauthorized" });
+    res.json(await runReminderSweep());
+  });
 
   // ── Client share links (read-only summary of one inventory) ─────────────────
   const shareLink = (r: ProjectShare, req: Request) => `${getAppUrl(req)}/share/${r.token}`;

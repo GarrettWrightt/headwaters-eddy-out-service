@@ -37,6 +37,8 @@ vi.mock("../../server/email", () => ({
   sendInvitationEmail: vi.fn().mockResolvedValue(true),
   sendVerificationStatusEmail: vi.fn().mockResolvedValue(undefined),
   sendReportGeneratedEmail: vi.fn().mockResolvedValue(undefined),
+  sendSupplierRequestEmail: vi.fn().mockResolvedValue(true),
+  sendDataTaskEmail: vi.fn().mockResolvedValue(true),
 }));
 
 const analyzePDFBuffer = vi.fn();
@@ -1903,5 +1905,45 @@ describe("Scope 3 screening", () => {
     expect(again.body.industry).toBe("manufacturing");
     expect(again.body.categories.find((c: any) => c.key === "cat11_use_of_sold").decision.status).toBe("not_relevant");
     expect((await state.agent.get(`/api/projects/${project.id}/scope3-screening?industry=nonsense`)).body.industry).toBe("finance");
+  });
+});
+
+describe("Data collection tasks", () => {
+  it("lets an assignee answer through a link and protects the reminder job", async () => {
+    const state = await bootAsAdmin();
+    const client = await mockStorage.createClient({ name: "Task Co", organizationId: state.orgId } as any);
+    const project = await mockStorage.createProject({ name: "FY2025", reportingPeriodStart: "2025-01-01", reportingPeriodEnd: "2025-12-31", clientId: client.id, organizationId: state.orgId } as any);
+    expect((await state.agent.post(`/api/projects/${project.id}/data-tasks`).send({ title: "" })).status).toBe(400);
+    const created = await state.agent.post(`/api/projects/${project.id}/data-tasks`).send({ title: "December gas bill", assigneeName: "Sam", assigneeEmail: "sam@example.com", dueDate: new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10) });
+    expect(created.status).toBe(201);
+    expect(created.body.link).toMatch(/\/respond\/[0-9a-f]{64}$/);
+    expect(created.body.emailed).toBe(true);
+    expect(created.body.nextReminderAt).toBeTruthy();
+
+    const anon = request(state.app);
+    const view = await anon.get(`/api/public/data-tasks/${created.body.token}`);
+    expect(view.body).toMatchObject({ title: "December gas bill", status: "open", projectName: "FY2025" });
+    expect(view.body).not.toHaveProperty("assigneeEmail");
+    expect((await anon.post(`/api/public/data-tasks/${created.body.token}`).send({ note: "" })).status).toBe(400);
+    expect((await anon.post(`/api/public/data-tasks/${created.body.token}`).send({ note: "Attached", value: "1234", unit: "therms", link: "https://drive.example.com/bill.pdf" })).status).toBe(200);
+
+    const list = await state.agent.get(`/api/projects/${project.id}/data-tasks`);
+    expect(list.body[0]).toMatchObject({ status: "submitted", response: { value: 1234, unit: "therms" }, nextReminderAt: null });
+    expect((await state.agent.patch(`/api/data-tasks/${created.body.id}`).send({ status: "done" })).body.status).toBe("done");
+    expect((await anon.post(`/api/public/data-tasks/${created.body.token}`).send({ note: "again" })).status).toBe(409);
+
+    const old = process.env.CRON_SECRET;
+    process.env.CRON_SECRET = "test-cron-secret";
+    try {
+      expect((await anon.get("/api/cron/reminders")).status).toBe(401);
+      expect((await anon.get("/api/cron/reminders").set("Authorization", "Bearer wrong-cron-secret")).status).toBe(401);
+      const ok = await anon.get("/api/cron/reminders").set("Authorization", "Bearer test-cron-secret");
+      expect(ok.status).toBe(200);
+      expect(ok.body).toHaveProperty("checked");
+    } finally {
+      if (old === undefined) delete process.env.CRON_SECRET; else process.env.CRON_SECRET = old;
+    }
+    const outsider = await bootAsAdmin();
+    expect((await outsider.agent.patch(`/api/data-tasks/${created.body.id}`).send({ status: "open" })).status).toBe(404);
   });
 });

@@ -492,6 +492,46 @@ export const insertReductionActionSchema = z.object({
 export type ReductionAction = typeof reductionActions.$inferSelect;
 export type InsertReductionAction = typeof reductionActions.$inferInsert;
 
+// Data collection tasks: a data item assigned to a person (often at the client),
+// who answers through a tokenized link and gets automatic reminders.
+export const dataTasks = pgTable("data_tasks", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  organizationId: varchar("organization_id").notNull().references(() => organizations.id),
+  projectId: varchar("project_id").notNull().references(() => projects.id),
+  title: text("title").notNull(),
+  details: text("details"),
+  scopeCategory: text("scope_category"),
+  assigneeName: text("assignee_name"),
+  assigneeEmail: text("assignee_email"),
+  dueDate: timestamp("due_date"),
+  status: text("status").notNull().default("open"),
+  token: varchar("token", { length: 64 }).notNull().unique(),
+  response: jsonb("response").$type<{ note?: string; value?: number | null; unit?: string; link?: string; name?: string; submittedAt?: string }>(),
+  reminderCount: integer("reminder_count").notNull().default(0),
+  lastRemindedAt: timestamp("last_reminded_at"),
+  createdBy: varchar("created_by"),
+  createdAt: timestamp("created_at").defaultNow(),
+  completedAt: timestamp("completed_at"),
+}, (t) => [index("data_tasks_project_idx").on(t.projectId), index("data_tasks_status_idx").on(t.status)]);
+
+export const insertDataTaskSchema = z.object({
+  title: z.string().trim().min(1).max(200),
+  details: z.string().trim().max(2000).optional(),
+  scopeCategory: z.string().max(64).optional().or(z.literal("")).transform((v) => v || undefined),
+  assigneeName: z.string().trim().max(120).optional(),
+  assigneeEmail: z.string().trim().email().max(320).optional().or(z.literal("")).transform((v) => v || undefined),
+  dueDate: z.coerce.date().optional().or(z.literal("")).transform((v) => (v === "" ? undefined : v)),
+});
+export const dataTaskResponseSchema = z.object({
+  note: z.string().trim().min(1, "Add a short answer or note").max(4000),
+  value: z.union([z.coerce.number().finite(), z.literal(""), z.null()]).optional().transform((v) => (v === "" || v == null ? null : v)),
+  unit: z.string().trim().max(40).optional(),
+  link: z.string().trim().url("Enter a full link starting with https://").max(1000).optional().or(z.literal("")).transform((v) => v || undefined),
+  name: z.string().trim().max(120).optional(),
+});
+export type DataTask = typeof dataTasks.$inferSelect;
+export type InsertDataTask = typeof dataTasks.$inferInsert;
+
 export const reductionTargets = pgTable("reduction_targets", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   projectId: varchar("project_id").notNull().references(() => projects.id),
