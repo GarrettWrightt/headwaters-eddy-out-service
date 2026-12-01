@@ -33,6 +33,7 @@ import ReductionPlan from "@/pages/reduction-plan";
 import Scope3Screening from "@/pages/scope3-screening";
 import DataTasks from "@/pages/data-tasks";
 import Cat3 from "@/pages/cat3";
+import Inbox from "@/pages/inbox";
 import DataTaskResponse from "@/pages/data-task-response";
 import SharedInventory from "@/pages/shared-inventory";
 import SupplierResponse from "@/pages/supplier-response";
@@ -138,6 +139,7 @@ function AppRoutes() {
       <Route path="/audit-trail" component={AuditTrail} />
       <Route path="/reports" component={Reports} />
       <Route path="/portfolio" component={Portfolio} />
+      <Route path="/inbox" component={Inbox} />
       <Route path="/import/accounting" component={ImportAccounting} />
       <Route path="/import" component={ImportData} />
       <Route path="/data-validation" component={DataValidation} />

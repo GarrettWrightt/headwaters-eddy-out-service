@@ -1,5 +1,6 @@
 import {
   LayoutDashboard,
+  Inbox,
   BarChart3,
   Users,
   FolderKanban,
@@ -23,6 +24,7 @@ import {
   ClipboardList,
 } from "lucide-react";
 import { useLocation, Link } from "wouter";
+import { useQuery } from "@tanstack/react-query";
 import {
   Sidebar,
   SidebarContent,
@@ -82,9 +84,13 @@ export function AppSidebar() {
     if (isMobile) setOpenMobile(false);
   };
 
+  // Inbox badge: urgent items when there are any, otherwise everything open.
+  const { data: inbox } = useQuery<{ counts: { high: number; total: number } }>({ queryKey: ["/api/inbox"], refetchInterval: 5 * 60_000, staleTime: 60_000, refetchOnWindowFocus: true, enabled: !!user });
+
   const mainItems = isBusiness
     ? [
         { title: "Dashboard", url: "/", icon: LayoutDashboard },
+        { title: "Inbox", url: "/inbox", icon: Inbox },
         {
           title: "My Company",
           url: user?.companyClientId ? `/clients/${user.companyClientId}` : "/clients",
@@ -94,6 +100,7 @@ export function AppSidebar() {
       ]
     : [
         { title: "Dashboard", url: "/", icon: LayoutDashboard },
+        { title: "Inbox", url: "/inbox", icon: Inbox },
         { title: "Clients", url: "/clients", icon: Users },
         { title: "Projects", url: "/projects", icon: FolderKanban },
         { title: "Portfolio", url: "/portfolio", icon: BarChart3 },
@@ -138,6 +145,11 @@ export function AppSidebar() {
                     >
                       <item.icon className="h-4 w-4 shrink-0" />
                       <span className="text-[13px]">{config.betaMode && item.title === "Billing" ? "Beta access" : item.title}</span>
+                      {item.url === "/inbox" && (inbox?.counts.total ?? 0) > 0 && (
+                        <Badge variant={inbox!.counts.high ? "destructive" : "secondary"} className="ml-auto h-5 min-w-5 justify-center px-1.5 text-[10px]" data-testid="badge-inbox-count">
+                          {inbox!.counts.high || inbox!.counts.total}
+                        </Badge>
+                      )}
                     </Link>
                   </SidebarMenuButton>
                 </SidebarMenuItem>

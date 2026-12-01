@@ -38,6 +38,9 @@ PostgreSQL; nothing depends on Replit services.
 - **Client share links**: a read-only, branded summary of one inventory (totals, scopes, largest sources,
   Scope 3 categories, data quality, readiness, change versus last year) that a client opens without an
   account; links can expire, can be turned off, and count views. Evidence, notes and the audit trail stay private
+- **Action inbox** (`/inbox`): one ranked list across all clients of answers to review, overdue and
+  upcoming data requests, supplier responses, approvals waiting on you, base-year flags, expiring client
+  links and stalled inventories; the sidebar badge counts the urgent ones
 - **Consultant portfolio** (`/portfolio`): every client inventory on one sortable screen with footprint,
   scope mix, data quality, sign-off, framework readiness and intensity benchmarked against your other
   clients (by industry when three or more share one); exports to CSV. No data crosses organizations

@@ -2014,3 +2014,22 @@ describe("Inventory uncertainty", () => {
     expect((await state.agent.post("/api/emission-entries").send({ projectId: project.id, scope: 1, scopeCategory: "stationary_combustion", description: "Bad", activityData: 1, activityUnit: "kWh", customEmissionFactor: 1, uncertaintyPct: -5 })).status).toBe(400);
   });
 });
+
+describe("Action inbox", () => {
+  it("collects answered and overdue requests and supplier responses across projects", async () => {
+    const state = await bootAsAdmin();
+    const client = await mockStorage.createClient({ name: "Inbox Co", organizationId: state.orgId } as any);
+    const mk = (name: string) => mockStorage.createProject({ name, reportingPeriodStart: "2025-01-01", reportingPeriodEnd: "2025-12-31", clientId: client.id, organizationId: state.orgId } as any);
+    const a = await mk("A"), b = await mk("B");
+    await mockStorage.createDataTask({ organizationId: state.orgId, projectId: a.id, title: "Gas bills", token: "t".repeat(64), status: "submitted", response: { note: "here", submittedAt: new Date().toISOString() } } as any);
+    await mockStorage.createDataTask({ organizationId: state.orgId, projectId: b.id, title: "Fuel", token: "u".repeat(64), dueDate: new Date(Date.now() - 3 * 86_400_000) } as any);
+    await mockStorage.createSupplierRequest({ organizationId: state.orgId, projectId: b.id, supplierName: "Acme Steel", token: "v".repeat(64), status: "responded", respondedAt: new Date() } as any);
+    const res = await state.agent.get("/api/inbox");
+    expect(res.status).toBe(200);
+    expect(res.body.items.map((i: any) => i.kind).sort()).toEqual(["supplier_responded", "task_answered", "task_overdue"]);
+    expect(res.body.counts).toMatchObject({ high: 3, total: 3 });
+    expect(res.body.items.every((i: any) => i.clientName === "Inbox Co")).toBe(true);
+    const outsider = await bootAsAdmin();
+    expect((await outsider.agent.get("/api/inbox")).body.items).toHaveLength(0);
+  });
+});

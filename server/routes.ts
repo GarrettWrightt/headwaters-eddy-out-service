@@ -10,6 +10,7 @@ import { boundaryDecisionSchema, boundaryReportLines } from "@shared/inventory-b
 import { runProjectVerification, verifyEntry } from "@shared/verification";
 import { scoreInventory } from "@shared/data-quality";
 import { compareInventories } from "@shared/yoy";
+import { buildInbox } from "@shared/inbox";
 import { combineUncertainty } from "@shared/uncertainty";
 import { CAT3_METHOD_PREFIX, planCat3 } from "@shared/cat3";
 import { classifyIndustry, industryLabels, screenCategories, type Industry } from "@shared/scope3-screening";
@@ -1398,6 +1399,38 @@ export async function registerRoutes(
     const scores = new Map(quality.entries.map(q => [q.entryId, q.score]));
     return combineUncertainty(entries, id => scores.get(id));
   }
+
+  // Action inbox: what needs attention across every inventory in the organization.
+  app.get("/api/inbox", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const user = req.user as any;
+    const [projectList, clientList, allEntries, members] = await Promise.all([
+      storage.getProjects(orgId), storage.getClients(orgId), storage.getEmissionEntries(orgId), storage.getOrgMembers(orgId),
+    ]);
+    const clientsById = new Map(clientList.map(c => [c.id, c.name]));
+    const counts = new Map<string, number>();
+    for (const e of allEntries) counts.set(e.projectId, (counts.get(e.projectId) ?? 0) + 1);
+    const perProject = await Promise.all(projectList.map(async pr => {
+      const [tasks, supplierRequests, shares] = await Promise.all([storage.getDataTasks(pr.id), storage.getSupplierRequests(pr.id), storage.getProjectShares(pr.id)]);
+      let recalc: { projectId: string; message: string; deltaPct: number | null } | null = null;
+      if (pr.signoffSnapshot && !pr.lockedAt) {
+        const data = await disclosureData(pr.id, orgId);
+        const a = data ? assessRecalculation(pr.signoffSnapshot, snapshotOf(data.summary), pr.recalcThresholdPct ?? 5, isBaseYearInventory(pr)) : null;
+        if (a?.status === "significant") recalc = { projectId: pr.id, message: a.message, deltaPct: a.deltaPct };
+      }
+      return { tasks, supplierRequests, shares, recalc };
+    }));
+    const items = buildInbox({
+      now: Date.now(), userId: user?.id, isAdmin: user?.role === "admin", orgMemberCount: members.length,
+      projects: projectList.map(pr => ({ id: pr.id, name: pr.name, clientName: pr.clientId ? clientsById.get(pr.clientId) ?? null : null, createdAt: pr.createdAt, submittedAt: pr.submittedAt, submittedBy: pr.submittedBy, lockedAt: pr.lockedAt, entryCount: counts.get(pr.id) ?? 0 })),
+      tasks: perProject.flatMap(x => x.tasks),
+      supplierRequests: perProject.flatMap(x => x.supplierRequests),
+      shares: perProject.flatMap(x => x.shares),
+      recalculations: perProject.flatMap(x => (x.recalc ? [x.recalc] : [])),
+    });
+    res.json({ items, counts: { high: items.filter(i => i.priority === "high").length, total: items.length } });
+  });
 
   // Consultant portfolio: every inventory in the organization with totals, quality,
   // sign-off and readiness, benchmarked against peers inside this organization only.
