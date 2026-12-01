@@ -2227,3 +2227,32 @@ describe("Assurance pack", () => {
     expect((await outsider.agent.get(`/api/projects/${project.id}/assurance`)).status).toBe(403);
   });
 })
+
+describe("Industry benchmarking", () => {
+  it("contributes a sample at sign-off and ranks against same-industry peers", async () => {
+    const state = await bootAsAdmin();
+    const client = await mockStorage.createClient({ name: "Bench Co", industry: "Manufacturing", organizationId: state.orgId } as any);
+    const mk = async (name: string, revenue: number, kg: number, signoffBy?: string) => {
+      const pr = await mockStorage.createProject({ name, reportingPeriodStart: "2025-01-01", reportingPeriodEnd: "2025-12-31", clientId: client.id, organizationId: state.orgId, revenue } as any);
+      await mockStorage.createEmissionEntry({ projectId: pr.id, scope: 1, scopeCategory: "stationary_combustion", description: "Gas", activityData: 1, activityUnit: "kWh", totalCo2e: kg, dataQuality: "measured" } as any);
+      return pr;
+    };
+    // Build a pool of signed-off manufacturers at different intensities by cloning samples directly.
+    for (const [name, rev, kg] of [["peer1", 1_000_000, 10_000], ["peer2", 1_000_000, 30_000], ["peer3", 1_000_000, 50_000], ["peer4", 1_000_000, 70_000]] as const) {
+      const pr = await mockStorage.createProject({ name, reportingPeriodStart: "2025-01-01", reportingPeriodEnd: "2025-12-31", clientId: client.id, organizationId: state.orgId, revenue: rev } as any);
+      await mockStorage.upsertBenchmarkSample({ projectId: pr.id, organizationId: state.orgId, industry: "manufacturing", perRevenueM: kg / 1000, totalMarketT: kg / 1000, revenueCurrency: "USD" } as any);
+    }
+    const mine = await mk("mine", 1_000_000, 10_000);
+    const bench = await state.agent.get(`/api/projects/${mine.id}/benchmark`);
+    expect(bench.status).toBe(200);
+    expect(bench.body.industry).toBe("manufacturing");
+    const r = bench.body.results.find((x: any) => x.metric === "perRevenueM");
+    expect(r.peers).toBe(5);
+    expect(r.position).toBe("leader");
+    expect(r.value).toBeCloseTo(10, 1);
+
+    // Opting out stops contribution; ranking still readable but flagged.
+    await state.agent.patch("/api/organizations/benchmark-settings").send({ contributeBenchmarks: false });
+    expect((await state.agent.get(`/api/projects/${mine.id}/benchmark`)).body.contributing).toBe(false);
+  });
+})

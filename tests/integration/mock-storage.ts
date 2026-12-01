@@ -6,7 +6,7 @@ import type { IStorage } from "../../server/storage";
 import type {
   User, InsertUser, Client, InsertClient, Project, InsertProject,
   EmissionFactor, InsertEmissionFactor, EmissionEntry, InsertEmissionEntry,
-  AuditLog, InsertAuditLog, Document, InsertDocument, ReductionTarget, InsertReductionTarget, Scope2Instrument, SupplierRequest, SupplierProfile, ComplianceObligation, ProjectShare, ReductionAction, DataTask, ProjectTemplate,
+  AuditLog, InsertAuditLog, Document, InsertDocument, ReductionTarget, InsertReductionTarget, Scope2Instrument, SupplierRequest, SupplierProfile, ComplianceObligation, BenchmarkSample, ProjectShare, ReductionAction, DataTask, ProjectTemplate,
   Organization, InsertOrganization, Invitation, InsertInvitation, PasswordResetToken,
   TelemetryMeterReading, InsertTelemetryMeterReading,
 } from "../../shared/schema";
@@ -30,6 +30,7 @@ export function createMockStorage(): IStorage {
   const supplierRequests = new Map<string, SupplierRequest>();
   const supplierProfiles = new Map<string, SupplierProfile>();
   const complianceObligations = new Map<string, ComplianceObligation>();
+  const benchmarkSamples = new Map<string, BenchmarkSample>();
   const projectShares = new Map<string, ProjectShare>();
   const reductionActions = new Map<string, ReductionAction>();
   const dataTasks = new Map<string, DataTask>();
@@ -463,6 +464,15 @@ export function createMockStorage(): IStorage {
       projectTemplates.delete(id);
       return true;
     },
+
+    async getBenchmarkSamplesByIndustry(industry) { return [...benchmarkSamples.values()].filter(x => x.industry === industry); },
+    async upsertBenchmarkSample(sample) {
+      const existing = [...benchmarkSamples.values()].find(x => x.projectId === sample.projectId);
+      if (existing) { benchmarkSamples.set(existing.id, { ...existing, ...sample, updatedAt: new Date() } as BenchmarkSample); return; }
+      const created = { id: nextId(), createdAt: new Date(), updatedAt: new Date(), periodEndYear: null, revenueCurrency: null, perRevenueM: null, perEmployee: null, scope1Share: null, scope2Share: null, scope3Share: null, ...sample } as BenchmarkSample;
+      benchmarkSamples.set(created.id, created);
+    },
+    async deleteBenchmarkSample(projectId) { for (const [k, v] of benchmarkSamples) if (v.projectId === projectId) benchmarkSamples.delete(k); },
 
     async getComplianceObligations(organizationId) { return [...complianceObligations.values()].filter(o => o.organizationId === organizationId); },
     async getComplianceObligationsByProject(projectId) { return [...complianceObligations.values()].filter(o => o.projectId === projectId); },

@@ -16,6 +16,7 @@ interface OrgBranding {
   reportPreparer?: string | null;
   brandColor?: string | null;
   whiteLabel?: boolean;
+  contributeBenchmarks?: boolean;
   logoUrl?: string | null;
   logoNeedsMigration?: boolean;
   logoWarning?: string;
@@ -30,6 +31,7 @@ export default function SettingsOrganization() {
   const [reportPreparer, setReportPreparer] = useState("");
   const [brandColor, setBrandColor] = useState("");
   const [whiteLabel, setWhiteLabel] = useState(false);
+  const [contributeBenchmarks, setContributeBenchmarks] = useState(true);
   const [initialized, setInitialized] = useState(false);
   const [failedLogo, setFailedLogo] = useState<string | null>(null);
 
@@ -44,6 +46,7 @@ export default function SettingsOrganization() {
       setReportPreparer(branding.reportPreparer || "");
       setBrandColor(branding.brandColor || "");
       setWhiteLabel(!!branding.whiteLabel);
+      setContributeBenchmarks(branding.contributeBenchmarks !== false);
       setInitialized(true);
     }
   }, [branding, initialized]);
@@ -285,6 +288,14 @@ export default function SettingsOrganization() {
               <p className="text-xs text-muted-foreground">Remove the Headwaters name from report footers and text, so reports carry only your firm's brand.</p>
             </div>
             <Switch id="whiteLabel" checked={whiteLabel} onCheckedChange={setWhiteLabel} disabled={!isAdmin} data-testid="switch-white-label" />
+          </div>
+          <div className="flex items-start justify-between gap-4 rounded-md border p-3">
+            <div>
+              <Label htmlFor="benchmarks">Industry benchmarking</Label>
+              <p className="text-xs text-muted-foreground">Contribute anonymized intensity (no client names) so your clients can see where they rank against their industry. Turning this off also hides your own ranking.</p>
+            </div>
+            <Switch id="benchmarks" checked={contributeBenchmarks} disabled={!isAdmin} data-testid="switch-benchmarks"
+              onCheckedChange={async (v) => { setContributeBenchmarks(v); try { await apiRequest("PATCH", "/api/organizations/benchmark-settings", { contributeBenchmarks: v }); queryClient.invalidateQueries({ queryKey: ["/api/organizations/branding"] }); } catch { setContributeBenchmarks(!v); } }} />
           </div>
           {isAdmin && (
             <Button

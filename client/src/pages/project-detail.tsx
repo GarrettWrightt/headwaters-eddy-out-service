@@ -107,6 +107,7 @@ import { ShareDialog } from "@/components/share-dialog";
 import { TemplatesDialog } from "@/components/templates-dialog";
 import { UpgradeCard } from "@/components/upgrade-card";
 import { AssuranceCard } from "@/components/assurance-card";
+import { BenchmarkCard } from "@/components/benchmark-card";
 import { FactorRecommendationPanel } from "@/components/factor-recommendation-panel";
 import { SignoffPanel } from "@/components/signoff-panel";
 import { scopeCategories, dataQualityOptions, verificationStatusOptions } from "@shared/schema";
@@ -1755,6 +1756,7 @@ export default function ProjectDetail() {
 
       <DataQualityCard projectId={project.id} />
       <AssuranceCard projectId={project.id} />
+      <BenchmarkCard projectId={project.id} />
       <UpgradeCard projectId={project.id} locked={!!project.lockedAt} />
       <TelemetryReadingsPanel projectId={id!} />
 

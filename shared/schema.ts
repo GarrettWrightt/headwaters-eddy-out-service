@@ -53,6 +53,8 @@ export const organizations = pgTable("organizations", {
   // White-label: report accent colour (hex) and whether reports omit the Headwaters name.
   brandColor: text("brand_color"),
   whiteLabel: boolean("white_label").notNull().default(false),
+  // Contribute anonymized intensity to the cross-industry benchmark pool.
+  contributeBenchmarks: boolean("contribute_benchmarks").notNull().default(true),
   createdAt: timestamp("created_at").defaultNow(),
   stripeCustomerId: text("stripe_customer_id"),
   stripeSubscriptionId: text("stripe_subscription_id"),
@@ -71,6 +73,7 @@ export const updateOrganizationBrandingSchema = z.object({
   brandColor: z.string().regex(/^#?[0-9a-fA-F]{6}$/, "Brand colour must be a 6-digit hex value such as #0D9488").nullable().optional()
     .or(z.literal("")).transform((v) => (v ? (v.startsWith("#") ? v : `#${v}`).toUpperCase() : v === "" ? null : v)),
   whiteLabel: z.boolean().optional(),
+  contributeBenchmarks: z.boolean().optional(),
 });
 
 export const users = pgTable("users", {
@@ -445,6 +448,27 @@ export type SupplierProfile = typeof supplierProfiles.$inferSelect;
 export type InsertSupplierProfile = typeof supplierProfiles.$inferInsert;
 
 // Compliance obligations: a regulation assigned to a project with a confirmed due date.
+// Anonymous benchmark samples: one per project, refreshed at sign-off. No client
+// name is stored; the pool powers cross-industry percentile ranking.
+export const benchmarkSamples = pgTable("benchmark_samples", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  projectId: varchar("project_id").notNull().unique(),
+  organizationId: varchar("organization_id").notNull(),
+  industry: text("industry").notNull(),
+  periodEndYear: integer("period_end_year"),
+  revenueCurrency: text("revenue_currency"),
+  perRevenueM: real("per_revenue_m"),
+  perEmployee: real("per_employee"),
+  totalMarketT: real("total_market_t").notNull(),
+  scope1Share: real("scope1_share"),
+  scope2Share: real("scope2_share"),
+  scope3Share: real("scope3_share"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+}, (t) => [index("benchmark_samples_industry_idx").on(t.industry)]);
+export type BenchmarkSample = typeof benchmarkSamples.$inferSelect;
+export type InsertBenchmarkSample = typeof benchmarkSamples.$inferInsert;
+
 export const complianceObligations = pgTable("compliance_obligations", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   organizationId: varchar("organization_id").notNull().references(() => organizations.id),

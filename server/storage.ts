@@ -17,6 +17,7 @@ import {
   type SupplierRequest, type InsertSupplierRequest, supplierRequests,
   type SupplierProfile, type InsertSupplierProfile, supplierProfiles,
   type ComplianceObligation, type InsertComplianceObligation, complianceObligations,
+  type BenchmarkSample, type InsertBenchmarkSample, benchmarkSamples,
   type ProjectShare, type InsertProjectShare, projectShares,
   type ReductionAction, type InsertReductionAction, reductionActions,
   type DataTask, type InsertDataTask, dataTasks,
@@ -32,7 +33,7 @@ export interface IStorage {
   createOrganization(org: InsertOrganization): Promise<Organization>;
   updateOrganizationStripe(id: string, data: Partial<Pick<Organization, "stripeCustomerId" | "stripeSubscriptionId" | "planTier" | "subscriptionStatus">>): Promise<Organization>;
   getOrganizationByStripeCustomerId(customerId: string): Promise<Organization | undefined>;
-  updateOrganization(id: string, data: Partial<Pick<Organization, "firmName" | "reportPreparer" | "logoUrl">>): Promise<Organization>;
+  updateOrganization(id: string, data: Partial<Pick<Organization, "firmName" | "reportPreparer" | "logoUrl" | "brandColor" | "whiteLabel" | "contributeBenchmarks">>): Promise<Organization>;
   compareAndSetOrganizationLogo(id: string, previous: string | null, next: string | null): Promise<boolean>;
 
   getUser(id: string): Promise<User | undefined>;
@@ -124,6 +125,9 @@ export interface IStorage {
   createComplianceObligation(o: InsertComplianceObligation): Promise<ComplianceObligation>;
   updateComplianceObligation(id: string, fields: Partial<ComplianceObligation>): Promise<ComplianceObligation | undefined>;
   deleteComplianceObligation(id: string, organizationId: string): Promise<boolean>;
+  getBenchmarkSamplesByIndustry(industry: string): Promise<BenchmarkSample[]>;
+  upsertBenchmarkSample(sample: InsertBenchmarkSample): Promise<void>;
+  deleteBenchmarkSample(projectId: string): Promise<void>;
   getProjectShares(projectId: string): Promise<ProjectShare[]>;
   getProjectShare(id: string, organizationId: string): Promise<ProjectShare | undefined>;
   getProjectShareByToken(token: string): Promise<ProjectShare | undefined>;
@@ -169,7 +173,7 @@ export class DatabaseStorage implements IStorage {
     return created;
   }
 
-  async updateOrganization(id: string, data: Partial<Pick<Organization, "firmName" | "reportPreparer" | "logoUrl">>) {
+  async updateOrganization(id: string, data: Partial<Pick<Organization, "firmName" | "reportPreparer" | "logoUrl" | "brandColor" | "whiteLabel" | "contributeBenchmarks">>) {
     const [updated] = await db.update(organizations).set(data).where(eq(organizations.id, id)).returning();
     return updated;
   }
@@ -394,6 +398,7 @@ export class DatabaseStorage implements IStorage {
     await db.delete(reductionActions).where(eq(reductionActions.projectId, id));
     await db.delete(dataTasks).where(eq(dataTasks.projectId, id));
     await db.delete(complianceObligations).where(eq(complianceObligations.projectId, id));
+    await db.delete(benchmarkSamples).where(eq(benchmarkSamples.projectId, id));
     await db.delete(projects).where(
       and(eq(projects.id, id), eq(projects.organizationId, organizationId))
     );
@@ -702,6 +707,18 @@ export class DatabaseStorage implements IStorage {
     const deleted = await db.delete(projectTemplates)
       .where(and(eq(projectTemplates.id, id), eq(projectTemplates.organizationId, organizationId))).returning({ id: projectTemplates.id });
     return deleted.length > 0;
+  }
+
+  async getBenchmarkSamplesByIndustry(industry: string) {
+    return db.select().from(benchmarkSamples).where(eq(benchmarkSamples.industry, industry));
+  }
+  async upsertBenchmarkSample(sample: InsertBenchmarkSample) {
+    const [existing] = await db.select().from(benchmarkSamples).where(eq(benchmarkSamples.projectId, sample.projectId));
+    if (existing) { await db.update(benchmarkSamples).set({ ...sample, updatedAt: new Date() }).where(eq(benchmarkSamples.projectId, sample.projectId)); return; }
+    await db.insert(benchmarkSamples).values(sample);
+  }
+  async deleteBenchmarkSample(projectId: string) {
+    await db.delete(benchmarkSamples).where(eq(benchmarkSamples.projectId, projectId));
   }
 
   async getComplianceObligations(organizationId: string) {

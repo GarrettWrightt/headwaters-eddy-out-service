@@ -15,6 +15,7 @@ import { buildInbox } from "@shared/inbox";
 import { combineUncertainty } from "@shared/uncertainty";
 import { CAT3_METHOD_PREFIX, planCat3 } from "@shared/cat3";
 import { classifyIndustry, industryLabels, screenCategories, type Industry } from "@shared/scope3-screening";
+import { rankBenchmark } from "@shared/benchmark-ranking";
 import { generateDisclosurePdf } from "./disclosure-pdf";
 import { assessAssurance } from "@shared/assurance";
 import { generateAssurancePack, evidenceCsv, type EvidenceRow } from "./assurance-pack";
@@ -815,7 +816,7 @@ export async function registerRoutes(
       try { await logoStorage.read(orgId, org.logoUrl!); }
       catch (error) { logoWarning = error instanceof Error ? error.message : "Existing logo unavailable. Upload it again."; }
     }
-    res.json({ firmName: org.firmName, reportPreparer: org.reportPreparer, logoUrl: org.logoUrl, name: org.name, brandColor: org.brandColor, whiteLabel: org.whiteLabel, logoNeedsMigration, logoWarning });
+    res.json({ firmName: org.firmName, reportPreparer: org.reportPreparer, logoUrl: org.logoUrl, name: org.name, brandColor: org.brandColor, whiteLabel: org.whiteLabel, contributeBenchmarks: org.contributeBenchmarks, logoNeedsMigration, logoWarning });
   });
 
   app.patch("/api/organizations/branding", requireAuth, requireAdmin, async (req, res) => {
@@ -835,7 +836,7 @@ export async function registerRoutes(
     try {
       const parsed = updateOrganizationBrandingSchema.parse(req.body);
       const updated = await storage.updateOrganization(orgId, parsed);
-      res.json({ firmName: updated.firmName, reportPreparer: updated.reportPreparer, logoUrl: updated.logoUrl, name: updated.name, brandColor: updated.brandColor, whiteLabel: updated.whiteLabel });
+      res.json({ firmName: updated.firmName, reportPreparer: updated.reportPreparer, logoUrl: updated.logoUrl, name: updated.name, brandColor: updated.brandColor, whiteLabel: updated.whiteLabel, contributeBenchmarks: updated.contributeBenchmarks });
     } catch (err: any) {
       if (err instanceof z.ZodError) return res.status(400).json({ message: err.errors.map(e => e.message).join(", ") });
       res.status(400).json({ message: err.message });
@@ -1723,6 +1724,7 @@ export async function registerRoutes(
     const snapshot = snapshotOf(data!.summary);
     const recalculation = assessRecalculation(project.signoffSnapshot, snapshot, project.recalcThresholdPct ?? 5, isBaseYearInventory(project));
     const updated = await storage.updateProjectSignoff(project.id, { lockedAt: new Date(), lockedBy: userId, signoffSnapshot: snapshot });
+    await contributeBenchmarkSample(project, data!, orgId);
     const restated = recalculation.status === "significant" || recalculation.status === "below_threshold";
     await storage.createAuditLog({
       organizationId: orgId, projectId: project.id, action: "signoff_approve", entityType: "project", entityId: project.id, userId,
@@ -2514,6 +2516,64 @@ export async function registerRoutes(
     }
     const updated = await storage.updateSupplierRequest(row.id, { status: "applied", appliedEntryId: entry.id });
     res.json({ request: requestView(updated!, req), entryId: entry.id, replacedEntryId: replaced });
+  });
+
+  // ── Anonymous industry benchmarking ─────────────────────────────────────────
+  async function contributeBenchmarkSample(project: any, data: { summary: any }, orgId: string) {
+    const org = await storage.getOrganization(orgId);
+    if (!org || org.contributeBenchmarks === false) return;
+    const s = data.summary;
+    const total = s.totalMarketT;
+    if (!(total > 0)) return;
+    const client = project.clientId ? await storage.getClient(project.clientId, orgId) : undefined;
+    const industry = classifyIndustry(client?.industry);
+    try {
+      await storage.upsertBenchmarkSample({
+        projectId: project.id, organizationId: orgId, industry,
+        periodEndYear: Number(String(project.reportingPeriodEnd).slice(0, 4)) || null,
+        revenueCurrency: s.intensity.perRevenue ? (project.revenueCurrency || "USD") : null,
+        perRevenueM: s.intensity.perRevenue?.market ?? null,
+        perEmployee: s.intensity.perEmployee?.market ?? null,
+        totalMarketT: total,
+        scope1Share: total ? s.scope1T / total : null,
+        scope2Share: total ? s.scope2.marketT / total : null,
+        scope3Share: total ? s.scope3T / total : null,
+      });
+    } catch { /* best effort; benchmarking never blocks sign-off */ }
+  }
+
+  app.patch("/api/organizations/benchmark-settings", requireAuth, requireAdmin, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const parsed = z.object({ contributeBenchmarks: z.boolean() }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json(formatZodError(parsed.error));
+    const updated = await storage.updateOrganization(orgId, { contributeBenchmarks: parsed.data.contributeBenchmarks });
+    res.json({ contributeBenchmarks: updated.contributeBenchmarks });
+  });
+
+  app.get("/api/projects/:id/benchmark", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const data = await disclosureData(p(req.params.id), orgId);
+    if (!data) return res.status(403).json({ message: "Access denied" });
+    const project = data.project;
+    const client = project.clientId ? await storage.getClient(project.clientId, orgId) : undefined;
+    const industry = classifyIndustry(client?.industry);
+    const self = {
+      perRevenueM: data.summary.intensity.perRevenue?.market ?? null,
+      perEmployee: data.summary.intensity.perEmployee?.market ?? null,
+      revenueCurrency: data.summary.intensity.perRevenue ? (project.revenueCurrency || "USD") : null,
+    };
+    const org = await storage.getOrganization(orgId);
+    if (self.perRevenueM == null && self.perEmployee == null) {
+      return res.json({ industry, industryLabel: industryLabels[industry], results: [], contributing: org?.contributeBenchmarks !== false, reason: "no_intensity" });
+    }
+    // Pool = every other inventory's sample in this industry, plus this project's current values once.
+    const samples = await storage.getBenchmarkSamplesByIndustry(industry);
+    const pool = samples.filter(x => x.projectId !== project.id).map(x => ({ perRevenueM: x.perRevenueM, perEmployee: x.perEmployee, revenueCurrency: x.revenueCurrency }));
+    pool.push(self);
+    const results = rankBenchmark(self, pool);
+    res.json({ industry, industryLabel: industryLabels[industry], results, contributing: org?.contributeBenchmarks !== false });
   });
 
   // ── Compliance deadlines ────────────────────────────────────────────────────
