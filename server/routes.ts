@@ -10,6 +10,7 @@ import { boundaryDecisionSchema, boundaryReportLines } from "@shared/inventory-b
 import { runProjectVerification, verifyEntry } from "@shared/verification";
 import { scoreInventory } from "@shared/data-quality";
 import { compareInventories } from "@shared/yoy";
+import { combineUncertainty } from "@shared/uncertainty";
 import { CAT3_METHOD_PREFIX, planCat3 } from "@shared/cat3";
 import { classifyIndustry, industryLabels, screenCategories, type Industry } from "@shared/scope3-screening";
 import { generateDisclosurePdf } from "./disclosure-pdf";
@@ -154,6 +155,8 @@ const createEmissionEntryBodySchema = z.object({
   dataQuality: z.string().optional(),
   evidenceReference: z.string().optional(),
   notes: z.string().optional(),
+  // ± percent at 95% confidence; blank means "use the default for the data quality".
+  uncertaintyPct: optNumRange(0, 500),
   verificationStatus: z.string().optional(),
   gwpSource: z.string().optional(),
   periodStart: z.string().optional(),
@@ -169,6 +172,7 @@ const patchEmissionEntryBodySchema = z.object({
   customEmissionFactor: optNum,
   customFactorSource: z.string().optional().nullable(),
   verificationStatus: z.string().optional(),
+  uncertaintyPct: z.preprocess((v) => (v === "" ? null : v), z.number().finite().min(0).max(500).nullable().optional()),
 });
 
 // Simple in-memory rate limiter for sensitive auth endpoints
@@ -1372,7 +1376,8 @@ export async function registerRoutes(
       storage.getEmissionFactors(orgId),
     ]);
     const location = { country: project.country, stateProvince: project.stateProvince, gridSubregion: project.gridSubregion };
-    res.json(scoreInventory(entries, location, new Map(factors.map(f => [f.id, f]))));
+    const quality = scoreInventory(entries, location, new Map(factors.map(f => [f.id, f])));
+    res.json({ ...quality, uncertainty: uncertaintyOf(entries, quality) });
   });
 
   // ── Disclosure center: one inventory mapped to SB 253, VSME, ESRS E1, IFRS S2 and CDP ──
@@ -1387,7 +1392,11 @@ export async function registerRoutes(
     const location = { country: project.country, stateProvince: project.stateProvince, gridSubregion: project.gridSubregion };
     const quality = scoreInventory(entries, location, new Map(factors.map(f => [f.id, f])));
     const summary = summarizeInventory(project, entries, instruments, quality, describeLocation(location) || null);
-    return { project, summary, frameworks: buildDisclosures(summary), quality };
+    return { project, summary, frameworks: buildDisclosures(summary), quality, uncertainty: uncertaintyOf(entries, quality) };
+  }
+  function uncertaintyOf(entries: Array<{ id: string; scope: number; totalCo2e: number | null; uncertaintyPct: number | null; description: string }>, quality: { entries: Array<{ entryId: string; score: 1 | 2 | 3 | 4 | 5 }> }) {
+    const scores = new Map(quality.entries.map(q => [q.entryId, q.score]));
+    return combineUncertainty(entries, id => scores.get(id));
   }
 
   // Consultant portfolio: every inventory in the organization with totals, quality,
@@ -1503,6 +1512,7 @@ export async function registerRoutes(
       summary: data.summary, frameworks: selected, inventoryName: data.project.name, clientName: client?.name ?? null,
       quality: data.quality.score != null ? { score: data.quality.score, grade: data.quality.grade } : null,
       boundaryLines: boundaryReportLines(data.project.inventoryBoundary),
+      uncertainty: data.uncertainty.pct != null ? { pct: data.uncertainty.pct, rating: data.uncertainty.rating!, lowT: data.uncertainty.lowT, highT: data.uncertainty.highT } : null,
       signedOffAt: data.project.lockedAt ?? null,
       brand: { name: org?.firmName || org?.name || "Headwaters", color: org?.brandColor, whiteLabel: !!org?.whiteLabel, logo },
     });
@@ -1957,7 +1967,7 @@ export async function registerRoutes(
     const { share } = found;
     const data = await disclosureData(share.projectId, share.organizationId);
     if (!data) return res.status(404).json({ message: "This link is not valid." });
-    const { project, summary, frameworks, quality } = data;
+    const { project, summary, frameworks, quality, uncertainty } = data;
     const [org, client, entries] = await Promise.all([
       storage.getOrganization(share.organizationId),
       project.clientId ? storage.getClient(project.clientId, share.organizationId) : Promise.resolve(undefined),
@@ -1987,6 +1997,7 @@ export async function registerRoutes(
       intensity: summary.intensity,
       quality: quality.score != null ? { score: quality.score, grade: quality.grade } : null,
       verifiedShare: summary.verifiedShare,
+      uncertainty: uncertainty.pct != null ? { pct: uncertainty.pct, rating: uncertainty.rating, lowT: uncertainty.lowT, highT: uncertainty.highT } : null,
       readiness: frameworks.map(f => ({ key: f.key, name: f.name, readiness: f.readiness })),
       yoy,
       brand: { name: org?.firmName || org?.name || "Your consultant", color: org?.brandColor ?? null, whiteLabel: !!org?.whiteLabel, hasLogo: !!org?.logoUrl },
@@ -2226,6 +2237,7 @@ export async function registerRoutes(
         dataQuality: data.dataQuality || "measured",
         evidenceReference: data.evidenceReference || undefined,
         notes: data.notes || undefined,
+        uncertaintyPct: data.uncertaintyPct ?? undefined,
         calculationMethod: calcMethod,
         factorSnapshot: calc.factorSnapshot,
         verificationStatus: data.verificationStatus || "unverified",
@@ -2331,6 +2343,7 @@ export async function registerRoutes(
               dataQuality: data.dataQuality || "measured",
               evidenceReference: data.evidenceReference || undefined,
               notes: data.notes || undefined,
+              uncertaintyPct: data.uncertaintyPct ?? undefined,
               calculationMethod: calcMethod,
               factorSnapshot: calc.factorSnapshot,
               verificationStatus: data.verificationStatus || "unverified",
@@ -2656,6 +2669,7 @@ export async function registerRoutes(
         methodologyReference: methodologyRef || undefined,
         gwpSource: gwpUsed,
         ...verificationUpdate,
+        ...(parsedPatch.data.uncertaintyPct !== undefined ? { uncertaintyPct: parsedPatch.data.uncertaintyPct } : {}),
       };
 
       const updated = await storage.updateEmissionEntry(p(req.params.id), updates);

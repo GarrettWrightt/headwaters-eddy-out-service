@@ -406,6 +406,7 @@ export default function ProjectDetail() {
       verificationStatus: fd.get("verificationStatus") as string || "unverified",
       evidenceReference: fd.get("evidenceReference") as string || undefined,
       notes: fd.get("notes") as string || undefined,
+      uncertaintyPct: (fd.get("uncertaintyPct") as string || "").trim() || undefined,
     };
 
     if (entryMode === "database") {
@@ -1592,6 +1593,12 @@ export default function ProjectDetail() {
                   <Label htmlFor="entry-evidence">Evidence Reference</Label>
                   <Input id="entry-evidence" name="evidenceReference" placeholder="e.g. Invoice #INV-2024-0831, Meter reading 4521" data-testid="input-entry-evidence" />
                   <p className="text-xs text-muted-foreground">A document or reference number backing up this entry — makes third-party verification much easier.</p>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="entry-uncertainty">Uncertainty (± %, optional)</Label>
+                  <Input id="entry-uncertainty" name="uncertaintyPct" inputMode="decimal" className="max-w-[10rem]" placeholder="e.g. 5" data-testid="input-entry-uncertainty" />
+                  <p className="text-xs text-muted-foreground">How far off this number could be, at 95% confidence (a utility meter is about ±2%, a spend estimate ±50%). Leave blank to use a default from its data quality.</p>
                 </div>
 
                 <div className="space-y-1.5">

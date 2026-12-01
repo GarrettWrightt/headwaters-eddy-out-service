@@ -13,6 +13,7 @@ export interface DisclosurePdfInput {
   clientName: string | null;
   quality: { score: number; grade: string } | null;
   boundaryLines: string[];
+  uncertainty?: { pct: number; rating: string; lowT: number; highT: number } | null;
   signedOffAt: Date | null;
   brand: { name: string; color?: string | null; whiteLabel?: boolean; logo?: { data: Buffer | Uint8Array; type: string } };
   generatedAt?: Date;
@@ -204,6 +205,7 @@ export async function generateDisclosurePdf(input: DisclosurePdfInput): Promise<
   // Methodology and quality
   L.heading("Boundary, method and data quality");
   L.text(`Organisational boundary: ${s.consolidationApproach ? s.consolidationApproach.replace(/_/g, " ") : "not stated"}. Base year: ${s.baseYear ?? "not set"}.`, { size: 9 });
+  if (input.uncertainty) L.text(`Uncertainty: +/-${input.uncertainty.pct.toFixed(1)}% at 95% confidence (${input.uncertainty.rating} on the GHG Protocol scale), so location-based emissions lie between ${fmtT(input.uncertainty.lowT)} and ${fmtT(input.uncertainty.highT)} tCO2e. Combined by error propagation (IPCC Approach 1) from per-entry uncertainty, using recorded values or defaults from data quality.`, { size: 9 });
   L.text(`Data quality: ${input.quality ? `${input.quality.grade} (${input.quality.score.toFixed(1)} on a 1 to 5 scale, 1 best, emissions-weighted)` : "not scored"}. Share of emissions verified: ${Math.round(s.verifiedShare * 100)}%. Entries: ${s.entryCount}.`, { size: 9 });
   if (s.factorSources.length) L.text(`Emission factor sources: ${s.factorSources.join("; ")}.`, { size: 9 });
   for (const line of input.boundaryLines) L.text(line, { size: 8.5, color: rgb(0.25, 0.25, 0.25), gap: 2 });

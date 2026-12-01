@@ -50,6 +50,9 @@ PostgreSQL; nothing depends on Replit services.
   spend share, or they give an allocation directly, and one click replaces the spend-based estimate
 - **Scope 2 instruments**: register RECs, PPAs, green tariffs and supplier factors, checked against the
   GHG Protocol Scope 2 quality criteria; only qualifying MWh count toward the market-based total
+- **Uncertainty ranges**: each entry's ± uncertainty (entered, or a default from its data quality score)
+  combined by error propagation (IPCC Approach 1) into a 95% range and a GHG Protocol rating (high,
+  good, fair, poor), shown on the project, client share page and disclosure PDF, with the biggest driver named
 - **Data quality score**: each entry scored 1 to 5 from activity basis and factor fit, an emissions-weighted
   inventory score, and the entries to improve first
 - **Category 3 calculator** (`/projects/:id/category-3`): well-to-tank emissions of every Scope 1 fuel

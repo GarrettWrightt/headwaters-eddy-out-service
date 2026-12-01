@@ -13,6 +13,7 @@ interface SharedView {
   intensity: { perRevenue: { market: number; unit: string } | null; perEmployee: { market: number } | null };
   quality: { score: number; grade: string } | null;
   verifiedShare: number;
+  uncertainty: { pct: number; rating: string; lowT: number; highT: number } | null;
   readiness: Array<{ key: string; name: string; readiness: number }>;
   yoy: { previousYear: string; deltaT: number; deltaPct: number | null } | null;
   brand: { name: string; color: string | null; whiteLabel: boolean; hasLogo: boolean };
@@ -81,6 +82,7 @@ export default function SharedInventory() {
               <p className="text-xs text-muted-foreground">Total emissions</p>
               <p className="text-3xl font-semibold tabular-nums">{fmt(t.totalMarketT)} <span className="text-base font-normal">tCO2e</span></p>
               <p className="text-xs text-muted-foreground">Market-based. Location-based: {fmt(t.totalLocationT)} t</p>
+              {data.uncertainty && <p className="text-xs text-muted-foreground">Uncertainty ±{data.uncertainty.pct.toFixed(1)}% ({data.uncertainty.rating.toLowerCase()})</p>}
               {data.yoy && data.yoy.deltaPct != null && (
                 <p className={`mt-2 text-sm inline-flex items-center gap-1 ${data.yoy.deltaT <= 0 ? "text-emerald-700 dark:text-emerald-400" : "text-red-700 dark:text-red-400"}`}>
                   {data.yoy.deltaT <= 0 ? <TrendingDown className="h-4 w-4" /> : <TrendingUp className="h-4 w-4" />}

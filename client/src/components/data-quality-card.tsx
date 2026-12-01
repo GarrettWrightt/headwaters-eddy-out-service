@@ -4,6 +4,7 @@ import { Gauge, ArrowRight } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import type { InventoryQuality } from "@shared/data-quality";
+import type { InventoryUncertainty } from "@shared/uncertainty";
 
 const SCORE_LABEL: Record<number, string> = {
   1: "Measured, local factor",
@@ -23,7 +24,7 @@ const fmtT = (t: number) => t >= 100 ? Math.round(t).toLocaleString() : t.toFixe
  * across scores, and the entries where better data would change the total most.
  */
 export function DataQualityCard({ projectId }: { projectId: string }) {
-  const { data, isLoading, isError } = useQuery<InventoryQuality>({ queryKey: ["/api/projects", projectId, "data-quality"] });
+  const { data, isLoading, isError } = useQuery<InventoryQuality & { uncertainty?: InventoryUncertainty }>({ queryKey: ["/api/projects", projectId, "data-quality"] });
   if (isLoading || isError || !data) return null;
   if (data.score == null) return null;
 
@@ -60,6 +61,21 @@ export function DataQualityCard({ projectId }: { projectId: string }) {
             By scope: {([1, 2, 3] as const).map((sc) => `Scope ${sc} ${data.byScope[sc]?.toFixed(1) ?? "n/a"}`).join(" · ")}
           </p>
         </div>
+
+        {data.uncertainty?.pct != null && (
+          <div className="rounded-md bg-muted/40 p-3 text-sm" data-testid="panel-uncertainty">
+            <div className="flex flex-wrap items-baseline gap-x-2">
+              <span className="font-medium">Uncertainty ±{data.uncertainty.pct.toFixed(1)}%</span>
+              <Badge variant="outline">{data.uncertainty.rating}</Badge>
+              <span className="text-xs text-muted-foreground">95% confidence: {fmtT(data.uncertainty.lowT)} to {fmtT(data.uncertainty.highT)} tCO2e (location-based)</span>
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Combined from each entry's uncertainty (its recorded ± value, or a default from its score: 1 = ±5%, 3 = ±20%, 5 = ±50%).
+              {data.uncertainty.drivers[0] && data.uncertainty.drivers[0].varianceShare > 0.3 &&
+                ` "${data.uncertainty.drivers[0].description ?? "One entry"}" accounts for ${Math.round(data.uncertainty.drivers[0].varianceShare * 100)}% of it; better data there narrows the range most.`}
+            </p>
+          </div>
+        )}
 
         {data.priorities.length > 0 && (
           <div className="space-y-2" data-testid="list-quality-priorities">

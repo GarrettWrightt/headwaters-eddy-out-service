@@ -1995,3 +1995,22 @@ describe("Scope 3 Category 3 calculator", () => {
     expect((await state.agent.get(`/api/projects/${project.id}/cat3`)).body.existingCount).toBe(2);
   });
 });
+
+describe("Inventory uncertainty", () => {
+  it("stores per-entry uncertainty and reports the combined range", async () => {
+    const state = await bootAsAdmin();
+    const client = await mockStorage.createClient({ name: "Unc Co", organizationId: state.orgId } as any);
+    const project = await mockStorage.createProject({ name: "FY2025", reportingPeriodStart: "2025-01-01", reportingPeriodEnd: "2025-12-31", clientId: client.id, organizationId: state.orgId } as any);
+    const a = await state.agent.post("/api/emission-entries").send({ projectId: project.id, scope: 1, scopeCategory: "stationary_combustion", description: "Gas", activityData: 1000, activityUnit: "kWh", customEmissionFactor: 100, uncertaintyPct: 10 });
+    expect(a.status).toBe(201);
+    expect(a.body.uncertaintyPct).toBe(10);
+    await state.agent.post("/api/emission-entries").send({ projectId: project.id, scope: 2, scopeCategory: "purchased_electricity", description: "Grid", activityData: 1000, activityUnit: "kWh", customEmissionFactor: 100, uncertaintyPct: 10 });
+    const q = await state.agent.get(`/api/projects/${project.id}/data-quality`);
+    expect(q.body.uncertainty.pct).toBeCloseTo(7.071, 2);
+    expect(q.body.uncertainty.rating).toBe("Good");
+    const cleared = await state.agent.patch(`/api/emission-entries/${a.body.id}`).send({ uncertaintyPct: "" });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.uncertaintyPct).toBeNull();
+    expect((await state.agent.post("/api/emission-entries").send({ projectId: project.id, scope: 1, scopeCategory: "stationary_combustion", description: "Bad", activityData: 1, activityUnit: "kWh", customEmissionFactor: 1, uncertaintyPct: -5 })).status).toBe(400);
+  });
+});
