@@ -35,6 +35,7 @@ async function main() {
       console.log(
         `[db:push] Applying ${statementsToExecute.length} statement(s)...`,
       );
+      for (const s of statementsToExecute) console.log("  " + s.replace(/\s+/g, " ").slice(0, 300));
     }
 
     await apply();

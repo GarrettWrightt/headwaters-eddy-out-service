@@ -303,6 +303,9 @@ export const documents = pgTable("documents", {
   type: text("type"),
   url: text("url"),
   description: text("description"),
+  // Also added by startup migrations; declared here so the schema sync keeps them.
+  fileType: text("file_type"),
+  fileSize: integer("file_size"),
   uploadedAt: timestamp("uploaded_at").defaultNow(),
 });
 
