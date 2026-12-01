@@ -9,6 +9,7 @@ import type { EmissionFactor, InsertEmissionEntry } from "@shared/schema";
 import { boundaryDecisionSchema, boundaryReportLines } from "@shared/inventory-boundary";
 import { runProjectVerification, verifyEntry } from "@shared/verification";
 import { scoreInventory } from "@shared/data-quality";
+import { assessRecalculation, isBaseYearInventory, snapshotOf } from "@shared/recalculation";
 import { benchmarkRows, portfolioTotals, type PortfolioRow } from "@shared/portfolio";
 import { allocateSupplierEmissions, supplierResponseSchema } from "@shared/supplier-data";
 import { assessInstrument, buildDisclosures, consolidationApproaches, disclosuresToCsv, summarizeInventory } from "@shared/disclosure";
@@ -1483,9 +1484,27 @@ export async function registerRoutes(
       if (members.length > 1) return res.status(403).json({ message: "A different admin must approve: the person who submitted an inventory cannot also sign it off." });
       selfApproved = true; // single-member organisation: no second person exists
     }
-    const updated = await storage.updateProjectSignoff(project.id, { lockedAt: new Date(), lockedBy: userId });
-    await storage.createAuditLog({ organizationId: orgId, projectId: project.id, action: "signoff_approve", entityType: "project", entityId: project.id, userId, previousValue: { state: "submitted" }, newValue: { state: "approved", selfApproved }, notes: selfApproved ? "Signed off and locked (self-approved: single-member organisation)" : "Signed off and locked" });
-    res.json({ ...updated, signoffState: signoffState(updated), selfApproved });
+    // Snapshot the totals so later edits can be checked against the recalculation threshold.
+    const data = await disclosureData(project.id, orgId);
+    const snapshot = snapshotOf(data!.summary);
+    const recalculation = assessRecalculation(project.signoffSnapshot, snapshot, project.recalcThresholdPct ?? 5, isBaseYearInventory(project));
+    const updated = await storage.updateProjectSignoff(project.id, { lockedAt: new Date(), lockedBy: userId, signoffSnapshot: snapshot });
+    const restated = recalculation.status === "significant" || recalculation.status === "below_threshold";
+    await storage.createAuditLog({
+      organizationId: orgId, projectId: project.id, action: "signoff_approve", entityType: "project", entityId: project.id, userId,
+      previousValue: { state: "submitted", snapshot: project.signoffSnapshot ?? null },
+      newValue: { state: "approved", selfApproved, snapshot, recalculation: restated ? recalculation : undefined },
+      notes: `${selfApproved ? "Signed off and locked (self-approved: single-member organisation)" : "Signed off and locked"}${restated ? `. Restatement since previous sign-off: ${recalculation.message}` : ""}`,
+    });
+    res.json({ ...updated, signoffState: signoffState(updated), selfApproved, recalculation });
+  });
+
+  app.get("/api/projects/:id/recalculation", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const data = await disclosureData(p(req.params.id), orgId);
+    if (!data) return res.status(403).json({ message: "Access denied" });
+    res.json(assessRecalculation(data.project.signoffSnapshot, snapshotOf(data.summary), data.project.recalcThresholdPct ?? 5, isBaseYearInventory(data.project)));
   });
 
   app.post("/api/projects/:id/signoff/reopen", requireAdmin, async (req, res) => {

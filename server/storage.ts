@@ -97,7 +97,7 @@ export interface IStorage {
   createReductionTarget(target: InsertReductionTarget): Promise<ReductionTarget>;
   deleteReductionTarget(id: string): Promise<void>;
 
-  updateProjectSignoff(id: string, fields: Partial<Pick<Project, "submittedAt" | "submittedBy" | "lockedAt" | "lockedBy" | "signoffNote">>): Promise<Project>;
+  updateProjectSignoff(id: string, fields: Partial<Pick<Project, "submittedAt" | "submittedBy" | "lockedAt" | "lockedBy" | "signoffNote" | "signoffSnapshot">>): Promise<Project>;
   getScope2Instruments(projectId: string): Promise<Scope2Instrument[]>;
   createScope2Instrument(instrument: InsertScope2Instrument): Promise<Scope2Instrument>;
   deleteScope2Instrument(id: string, projectId: string): Promise<boolean>;
@@ -525,7 +525,7 @@ export class DatabaseStorage implements IStorage {
     await db.delete(reductionTargets).where(eq(reductionTargets.id, id));
   }
 
-  async updateProjectSignoff(id: string, fields: Partial<Pick<Project, "submittedAt" | "submittedBy" | "lockedAt" | "lockedBy" | "signoffNote">>) {
+  async updateProjectSignoff(id: string, fields: Partial<Pick<Project, "submittedAt" | "submittedBy" | "lockedAt" | "lockedBy" | "signoffNote" | "signoffSnapshot">>) {
     const [updated] = await db.update(projects).set(fields).where(eq(projects.id, id)).returning();
     return updated;
   }

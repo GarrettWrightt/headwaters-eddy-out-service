@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { useMutation } from "@tanstack/react-query";
-import { Lock, Send, ShieldCheck, Unlock } from "lucide-react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { AlertTriangle, History, Lock, Send, ShieldCheck, Unlock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
@@ -8,6 +8,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { Project } from "@shared/schema";
+import type { RecalculationAssessment } from "@shared/recalculation";
 
 const when = (d: Date | string | null) => (d ? new Date(d).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "");
 
@@ -23,12 +24,17 @@ export function SignoffPanel({ project }: { project: Project }) {
   const [reopening, setReopening] = useState(false);
   const [reason, setReason] = useState("");
   const state = project.lockedAt ? "approved" : project.submittedAt ? "submitted" : "draft";
+  // After a reopen, compare the live totals with the last signed-off snapshot.
+  const { data: recalc } = useQuery<RecalculationAssessment>({
+    queryKey: ["/api/projects", project.id, "recalculation"],
+    enabled: !!project.signoffSnapshot && state !== "approved",
+  });
 
   const act = useMutation({
     mutationFn: async ({ action, body }: { action: "submit" | "approve" | "reopen"; body: Record<string, string> }) =>
       (await apiRequest("POST", `/api/projects/${project.id}/signoff/${action}`, body)).json(),
     onSuccess: (data: { selfApproved?: boolean }, { action }) => {
-      for (const key of [["/api/projects"], ["/api/projects", project.id], ["/api/audit-logs"], ["/api/projects", project.id, "disclosures"]]) {
+      for (const key of [["/api/projects"], ["/api/projects", project.id], ["/api/audit-logs"], ["/api/projects", project.id, "disclosures"], ["/api/projects", project.id, "recalculation"], ["/api/portfolio"]]) {
         queryClient.invalidateQueries({ queryKey: key });
       }
       setNote(""); setReason(""); setReopening(false);
@@ -55,6 +61,23 @@ export function SignoffPanel({ project }: { project: Project }) {
         </span>
       </div>
       {project.signoffNote && state !== "draft" && <p className="text-xs text-muted-foreground">Preparer's note: {project.signoffNote}</p>}
+      {recalc && state !== "approved" && recalc.status !== "no_snapshot" && (
+        <div
+          className={`flex gap-2 rounded-md border p-3 text-sm ${recalc.status === "significant" ? "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200" : "bg-muted/40"}`}
+          data-testid="panel-recalculation"
+        >
+          {recalc.status === "significant" ? <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" /> : <History className="h-4 w-4 mt-0.5 shrink-0 text-muted-foreground" />}
+          <div className="space-y-1">
+            <p className="font-medium">{recalc.status === "significant" ? (recalc.isBaseYear ? "Base-year recalculation needed" : "Significant restatement") : "Changes since the last sign-off"}</p>
+            <p className="text-xs">{recalc.message}</p>
+            {recalc.status !== "unchanged" && (
+              <p className="text-xs text-muted-foreground">
+                {recalc.byScope.filter((s) => Math.abs(s.deltaT) >= 0.0005).map((s) => `${s.scope} ${s.deltaT > 0 ? "+" : ""}${s.deltaT.toFixed(2)} t`).join(" · ")}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
 
       {state === "draft" && canWrite && (
         <div className="flex flex-col gap-2 sm:flex-row sm:items-end">

@@ -37,6 +37,9 @@ PostgreSQL; nothing depends on Replit services.
   GHG Protocol Scope 2 quality criteria; only qualifying MWh count toward the market-based total
 - **Data quality score**: each entry scored 1 to 5 from activity basis and factor fit, an emissions-weighted
   inventory score, and the entries to improve first
+- **Base-year recalculation check**: approval snapshots the totals; after a reopen, Headwaters compares
+  live totals with the snapshot and flags changes above the project's significance threshold (default 5%),
+  and re-approval records the restatement in the audit trail
 - **Sign-off and locking**: a preparer submits, a different admin approves and locks the inventory;
   reopening needs a reason that goes to the audit trail
 - **Data checks**: anomaly and duplicate checks, scope gap analysis, four-stage verification

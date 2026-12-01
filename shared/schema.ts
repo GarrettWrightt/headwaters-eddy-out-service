@@ -5,6 +5,7 @@ import { z } from "zod";
 import { PLAN_TIERS } from "./plan-tiers";
 import type { FactorSnapshot } from "./factor-snapshot";
 import type { InventoryBoundary } from "./inventory-boundary";
+import type { InventorySnapshot } from "./recalculation";
 
 export const sessions = pgTable(
   "sessions",
@@ -179,6 +180,10 @@ export const projects = pgTable("projects", {
   lockedAt: timestamp("locked_at"),
   lockedBy: varchar("locked_by"),
   signoffNote: text("signoff_note"),
+  // Totals at the latest approval, compared against later edits (base-year recalculation check).
+  signoffSnapshot: jsonb("signoff_snapshot").$type<InventorySnapshot>(),
+  // Change that counts as significant under the recalculation policy, in percent.
+  recalcThresholdPct: real("recalc_threshold_pct").notNull().default(5),
   inventoryBoundary: jsonb("inventory_boundary").$type<InventoryBoundary>().notNull().default({}),
   createdAt: timestamp("created_at").defaultNow(),
 });
@@ -189,10 +194,11 @@ export const insertProjectSchema = createInsertSchema(projects, {
   revenue: z.coerce.number().nonnegative().nullable().optional(),
   employeeCount: z.coerce.number().int().nonnegative().nullable().optional(),
   floorArea: z.coerce.number().nonnegative().nullable().optional(),
+  recalcThresholdPct: z.coerce.number().min(0.5).max(50).optional(),
 }).omit({
   id: true, createdAt: true, inventoryBoundary: true,
   // Sign-off fields change only through the sign-off endpoints.
-  submittedAt: true, submittedBy: true, lockedAt: true, lockedBy: true, signoffNote: true,
+  submittedAt: true, submittedBy: true, lockedAt: true, lockedBy: true, signoffNote: true, signoffSnapshot: true,
 });
 export type InsertProject = z.infer<typeof insertProjectSchema>;
 export type Project = typeof projects.$inferSelect;

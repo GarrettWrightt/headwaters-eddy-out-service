@@ -40,22 +40,23 @@ function ProfileCard({ project, editable }: { project: Project; editable: boolea
     revenue: project.revenue?.toString() ?? "", revenueCurrency: project.revenueCurrency || "USD",
     employeeCount: project.employeeCount?.toString() ?? "", floorArea: project.floorArea?.toString() ?? "",
     floorAreaUnit: project.floorAreaUnit || "m2", consolidationApproach: project.consolidationApproach || "",
-    baselineYear: project.baselineYear ?? "",
+    baselineYear: project.baselineYear ?? "", recalcThresholdPct: String(project.recalcThresholdPct ?? 5),
   });
   useEffect(() => {
     setForm({
       revenue: project.revenue?.toString() ?? "", revenueCurrency: project.revenueCurrency || "USD",
       employeeCount: project.employeeCount?.toString() ?? "", floorArea: project.floorArea?.toString() ?? "",
       floorAreaUnit: project.floorAreaUnit || "m2", consolidationApproach: project.consolidationApproach || "",
-      baselineYear: project.baselineYear ?? "",
+      baselineYear: project.baselineYear ?? "", recalcThresholdPct: String(project.recalcThresholdPct ?? 5),
     });
-  }, [project.id, project.revenue, project.employeeCount, project.floorArea, project.consolidationApproach, project.baselineYear]);
+  }, [project.id, project.revenue, project.employeeCount, project.floorArea, project.consolidationApproach, project.baselineYear, project.recalcThresholdPct]);
   const num = (v: string) => (v.trim() === "" ? null : Number(v.replace(/,/g, "")));
   const save = useMutation({
     mutationFn: async () => (await apiRequest("PATCH", `/api/projects/${project.id}`, {
       revenue: num(form.revenue), revenueCurrency: form.revenueCurrency.toUpperCase().slice(0, 3) || "USD",
       employeeCount: num(form.employeeCount), floorArea: num(form.floorArea), floorAreaUnit: form.floorAreaUnit,
       consolidationApproach: form.consolidationApproach || null, baselineYear: form.baselineYear || null,
+      recalcThresholdPct: num(form.recalcThresholdPct) ?? 5,
     })).json(),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/projects", project.id] });
@@ -76,6 +77,7 @@ function ProfileCard({ project, editable }: { project: Project; editable: boolea
         <div className="space-y-1.5"><Label>Currency</Label><Input maxLength={3} {...field("revenueCurrency")} /></div>
         <div className="space-y-1.5"><Label>Employees (FTE)</Label><Input inputMode="numeric" {...field("employeeCount")} data-testid="input-employees" /></div>
         <div className="space-y-1.5"><Label>Base year</Label><Input maxLength={4} placeholder="e.g. 2024" {...field("baselineYear")} /></div>
+        <div className="space-y-1.5"><Label title="A change larger than this, after sign-off, triggers a base-year recalculation flag">Recalculation threshold (%)</Label><Input inputMode="decimal" {...field("recalcThresholdPct")} data-testid="input-recalc-threshold" /></div>
         <div className="space-y-1.5"><Label>Floor area</Label><Input inputMode="decimal" {...field("floorArea")} /></div>
         <div className="space-y-1.5">
           <Label>Area unit</Label>

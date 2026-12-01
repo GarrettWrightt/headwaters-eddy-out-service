@@ -1744,3 +1744,31 @@ describe("Consultant portfolio", () => {
     expect((await other.agent.get("/api/portfolio")).body.rows).toHaveLength(0);
   });
 });
+
+describe("Base-year recalculation check", () => {
+  it("snapshots totals at approval and flags significant changes after a reopen", async () => {
+    const state = await bootAsAdmin();
+    const client = await mockStorage.createClient({ name: "Base Co", organizationId: state.orgId } as any);
+    const project = await mockStorage.createProject({ reportingPeriodStart: "2024-01-01", reportingPeriodEnd: "2024-12-31", baselineYear: "2024", name: "FY2024", clientId: client.id, organizationId: state.orgId } as any);
+    await mockStorage.createEmissionEntry({ projectId: project.id, scope: 1, scopeCategory: "stationary_combustion", description: "Gas", activityData: 1, activityUnit: "kWh", totalCo2e: 100_000, dataQuality: "measured" } as any);
+
+    expect((await state.agent.get(`/api/projects/${project.id}/recalculation`)).body.status).toBe("no_snapshot");
+    await state.agent.post(`/api/projects/${project.id}/signoff/submit`).send({});
+    const approved = await state.agent.post(`/api/projects/${project.id}/signoff/approve`).send({});
+    expect(approved.body.signoffSnapshot).toMatchObject({ scope1T: 100, totalMarketT: 100 });
+
+    await state.agent.post(`/api/projects/${project.id}/signoff/reopen`).send({ reason: "Acquired a second plant mid-year" });
+    expect((await state.agent.get(`/api/projects/${project.id}/recalculation`)).body.status).toBe("unchanged");
+    const added = await state.agent.post("/api/emission-entries").send({ projectId: project.id, scope: 1, scopeCategory: "stationary_combustion", description: "Plant 2 gas", activityData: 1000, activityUnit: "kWh", customEmissionFactor: 12 });
+    expect(added.status).toBe(201);
+    const check = await state.agent.get(`/api/projects/${project.id}/recalculation`);
+    expect(check.body).toMatchObject({ status: "significant", isBaseYear: true, deltaT: 12 });
+    expect(check.body.message).toMatch(/Recalculate the base year/);
+
+    await state.agent.post(`/api/projects/${project.id}/signoff/submit`).send({});
+    const again = await state.agent.post(`/api/projects/${project.id}/signoff/approve`).send({});
+    expect(again.body.recalculation.status).toBe("significant");
+    const logs = await mockStorage.getAuditLogsByProject(project.id, state.orgId);
+    expect(logs.some((l: any) => l.action === "signoff_approve" && /Restatement since previous sign-off/.test(l.notes))).toBe(true);
+  });
+});
