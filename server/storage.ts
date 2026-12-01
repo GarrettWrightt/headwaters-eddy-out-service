@@ -278,14 +278,8 @@ export class DatabaseStorage implements IStorage {
       and(eq(projects.clientId, id), eq(projects.organizationId, organizationId))
     );
     for (const project of clientProjects) {
-      await db.delete(auditLogs).where(eq(auditLogs.projectId, project.id));
-      await db.delete(emissionEntries).where(eq(emissionEntries.projectId, project.id));
-      await db.delete(reductionTargets).where(eq(reductionTargets.projectId, project.id));
-      await db.delete(documents).where(eq(documents.projectId, project.id));
+      await this.deleteProject(project.id, organizationId);
     }
-    await db.delete(projects).where(
-      and(eq(projects.clientId, id), eq(projects.organizationId, organizationId))
-    );
     await db.delete(clients).where(
       and(eq(clients.id, id), eq(clients.organizationId, organizationId))
     );
@@ -347,6 +341,7 @@ export class DatabaseStorage implements IStorage {
     await db.delete(reductionTargets).where(eq(reductionTargets.projectId, id));
     await db.delete(documents).where(eq(documents.projectId, id));
     await db.delete(telemetryMeterReadings).where(eq(telemetryMeterReadings.projectId, id));
+    await db.delete(scope2Instruments).where(eq(scope2Instruments.projectId, id));
     await db.delete(projects).where(
       and(eq(projects.id, id), eq(projects.organizationId, organizationId))
     );
