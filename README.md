@@ -18,6 +18,11 @@ PostgreSQL; nothing depends on Replit services.
 - **Scope 1, 2 and 3 accounting** in kgCO2e, with location- and market-based Scope 2
 - **Emission factor library**: every factor names the publisher file, checksum, sheet and row it came from; plus custom factors
 - **Location-based factors**: a project's country, US state (eGRID subregion) or Canadian province picks the matching factor automatically
+- **Factor recommendation**: as you type an entry, Headwaters works out the method from your inputs
+  (currency means spend-based, electricity means location-based with market-based handled by instruments,
+  anything else is activity-based), ranks the library by what the factor is for, then location, unit and gas
+  coverage, and shows the pick with its reasons, source cell, alternatives and the next-better data to collect.
+  Well-to-tank rows are never offered as a main factor outside Category 3
 - **Data entry**: manual forms, guided questions, CSV/Excel import with column
   mapping, and PDF utility-bill extraction (Claude)
 - **Accounting import** (`/import/accounting`): upload a QuickBooks, Xero or any general-ledger export;
@@ -80,6 +85,13 @@ PostgreSQL; nothing depends on Replit services.
 - **Billing**: Stripe subscriptions, switched off during the free beta
 
 ## Emission factors and project location
+
+**How many and how they are checked.** The library holds 5,296 source rows from six publishers, which the app
+loads as 4,544 distinct published factors plus 81 AR6 refrigerant GWPs (6,644 rows, since some factors serve
+two Scope 3 categories). `data/factor-library/verify_factors.py` re-reads every row from the publisher files
+with independent code (5,296 of 5,296 match), and `tests/unit/factor-library-integrity.test.ts` checks every
+app row against those library rows on each test run.
+
 
 The library lives in `data/factor-library/` (publisher files plus extracted
 factors) and is converted into the app's format by

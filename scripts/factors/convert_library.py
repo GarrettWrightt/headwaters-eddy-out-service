@@ -54,7 +54,9 @@ SCOPE_CATEGORY_LABEL = {
     "cat4_upstream_transport": "Upstream Transportation",
     "cat5_waste": "Waste",
     "cat6_business_travel": "Business Travel",
-    "cat7_employee_commuting": "Employee Commuting",
+    "cat7_commuting": "Employee Commuting",
+    "cat8_upstream_leased": "Upstream Leased Assets",
+    "cat13_downstream_leased": "Downstream Leased Assets",
     "cat9_downstream_transport": "Downstream Transportation",
     None: "Leased Assets (category not assigned)",
 }
@@ -70,10 +72,12 @@ S3_MAP = {
     "5": ["cat5_waste"],
     "5, 12": ["cat5_waste"],
     "6": ["cat6_business_travel"],
-    "6, 7": ["cat6_business_travel", "cat7_employee_commuting"],
-    "6, 7 (3 for own fleet)": ["cat6_business_travel", "cat7_employee_commuting"],
-    "7": ["cat7_employee_commuting"],
-    "": [None],  # DESNZ "Managed assets": no category number published
+    "6, 7": ["cat6_business_travel", "cat7_commuting"],
+    "6, 7 (3 for own fleet)": ["cat6_business_travel", "cat7_commuting"],
+    "7": ["cat7_commuting"],
+    # DESNZ "Managed assets" publishes no category number. Assets you lease and operate are
+    # Category 8 (upstream leased); assets you own and lease to others are Category 13.
+    "": ["cat8_upstream_leased", "cat13_downstream_leased"],
 }
 
 # Scope 1 and 2 library categories -> app scope category.
@@ -326,6 +330,44 @@ def main():
                 "sourceLocation": f"{first['source_sheet']}, row {sheet_rows}",
                 "dataYear": str(first["data_year"]),
             })
+
+    # Refrigerant and other fugitive gases: emissions = kg released x GWP. The Emission
+    # Factors Hub publishes the IPCC AR6 100-year GWP table the rest of the library uses.
+    hub = next(r for r in lib["factors"] if r["source_id"] == "efhub2026")
+    for g in lib["gwp_values"]:
+        if g["source_id"] != "efhub2026" or g["gas"] in ("CO2", "CH4", "N2O"):
+            continue
+        value = float(g["gwp_100yr"])
+        out.append({
+            "libraryId": f"efhub2026.gwp.r{g['source_row']}",
+            "category": "Fugitive Emissions",
+            "subcategory": "Refrigerants and other gases (IPCC AR6 GWP)",
+            "scope": 1,
+            "scopeCategory": "fugitive_emissions",
+            "activityType": f"{g['gas']} released (leak, top-up or disposal)",
+            "unit": "kgCO2e/kg",
+            "co2Factor": sig(value),
+            "ch4Factor": 0,
+            "n2oFactor": 0,
+            "co2eFactor": sig(value),
+            "gasCoverage": "co2e",
+            "region": "Global (IPCC AR6)",
+            "country": "",
+            "regionCode": "GLOBAL",
+            "source": "Cornerstone Emission Factors Hub",
+            "sourceYear": "2026",
+            "methodology": f"{hub['source_dataset']}, {hub['source_version']}: GWPs (100-year)",
+            "isMarketBased": False,
+            "isLocationBased": False,
+            "gwpSource": "AR6",
+            "notes": f"Global warming potential of {g['gas']} ({g['basis']}). Multiply kg released (leaked, topped up or not recovered at disposal) by this value. {g['notes']} GWP: AR6. Library: gwp_values row {g['source_row']}.".strip(),
+            "sourceLicense": hub["source_license"],
+            "sourceUrl": hub["source_url"],
+            "sourceFile": hub["source_file"],
+            "sourceFileSha256": hub["source_file_sha256"],
+            "sourceLocation": f"{g['source_sheet']}, row {g['source_row']}",
+            "dataYear": str(hub["data_year"]),
+        })
 
     ids = [r["libraryId"] for r in out]
     if len(ids) != len(set(ids)):

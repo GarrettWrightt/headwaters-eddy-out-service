@@ -103,6 +103,7 @@ import TelemetryReadingsPanel from "@/components/telemetry-readings-panel";
 import InventoryBoundaryPanel from "@/components/inventory-boundary-panel";
 import { DataQualityCard } from "@/components/data-quality-card";
 import { ShareDialog } from "@/components/share-dialog";
+import { FactorRecommendationPanel } from "@/components/factor-recommendation-panel";
 import { SignoffPanel } from "@/components/signoff-panel";
 import { scopeCategories, dataQualityOptions, verificationStatusOptions } from "@shared/schema";
 import { boundaryStatuses, effectiveBoundary } from "@shared/inventory-boundary";
@@ -156,6 +157,7 @@ export default function ProjectDetail() {
   const [entryMethod, setEntryMethod] = useState<"guided" | "manual" | "scope3" | null>(null);
   const [scope3CategoryKey, setScope3CategoryKey] = useState<string | null>(null);
   const [entryUnitValue, setEntryUnitValue] = useState("");
+  const [entryDescription, setEntryDescription] = useState("");
   const [scope3FactorDialogOpen, setScope3FactorDialogOpen] = useState(false);
   const [selectedScope, setSelectedScope] = useState<number>(1);
   const [selectedCategory, setSelectedCategory] = useState<string>("");
@@ -372,6 +374,7 @@ export default function ProjectDetail() {
     setEntryMode("database");
     setScope3CategoryKey(null);
     setEntryUnitValue("");
+    setEntryDescription("");
     setScope3FactorDialogOpen(false);
   };
 
@@ -1332,7 +1335,7 @@ export default function ProjectDetail() {
 
                 <div className="space-y-1.5">
                   <Label htmlFor="entry-desc">Description <span className="text-red-500">*</span></Label>
-                  <Input id="entry-desc" name="description" required placeholder="e.g. Natural gas — Office boiler, Jan–Jun" data-testid="input-entry-description" />
+                  <Input id="entry-desc" name="description" required placeholder="e.g. Natural gas — Office boiler, Jan–Jun" data-testid="input-entry-description" onChange={(e) => setEntryDescription(e.target.value)} />
                   <p className="text-xs text-muted-foreground">A short label for this emission source. Be specific — it's what you'll see in the register and audit trail.</p>
                 </div>
 
@@ -1429,6 +1432,21 @@ export default function ProjectDetail() {
                     </div>
                   ) : (
                     <div className="space-y-3">
+                      <FactorRecommendationPanel
+                        projectId={id}
+                        scope={selectedScope}
+                        scopeCategory={selectedCategory}
+                        description={entryDescription}
+                        unit={entryUnitValue}
+                        selectedFactorId={selectedFactorId}
+                        onUse={(f) => {
+                          setSelectedFactorCategory(f.category ?? "");
+                          setSelectedFactorSubcategory(f.subcategory ?? "");
+                          setSelectedFactorId(f.id);
+                          setAutoPickedFactorId("");
+                          if (!entryUnitValue) setEntryUnitValue(preferredUnit(f.unit));
+                        }}
+                      />
                       <div className="grid grid-cols-2 gap-3">
                         <Select value={selectedFactorCategory} onValueChange={(v) => { setSelectedFactorCategory(v); setSelectedFactorSubcategory(""); setSelectedFactorId(""); }}>
                           <SelectTrigger data-testid="select-factor-category">

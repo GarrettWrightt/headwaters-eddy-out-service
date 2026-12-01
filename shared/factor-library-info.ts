@@ -6,7 +6,7 @@
  * No body verifies emission factor datasets; an auditor checks that each factor
  * comes from a recognised publisher, cites its version, and fits the activity.
  */
-export const FACTOR_COUNT_LABEL = "4,500+";
+export const FACTOR_COUNT_LABEL = "4,600+";
 export const FACTOR_LIBRARY_LABEL = `${FACTOR_COUNT_LABEL} traceable emission factors`;
 
 export interface FactorSourceInfo {

@@ -2,7 +2,7 @@ import type { Express, Request, Response, NextFunction } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { requireAuth, requireEditor, requireAdmin, requireActiveSubscription, getOrgId } from "./middleware";
-import { insertClientSchema, insertProjectSchema, insertEmissionEntrySchema, insertDocumentSchema, insertReductionTargetSchema, insertScope2InstrumentSchema, insertSupplierRequestSchema, type SupplierRequest, insertProjectShareSchema, type ProjectShare, insertReductionActionSchema, insertDataTaskSchema, dataTaskResponseSchema, type DataTask, insertUserSchema, updateOrganizationBrandingSchema, createCustomEmissionFactorSchema, CURRENT_TERMS_VERSION } from "@shared/schema";
+import { insertClientSchema, insertProjectSchema, insertEmissionEntrySchema, insertDocumentSchema, insertReductionTargetSchema, insertScope2InstrumentSchema, insertSupplierRequestSchema, type SupplierRequest, insertProjectShareSchema, type ProjectShare, insertReductionActionSchema, insertDataTaskSchema, dataTaskResponseSchema, type DataTask, scopeCategories, insertUserSchema, updateOrganizationBrandingSchema, createCustomEmissionFactorSchema, CURRENT_TERMS_VERSION } from "@shared/schema";
 import { PLAN_TIERS, PLAN_NAMES, PLAN_LIMITS } from "@shared/plan-tiers";
 import { getAssistantReply } from "./assistant";
 import type { EmissionFactor, InsertEmissionEntry } from "@shared/schema";
@@ -15,6 +15,7 @@ import { combineUncertainty } from "@shared/uncertainty";
 import { CAT3_METHOD_PREFIX, planCat3 } from "@shared/cat3";
 import { classifyIndustry, industryLabels, screenCategories, type Industry } from "@shared/scope3-screening";
 import { generateDisclosurePdf } from "./disclosure-pdf";
+import { recommendFactors } from "@shared/factor-recommendation";
 import { reminderDue, reminderSchedule } from "@shared/reminders";
 import { buildMacc, costPerTonne, suggestActions, targetGap } from "@shared/macc";
 import { assessRecalculation, isBaseYearInventory, snapshotOf } from "@shared/recalculation";
@@ -1207,19 +1208,23 @@ export async function registerRoutes(
     }
 
     const allFactors = (await storage.getEmissionFactors(orgId)).filter(f => f.isActive !== false);
-    let candidates = allFactors.filter(f => f.scopeCategory === category);
-    if (candidates.length === 0) {
-      candidates = allFactors.filter(f =>
-        f.category?.toLowerCase().includes(category.toLowerCase()) ||
-        f.activityType?.toLowerCase().includes(category.toLowerCase())
-      );
+    const scope = ([1, 2, 3] as const).find(sc => scopeCategories[sc].some(c => c.key === category));
+    if (scope) {
+      // Same recommender as manual entry: method from the unit, fuel from the words, then location.
+      const r = recommendFactors(allFactors as any[], { scope, scopeCategory: category, description: (activity ?? "").replace(/,/g, " "), activityUnit: unit, location });
+      const top = r.recommended;
+      if (!top) return res.json({ factor: null, matchType: "global", match: "none", auto: false });
+      return res.json({
+        factor: top.factor, matchType: legacyMatchType(top.match), match: top.match, matchLabel: top.locationLabel,
+        auto: r.confidence === "high", confidence: r.confidence, method: r.method, reasons: top.reasons, guidance: r.guidance,
+        location: describeLocation(location),
+      });
     }
+    let candidates = allFactors.filter(f =>
+      f.category?.toLowerCase().includes(category.toLowerCase()) ||
+      f.activityType?.toLowerCase().includes(category.toLowerCase())
+    );
     if (unit) candidates = candidates.filter(f => activityUnitsCompatible(unit, f.unit));
-    if (activity) {
-      const terms = activity.toLowerCase().split(",").map(s => s.trim()).filter(Boolean);
-      candidates = candidates.filter(f => terms.some(term => f.activityType.toLowerCase().includes(term)));
-    }
-
     const best = bestFactorForLocation(candidates, location);
     if (!best.factor || !best.rank) return res.json({ factor: null, matchType: "global", match: "none", auto: false });
     res.json({
@@ -1230,6 +1235,25 @@ export async function registerRoutes(
       auto: best.auto,
       location: describeLocation(location),
     });
+  });
+
+  // Recommend the best factor for an entry from its scope, category, description, unit and project location.
+  app.get("/api/emission-factors/recommend", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const q = req.query as Record<string, string | undefined>;
+    const scope = Number(q.scope);
+    if (![1, 2, 3].includes(scope) || !q.scopeCategory) return res.status(400).json({ message: "scope and scopeCategory are required" });
+    let location: ProjectLocation = { country: q.country, stateProvince: q.state, gridSubregion: q.subregion };
+    if (q.projectId) {
+      const project = await storage.getProject(q.projectId, orgId);
+      if (!project) return res.status(404).json({ message: "Project not found" });
+      location = { country: project.country, stateProvince: project.stateProvince, gridSubregion: project.gridSubregion };
+    }
+    const factors = (await storage.getEmissionFactors(orgId)).filter(f => f.isActive !== false);
+    const r = recommendFactors(factors as any[], { scope, scopeCategory: q.scopeCategory, description: q.description, activityUnit: q.unit, location });
+    const slim = (x: any) => x && ({ ...x, factor: { id: x.factor.id, activityType: x.factor.activityType, category: x.factor.category, subcategory: x.factor.subcategory, unit: x.factor.unit, co2eFactor: x.factor.co2eFactor, region: x.factor.region, source: x.factor.source, sourceYear: x.factor.sourceYear, gwpSource: x.factor.gwpSource, gasCoverage: x.factor.gasCoverage, sourceLocation: x.factor.sourceLocation, sourceFile: x.factor.sourceFile } });
+    res.json({ ...r, recommended: slim(r.recommended), alternatives: r.alternatives.map(slim), location: describeLocation(location) });
   });
 
   // Create a user-defined custom emission factor (scoped to the org).
