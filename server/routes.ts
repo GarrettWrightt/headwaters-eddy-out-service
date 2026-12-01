@@ -10,6 +10,7 @@ import { boundaryDecisionSchema, boundaryReportLines } from "@shared/inventory-b
 import { runProjectVerification, verifyEntry } from "@shared/verification";
 import { scoreInventory } from "@shared/data-quality";
 import { compareInventories } from "@shared/yoy";
+import { CAT3_METHOD_PREFIX, planCat3 } from "@shared/cat3";
 import { classifyIndustry, industryLabels, screenCategories, type Industry } from "@shared/scope3-screening";
 import { generateDisclosurePdf } from "./disclosure-pdf";
 import { reminderDue, reminderSchedule } from "@shared/reminders";
@@ -1621,6 +1622,69 @@ export async function registerRoutes(
       entityId: p(req.params.instrumentId), userId: (req.user as any)?.id, notes: "Removed Scope 2 instrument",
     });
     res.status(204).send();
+  });
+
+  // ── Scope 3 Category 3 from Scope 1 fuels and Scope 2 electricity ───────────
+  const CAT3_EVIDENCE = "Auto Category 3 from entry ";
+  async function cat3Plan(projectId: string, orgId: string, lossRatePct: number) {
+    const project = await storage.getProject(projectId, orgId);
+    if (!project) return null;
+    const [entries, factors] = await Promise.all([storage.getEmissionEntriesByProject(project.id, orgId), storage.getEmissionFactors(orgId)]);
+    const byId = new Map(factors.map(f => [f.id, f]));
+    const sources = entries.filter(e => !(e.evidenceReference ?? "").startsWith(CAT3_EVIDENCE)).map(e => ({
+      id: e.id, scope: e.scope, scopeCategory: e.scopeCategory, description: e.description, activityData: e.activityData, activityUnit: e.activityUnit,
+      totalCo2e: e.totalCo2e, factorActivityType: e.emissionFactorId ? byId.get(e.emissionFactorId)?.activityType ?? null : null,
+    }));
+    const plan = planCat3(sources, factors as any, { country: project.country, lossRatePct });
+    const existing = entries.filter(e => (e.evidenceReference ?? "").startsWith(CAT3_EVIDENCE));
+    return { project, plan, existing, byId };
+  }
+  const lossRateOf = (v: unknown) => { const n = Number(v); return Number.isFinite(n) && n >= 0 && n <= 30 ? n : 5; };
+
+  app.get("/api/projects/:id/cat3", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const data = await cat3Plan(p(req.params.id), orgId, lossRateOf(req.query.lossRatePct));
+    if (!data) return res.status(403).json({ message: "Access denied" });
+    res.json({ ...data.plan, existingCount: data.existing.length, existingKg: data.existing.reduce((s, e) => s + (e.totalCo2e ?? 0), 0), locked: !!data.project.lockedAt, country: data.project.country });
+  });
+
+  app.post("/api/projects/:id/cat3", requireEditor, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const lossRatePct = lossRateOf(req.body?.lossRatePct);
+    const data = await cat3Plan(p(req.params.id), orgId, lossRatePct);
+    if (!data) return res.status(403).json({ message: "Access denied" });
+    if (data.project.lockedAt) return res.status(409).json({ message: LOCKED_MESSAGE });
+    const userId = (req.user as any)?.id;
+    for (const old of data.existing) await storage.deleteEmissionEntry(old.id);
+    let created = 0;
+    for (const line of data.plan.lines) {
+      const ef = line.factorId ? data.byId.get(line.factorId) : undefined;
+      const calc = ef
+        ? calculateWithEmissionFactor(line.activity, ef.unit.replace(/^kgCO2e\//, ""), ef as any)
+        : calculateDirectCo2e(line.kg, "kgCO2e", line.factorLabel);
+      const entry = await storage.createEmissionEntry({
+        projectId: data.project.id, scope: 3, scopeCategory: "cat3_fuel_energy", description: line.description,
+        activityData: line.activity, activityUnit: ef ? ef.unit.replace(/^kgCO2e\//, "") : line.activityUnit,
+        emissionFactorId: ef?.id, customFactorSource: ef ? undefined : line.factorLabel,
+        co2Emissions: calc.co2_kg, ch4Emissions: calc.ch4_kg, n2oEmissions: calc.n2o_kg, totalCo2e: calc.co2e_kg,
+        dataQuality: line.estimated ? "estimated" : "calculated",
+        evidenceReference: `${CAT3_EVIDENCE}${line.sourceEntryId}`,
+        notes: `${line.part}: ${line.method}`,
+        calculationMethod: calc.calcMethod || `${CAT3_METHOD_PREFIX}: ${line.method}`,
+        factorSnapshot: (calc as any).factorSnapshot, methodologyReference: "GHG Protocol Scope 3 Standard, Category 3", gwpSource: calc.gwpUsed,
+        verificationStatus: "unverified",
+      } as any);
+      created++;
+      void entry;
+    }
+    await storage.createAuditLog({
+      organizationId: orgId, projectId: data.project.id, action: "generate_cat3", entityType: "project", entityId: data.project.id, userId,
+      newValue: { created, replaced: data.existing.length, totalKg: data.plan.totalKg, lossRatePct, skipped: data.plan.skipped },
+      notes: `Generated ${created} Category 3 entries (${(data.plan.totalKg / 1000).toFixed(2)} tCO2e), replacing ${data.existing.length}. Grid loss rate ${lossRatePct}%.`,
+    });
+    res.json({ created, replaced: data.existing.length, totalKg: data.plan.totalKg, skipped: data.plan.skipped });
   });
 
   app.get("/api/projects/:id/scope3-screening", requireAuth, async (req, res) => {

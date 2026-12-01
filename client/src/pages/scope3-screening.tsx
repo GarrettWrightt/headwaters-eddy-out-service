@@ -75,6 +75,7 @@ function CategoryCard({ row, projectId, editable, isNext }: { row: Row; projectI
         </div>
         {(open || !row.decision) && <p className="text-sm">{row.question} <span className="text-muted-foreground">{row.hint}</span></p>}
         {row.decision && !open && <p className="text-xs text-muted-foreground">{row.decision.reason}</p>}
+        {row.key === "cat3_fuel_energy" && <Link href={`/projects/${projectId}/category-3`} className="text-xs text-primary underline-offset-2 hover:underline">Calculate Category 3 automatically from your Scope 1 and 2 data</Link>}
 
         {open && editable && (
           <div className="space-y-3 rounded-md bg-muted/30 p-3">

@@ -52,6 +52,10 @@ PostgreSQL; nothing depends on Replit services.
   GHG Protocol Scope 2 quality criteria; only qualifying MWh count toward the market-based total
 - **Data quality score**: each entry scored 1 to 5 from activity basis and factor fit, an emissions-weighted
   inventory score, and the entries to improve first
+- **Category 3 calculator** (`/projects/:id/category-3`): well-to-tank emissions of every Scope 1 fuel
+  (DESNZ factors, with unit conversion) and grid transmission and distribution losses (DESNZ in the UK;
+  location-based emissions × loss rate elsewhere, flagged as an estimate); re-running replaces earlier
+  automatic entries
 - **Scope 3 screening** (`/projects/:id/scope3-screening`): all 15 categories with industry-based
   suggestions, the question to ask the client, typical methods and data sources, and the GHG Protocol
   relevance criteria; each answer is saved as a boundary decision with an audit-ready reason

@@ -32,6 +32,7 @@ import Compare from "@/pages/compare";
 import ReductionPlan from "@/pages/reduction-plan";
 import Scope3Screening from "@/pages/scope3-screening";
 import DataTasks from "@/pages/data-tasks";
+import Cat3 from "@/pages/cat3";
 import DataTaskResponse from "@/pages/data-task-response";
 import SharedInventory from "@/pages/shared-inventory";
 import SupplierResponse from "@/pages/supplier-response";
@@ -130,6 +131,7 @@ function AppRoutes() {
       <Route path="/projects/:id/reduction-plan" component={ReductionPlan} />
       <Route path="/projects/:id/scope3-screening" component={Scope3Screening} />
       <Route path="/projects/:id/data-collection" component={DataTasks} />
+      <Route path="/projects/:id/category-3" component={Cat3} />
       <Route path="/projects/:id/audit-document" component={AuditDocument} />
       <Route path="/projects/:id" component={ProjectDetail} />
       <Route path="/emission-factors" component={EmissionFactors} />

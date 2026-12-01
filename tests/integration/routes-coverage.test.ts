@@ -1965,3 +1965,33 @@ describe("Disclosure PDF export", () => {
     expect((await outsider.agent.get(`/api/projects/${project.id}/disclosures.pdf`)).status).toBe(403);
   });
 });
+
+describe("Scope 3 Category 3 calculator", () => {
+  it("previews, generates and regenerates upstream fuel and grid-loss entries", async () => {
+    const state = await bootAsAdmin();
+    const wtt = await mockStorage.createEmissionFactor({
+      category: "Fuel & Energy-Related Activities", subcategory: "WTT- fuels: Gaseous fuels", scope: 3, scopeCategory: "cat3_fuel_energy",
+      activityType: "Natural gas", unit: "kgCO2e/kWh (Gross CV)", co2eFactor: 0.03, co2Factor: null, ch4Factor: null, n2oFactor: null,
+      source: "UK DESNZ", sourceYear: "2026", region: "UK", country: "GB", isActive: true, organizationId: null, isCustom: false,
+    } as any);
+    const client = await mockStorage.createClient({ name: "Cat3 Co", organizationId: state.orgId } as any);
+    const project = await mockStorage.createProject({ name: "FY2025", reportingPeriodStart: "2025-01-01", reportingPeriodEnd: "2025-12-31", clientId: client.id, organizationId: state.orgId, country: "US" } as any);
+    await mockStorage.createEmissionEntry({ projectId: project.id, scope: 1, scopeCategory: "stationary_combustion", description: "Natural gas boilers", activityData: 1000, activityUnit: "US therms", totalCo2e: 5300 } as any);
+    await mockStorage.createEmissionEntry({ projectId: project.id, scope: 2, scopeCategory: "purchased_electricity", description: "Grid", activityData: 100000, activityUnit: "kWh", totalCo2e: 38000 } as any);
+
+    const preview = await state.agent.get(`/api/projects/${project.id}/cat3?lossRatePct=5`);
+    expect(preview.status).toBe(200);
+    expect(preview.body.lines.map((l: any) => l.part)).toEqual(["3a", "3c"]);
+    expect(preview.body.lines[0].factorId).toBe(wtt.id);
+    expect(preview.body.totalKg).toBeCloseTo(29300.1 * 0.03 + 38000 * 0.05 / 0.95, 0);
+
+    const gen = await state.agent.post(`/api/projects/${project.id}/cat3`).send({ lossRatePct: 5 });
+    expect(gen.body).toMatchObject({ created: 2, replaced: 0 });
+    const again = await state.agent.post(`/api/projects/${project.id}/cat3`).send({ lossRatePct: 7 });
+    expect(again.body).toMatchObject({ created: 2, replaced: 2 });
+    const cat3 = (await mockStorage.getEmissionEntriesByProject(project.id, state.orgId)).filter((e: any) => e.scopeCategory === "cat3_fuel_energy");
+    expect(cat3).toHaveLength(2);
+    expect(cat3.find((e: any) => e.dataQuality === "estimated").totalCo2e).toBeCloseTo(38000 * 0.07 / 0.93, 1);
+    expect((await state.agent.get(`/api/projects/${project.id}/cat3`)).body.existingCount).toBe(2);
+  });
+});

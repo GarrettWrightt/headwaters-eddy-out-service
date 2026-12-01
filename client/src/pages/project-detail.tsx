@@ -91,6 +91,7 @@ import {
   Truck,
   GitCompareArrows,
   ListChecks,
+  Fuel,
   ClipboardList,
   TrendingDown,
 } from "lucide-react";
@@ -933,6 +934,11 @@ export default function ProjectDetail() {
               <DropdownMenuItem asChild>
                 <Link href={`/projects/${id}/scope3-screening`} data-testid="link-view-scope3-screening">
                   <ListChecks className="h-4 w-4 mr-2" /> Scope 3 screening
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <Link href={`/projects/${id}/category-3`} data-testid="link-view-cat3">
+                  <Fuel className="h-4 w-4 mr-2" /> Category 3 calculator
                 </Link>
               </DropdownMenuItem>
               <DropdownMenuItem asChild>
