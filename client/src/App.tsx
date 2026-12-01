@@ -29,6 +29,7 @@ import ImportAccounting from "@/pages/import-accounting";
 import SupplierRequests from "@/pages/supplier-requests";
 import Portfolio from "@/pages/portfolio";
 import Compare from "@/pages/compare";
+import SharedInventory from "@/pages/shared-inventory";
 import SupplierResponse from "@/pages/supplier-response";
 import DataValidation from "@/pages/data-validation";
 import ReductionTargets from "@/pages/reduction-targets";
@@ -227,6 +228,7 @@ function RouterWithAuth() {
       <Route path="/help" component={Help} />
       <Route path="/shared/checklist" component={SharedChecklist} />
       <Route path="/supplier/:token" component={SupplierResponse} />
+      <Route path="/share/:token" component={SharedInventory} />
       <Route path="/privacy" component={Privacy} />
       <Route path="/terms" component={Terms} />
       <Route>
@@ -241,7 +243,7 @@ initAnalytics();
 // Feedback and analytics consent belong to app users, not suppliers answering a data request.
 function AppChrome() {
   const [location] = useLocation();
-  if (location.startsWith("/supplier/")) return null;
+  if (location.startsWith("/supplier/") || location.startsWith("/share/")) return null;
   return (
     <>
       <FeedbackWidget />

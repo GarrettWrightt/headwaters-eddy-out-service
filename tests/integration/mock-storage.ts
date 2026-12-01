@@ -6,7 +6,7 @@ import type { IStorage } from "../../server/storage";
 import type {
   User, InsertUser, Client, InsertClient, Project, InsertProject,
   EmissionFactor, InsertEmissionFactor, EmissionEntry, InsertEmissionEntry,
-  AuditLog, InsertAuditLog, Document, InsertDocument, ReductionTarget, InsertReductionTarget, Scope2Instrument, SupplierRequest,
+  AuditLog, InsertAuditLog, Document, InsertDocument, ReductionTarget, InsertReductionTarget, Scope2Instrument, SupplierRequest, ProjectShare,
   Organization, InsertOrganization, Invitation, InsertInvitation, PasswordResetToken,
   TelemetryMeterReading, InsertTelemetryMeterReading,
 } from "../../shared/schema";
@@ -28,6 +28,7 @@ export function createMockStorage(): IStorage {
   const reductionTargets = new Map<string, ReductionTarget>();
   const scope2Instruments = new Map<string, Scope2Instrument>();
   const supplierRequests = new Map<string, SupplierRequest>();
+  const projectShares = new Map<string, ProjectShare>();
   const invitations = new Map<string, Invitation>();
   const passwordResetTokens = new Map<string, PasswordResetToken>();
   const telemetryReadings = new Map<string, TelemetryMeterReading>();
@@ -376,6 +377,25 @@ export function createMockStorage(): IStorage {
       if (!existing) return undefined;
       const updated = { ...existing, ...fields };
       supplierRequests.set(id, updated);
+      return updated;
+    },
+
+    async getProjectShares(projectId) { return [...projectShares.values()].filter(r => r.projectId === projectId); },
+    async getProjectShare(id, organizationId) {
+      const r = projectShares.get(id);
+      return r && r.organizationId === organizationId ? r : undefined;
+    },
+    async getProjectShareByToken(token) { return [...projectShares.values()].find(r => r.token === token); },
+    async createProjectShare(share) {
+      const created = { id: nextId(), createdAt: new Date(), label: null, expiresAt: null, revokedAt: null, viewCount: 0, lastViewedAt: null, createdBy: null, ...share } as ProjectShare;
+      projectShares.set(created.id, created);
+      return created;
+    },
+    async updateProjectShare(id, fields) {
+      const existing = projectShares.get(id);
+      if (!existing) return undefined;
+      const updated = { ...existing, ...fields };
+      projectShares.set(id, updated);
       return updated;
     },
 

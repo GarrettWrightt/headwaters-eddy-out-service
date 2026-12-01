@@ -432,6 +432,28 @@ export const insertSupplierRequestSchema = z.object({
 export type SupplierRequest = typeof supplierRequests.$inferSelect;
 export type InsertSupplierRequest = typeof supplierRequests.$inferInsert;
 
+// Read-only client share links for one inventory. The token is the only credential.
+export const projectShares = pgTable("project_shares", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  organizationId: varchar("organization_id").notNull().references(() => organizations.id),
+  projectId: varchar("project_id").notNull().references(() => projects.id),
+  token: varchar("token", { length: 64 }).notNull().unique(),
+  label: text("label"),
+  expiresAt: timestamp("expires_at"),
+  revokedAt: timestamp("revoked_at"),
+  viewCount: integer("view_count").notNull().default(0),
+  lastViewedAt: timestamp("last_viewed_at"),
+  createdBy: varchar("created_by"),
+  createdAt: timestamp("created_at").defaultNow(),
+}, (t) => [index("project_shares_project_idx").on(t.projectId)]);
+
+export const insertProjectShareSchema = z.object({
+  label: z.string().trim().max(120).optional(),
+  expiresInDays: z.coerce.number().int().min(1).max(365).optional().or(z.literal("")).transform((v) => (v === "" ? undefined : v)),
+});
+export type ProjectShare = typeof projectShares.$inferSelect;
+export type InsertProjectShare = typeof projectShares.$inferInsert;
+
 export const reductionTargets = pgTable("reduction_targets", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   projectId: varchar("project_id").notNull().references(() => projects.id),

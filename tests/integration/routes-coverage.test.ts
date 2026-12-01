@@ -1812,3 +1812,39 @@ describe("Year-over-year comparison", () => {
     expect((await outsider.agent.get(`/api/projects/${y2025.id}/comparison`)).status).toBe(403);
   });
 });
+
+describe("Client share links", () => {
+  it("serves a read-only summary until revoked or expired", async () => {
+    const state = await bootAsAdmin();
+    const client = await mockStorage.createClient({ name: "Share Co", organizationId: state.orgId } as any);
+    const mk = (name: string, year: number) => mockStorage.createProject({ name, reportingPeriodStart: `${year}-01-01`, reportingPeriodEnd: `${year}-12-31`, clientId: client.id, organizationId: state.orgId } as any);
+    const prior = await mk("FY2024", 2024);
+    const project = await mk("FY2025", 2025);
+    await mockStorage.createEmissionEntry({ projectId: prior.id, scope: 1, scopeCategory: "stationary_combustion", description: "Gas", activityData: 1, activityUnit: "kWh", totalCo2e: 10_000, evidenceReference: "secret-invoice.pdf" } as any);
+    await mockStorage.createEmissionEntry({ projectId: project.id, scope: 1, scopeCategory: "stationary_combustion", description: "Gas", activityData: 1, activityUnit: "kWh", totalCo2e: 8_000, evidenceReference: "secret-invoice.pdf", notes: "internal note" } as any);
+
+    const created = await state.agent.post(`/api/projects/${project.id}/shares`).send({ label: "Board pack" });
+    expect(created.status).toBe(201);
+    expect(created.body.link).toMatch(/\/share\/[0-9a-f]{64}$/);
+    const anon = request(state.app);
+    const view = await anon.get(`/api/public/shares/${created.body.token}`);
+    expect(view.status).toBe(200);
+    expect(view.body.inventory).toMatchObject({ name: "FY2025", client: "Share Co" });
+    expect(view.body.totals.scope1T).toBeCloseTo(8);
+    expect(view.body.yoy).toMatchObject({ previousYear: "2024", deltaT: -2 });
+    expect(JSON.stringify(view.body)).not.toMatch(/secret-invoice|internal note|organizationId/);
+
+    const list = await state.agent.get(`/api/projects/${project.id}/shares`);
+    expect(list.body[0]).toMatchObject({ viewCount: 1, state: "active" });
+
+    expect((await state.agent.post(`/api/shares/${created.body.id}/revoke`).send({})).body.state).toBe("revoked");
+    expect((await anon.get(`/api/public/shares/${created.body.token}`)).status).toBe(410);
+
+    const expiring = await state.agent.post(`/api/projects/${project.id}/shares`).send({ expiresInDays: 7 });
+    await mockStorage.updateProjectShare(expiring.body.id, { expiresAt: new Date(Date.now() - 1000) });
+    expect((await anon.get(`/api/public/shares/${expiring.body.token}`)).status).toBe(410);
+
+    const outsider = await bootAsAdmin();
+    expect((await outsider.agent.post(`/api/shares/${created.body.id}/revoke`).send({})).status).toBe(404);
+  });
+});

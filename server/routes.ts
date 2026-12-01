@@ -2,7 +2,7 @@ import type { Express, Request, Response, NextFunction } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { requireAuth, requireEditor, requireAdmin, requireActiveSubscription, getOrgId } from "./middleware";
-import { insertClientSchema, insertProjectSchema, insertEmissionEntrySchema, insertDocumentSchema, insertReductionTargetSchema, insertScope2InstrumentSchema, insertSupplierRequestSchema, type SupplierRequest, insertUserSchema, updateOrganizationBrandingSchema, createCustomEmissionFactorSchema, CURRENT_TERMS_VERSION } from "@shared/schema";
+import { insertClientSchema, insertProjectSchema, insertEmissionEntrySchema, insertDocumentSchema, insertReductionTargetSchema, insertScope2InstrumentSchema, insertSupplierRequestSchema, type SupplierRequest, insertProjectShareSchema, type ProjectShare, insertUserSchema, updateOrganizationBrandingSchema, createCustomEmissionFactorSchema, CURRENT_TERMS_VERSION } from "@shared/schema";
 import { PLAN_TIERS, PLAN_NAMES, PLAN_LIMITS } from "@shared/plan-tiers";
 import { getAssistantReply } from "./assistant";
 import type { EmissionFactor, InsertEmissionEntry } from "@shared/schema";
@@ -1591,8 +1591,116 @@ export async function registerRoutes(
     res.status(204).send();
   });
 
-  // ── Supplier data requests ────────────────────────────────────────────────
+  // Public token endpoints (supplier forms, client share links) share one rate limit.
   const supplierPublicLimit = process.env.NODE_ENV === "test" ? ((_q: Request, _r: Response, n: () => void) => n()) : createRateLimiter(30, 15 * 60 * 1000);
+
+  // ── Client share links (read-only summary of one inventory) ─────────────────
+  const shareLink = (r: ProjectShare, req: Request) => `${getAppUrl(req)}/share/${r.token}`;
+  const shareState = (r: ProjectShare) => r.revokedAt ? "revoked" : r.expiresAt && r.expiresAt.getTime() < Date.now() ? "expired" : "active";
+
+  app.get("/api/projects/:id/shares", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const project = await storage.getProject(p(req.params.id), orgId);
+    if (!project) return res.status(403).json({ message: "Access denied" });
+    const rows = (await storage.getProjectShares(project.id)).sort((a, b) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0));
+    res.json(rows.map(r => ({ ...r, link: shareLink(r, req), state: shareState(r) })));
+  });
+
+  app.post("/api/projects/:id/shares", requireEditor, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const project = await storage.getProject(p(req.params.id), orgId);
+    if (!project) return res.status(403).json({ message: "Access denied" });
+    const parsed = insertProjectShareSchema.safeParse(req.body ?? {});
+    if (!parsed.success) return res.status(400).json(formatZodError(parsed.error));
+    const created = await storage.createProjectShare({
+      organizationId: orgId, projectId: project.id, token: randomBytes(32).toString("hex"),
+      label: parsed.data.label || null,
+      expiresAt: parsed.data.expiresInDays ? new Date(Date.now() + parsed.data.expiresInDays * 86_400_000) : null,
+      createdBy: (req.user as any)?.id,
+    });
+    await storage.createAuditLog({ organizationId: orgId, projectId: project.id, action: "create_share_link", entityType: "project_share", entityId: created.id, userId: (req.user as any)?.id, notes: `Created a read-only client link${created.label ? ` (${created.label})` : ""}${created.expiresAt ? `, expires ${created.expiresAt.toISOString().slice(0, 10)}` : ""}` });
+    res.status(201).json({ ...created, link: shareLink(created, req), state: shareState(created) });
+  });
+
+  app.post("/api/shares/:id/revoke", requireEditor, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const row = await storage.getProjectShare(p(req.params.id), orgId);
+    if (!row) return res.status(404).json({ message: "Link not found" });
+    const updated = await storage.updateProjectShare(row.id, { revokedAt: row.revokedAt ?? new Date() });
+    await storage.createAuditLog({ organizationId: orgId, projectId: row.projectId, action: "revoke_share_link", entityType: "project_share", entityId: row.id, userId: (req.user as any)?.id, notes: "Revoked a read-only client link" });
+    res.json({ ...updated!, link: shareLink(updated!, req), state: shareState(updated!) });
+  });
+
+  async function activeShare(token: string) {
+    const share = await storage.getProjectShareByToken(token);
+    if (!share) return { error: 404, message: "This link is not valid." } as const;
+    const state = shareState(share);
+    if (state !== "active") return { error: 410, message: state === "revoked" ? "This link has been turned off. Ask your consultant for a new one." : "This link has expired. Ask your consultant for a new one." } as const;
+    return { share } as const;
+  }
+
+  app.get("/api/public/shares/:token", supplierPublicLimit, async (req, res) => {
+    const found = await activeShare(p(req.params.token));
+    if ("error" in found) return res.status(found.error!).json({ message: found.message });
+    const { share } = found;
+    const data = await disclosureData(share.projectId, share.organizationId);
+    if (!data) return res.status(404).json({ message: "This link is not valid." });
+    const { project, summary, frameworks, quality } = data;
+    const [org, client, entries] = await Promise.all([
+      storage.getOrganization(share.organizationId),
+      project.clientId ? storage.getClient(project.clientId, share.organizationId) : Promise.resolve(undefined),
+      storage.getEmissionEntriesByProject(project.id, share.organizationId),
+    ]);
+    // Year-over-year headline against the same client's previous inventory, when one exists.
+    let yoy: { previousYear: string; deltaT: number; deltaPct: number | null } | null = null;
+    const prior = (await storage.getProjects(share.organizationId))
+      .filter(x => x.id !== project.id && x.clientId === project.clientId && String(x.reportingPeriodEnd) < String(project.reportingPeriodStart))
+      .sort((a, b) => String(b.reportingPeriodEnd).localeCompare(String(a.reportingPeriodEnd)))[0];
+    if (prior) {
+      const c = compareInventories((await storage.getEmissionEntriesByProject(prior.id, share.organizationId)) as any, entries as any);
+      yoy = { previousYear: String(prior.reportingPeriodEnd).slice(0, 4), deltaT: c.deltaT, deltaPct: c.deltaPct };
+    }
+    await storage.updateProjectShare(share.id, { viewCount: (share.viewCount ?? 0) + 1, lastViewedAt: new Date() });
+    res.setHeader("Cache-Control", "private, no-store");
+    res.json({
+      inventory: {
+        name: project.name, client: client?.name ?? null, periodStart: project.reportingPeriodStart, periodEnd: project.reportingPeriodEnd,
+        baseYear: project.baselineYear, location: summary.location, consolidationApproach: summary.consolidationApproach,
+        signedOff: !!project.lockedAt, signedOffAt: project.lockedAt,
+      },
+      totals: { scope1T: summary.scope1T, scope2LocationT: summary.scope2.locationT, scope2MarketT: summary.scope2.marketT, scope3T: summary.scope3T, totalLocationT: summary.totalLocationT, totalMarketT: summary.totalMarketT },
+      scope3ByCategory: summary.scope3ByCategory.filter(c => c.tco2e > 0),
+      topSources: [...entries].sort((a, b) => (b.totalCo2e ?? 0) - (a.totalCo2e ?? 0)).slice(0, 8)
+        .map(e => ({ description: e.description, scope: e.scope, tco2e: (e.totalCo2e ?? 0) / 1000 })),
+      intensity: summary.intensity,
+      quality: entries.length ? { score: quality.score, grade: quality.grade } : null,
+      verifiedShare: summary.verifiedShare,
+      readiness: frameworks.map(f => ({ key: f.key, name: f.name, readiness: f.readiness })),
+      yoy,
+      brand: { name: org?.firmName || org?.name || "Your consultant", color: org?.brandColor ?? null, whiteLabel: !!org?.whiteLabel, hasLogo: !!org?.logoUrl },
+      generatedAt: new Date().toISOString(),
+    });
+  });
+
+  app.get("/api/public/shares/:token/logo", supplierPublicLimit, async (req, res) => {
+    const found = await activeShare(p(req.params.token));
+    if ("error" in found) return res.status(404).end();
+    const org = await storage.getOrganization(found.share.organizationId);
+    if (!org?.logoUrl) return res.status(404).end();
+    try {
+      const image = await logoStorage.read(org.id, org.logoUrl);
+      res.setHeader("Cache-Control", "private, max-age=300");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.type(image.type === "jpg" ? "image/jpeg" : `image/${image.type}`).send(image.data);
+    } catch {
+      res.status(404).end();
+    }
+  });
+
+  // ── Supplier data requests ────────────────────────────────────────────────
   const publicSupplierView = (r: SupplierRequest) => ({ id: r.id, supplierName: r.supplierName, status: r.status, respondedAt: r.respondedAt, response: r.response });
   const requestView = (r: SupplierRequest, req: Request) => {
     const response = r.response ? supplierResponseSchema.safeParse(r.response) : null;

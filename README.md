@@ -32,6 +32,9 @@ PostgreSQL; nothing depends on Replit services.
 - **Year-over-year comparison** (`/projects/:id/compare`): matches sources across two inventories and splits
   each change into an activity effect and an emission-factor effect, lists new and removed sources, and
   writes plain-language highlights for the client
+- **Client share links**: a read-only, branded summary of one inventory (totals, scopes, largest sources,
+  Scope 3 categories, data quality, readiness, change versus last year) that a client opens without an
+  account; links can expire, can be turned off, and count views. Evidence, notes and the audit trail stay private
 - **Consultant portfolio** (`/portfolio`): every client inventory on one sortable screen with footprint,
   scope mix, data quality, sign-off, framework readiness and intensity benchmarked against your other
   clients (by industry when three or more share one); exports to CSV. No data crosses organizations

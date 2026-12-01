@@ -15,6 +15,7 @@ import {
   type ReductionTarget, type InsertReductionTarget,
   type Scope2Instrument, type InsertScope2Instrument, scope2Instruments,
   type SupplierRequest, type InsertSupplierRequest, supplierRequests,
+  type ProjectShare, type InsertProjectShare, projectShares,
   type Organization, type InsertOrganization,
   type Invitation, type InsertInvitation,
   type PasswordResetToken,
@@ -106,6 +107,11 @@ export interface IStorage {
   getSupplierRequestByToken(token: string): Promise<SupplierRequest | undefined>;
   createSupplierRequest(request: InsertSupplierRequest): Promise<SupplierRequest>;
   updateSupplierRequest(id: string, fields: Partial<SupplierRequest>): Promise<SupplierRequest | undefined>;
+  getProjectShares(projectId: string): Promise<ProjectShare[]>;
+  getProjectShare(id: string, organizationId: string): Promise<ProjectShare | undefined>;
+  getProjectShareByToken(token: string): Promise<ProjectShare | undefined>;
+  createProjectShare(share: InsertProjectShare): Promise<ProjectShare>;
+  updateProjectShare(id: string, fields: Partial<ProjectShare>): Promise<ProjectShare | undefined>;
 
   getTelemetryReading(organizationId: string, sensorId: string): Promise<TelemetryMeterReading | undefined>;
   getTelemetryReadingsByProject(projectId: string, organizationId: string): Promise<TelemetryMeterReading[]>;
@@ -349,6 +355,7 @@ export class DatabaseStorage implements IStorage {
     await db.delete(telemetryMeterReadings).where(eq(telemetryMeterReadings.projectId, id));
     await db.delete(scope2Instruments).where(eq(scope2Instruments.projectId, id));
     await db.delete(supplierRequests).where(eq(supplierRequests.projectId, id));
+    await db.delete(projectShares).where(eq(projectShares.projectId, id));
     await db.delete(projects).where(
       and(eq(projects.id, id), eq(projects.organizationId, organizationId))
     );
@@ -568,6 +575,30 @@ export class DatabaseStorage implements IStorage {
 
   async updateSupplierRequest(id: string, fields: Partial<SupplierRequest>) {
     const [updated] = await db.update(supplierRequests).set(fields).where(eq(supplierRequests.id, id)).returning();
+    return updated;
+  }
+
+  async getProjectShares(projectId: string) {
+    return db.select().from(projectShares).where(eq(projectShares.projectId, projectId));
+  }
+
+  async getProjectShare(id: string, organizationId: string) {
+    const [row] = await db.select().from(projectShares).where(and(eq(projectShares.id, id), eq(projectShares.organizationId, organizationId)));
+    return row;
+  }
+
+  async getProjectShareByToken(token: string) {
+    const [row] = await db.select().from(projectShares).where(eq(projectShares.token, token));
+    return row;
+  }
+
+  async createProjectShare(share: InsertProjectShare) {
+    const [created] = await db.insert(projectShares).values(share).returning();
+    return created;
+  }
+
+  async updateProjectShare(id: string, fields: Partial<ProjectShare>) {
+    const [updated] = await db.update(projectShares).set(fields).where(eq(projectShares.id, id)).returning();
     return updated;
   }
 

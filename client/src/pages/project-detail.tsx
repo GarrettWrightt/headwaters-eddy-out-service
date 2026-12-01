@@ -98,6 +98,7 @@ import { QuickQuestions } from "@/components/quick-questions";
 import TelemetryReadingsPanel from "@/components/telemetry-readings-panel";
 import InventoryBoundaryPanel from "@/components/inventory-boundary-panel";
 import { DataQualityCard } from "@/components/data-quality-card";
+import { ShareDialog } from "@/components/share-dialog";
 import { SignoffPanel } from "@/components/signoff-panel";
 import { scopeCategories, dataQualityOptions, verificationStatusOptions } from "@shared/schema";
 import { boundaryStatuses, effectiveBoundary } from "@shared/inventory-boundary";
@@ -147,6 +148,7 @@ export default function ProjectDetail() {
   const search = useSearch();
   const openedCollectLink = useRef("");
   const [entryDialogOpen, setEntryDialogOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const [entryMethod, setEntryMethod] = useState<"guided" | "manual" | "scope3" | null>(null);
   const [scope3CategoryKey, setScope3CategoryKey] = useState<string | null>(null);
   const [entryUnitValue, setEntryUnitValue] = useState("");
@@ -895,6 +897,10 @@ export default function ProjectDetail() {
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => setShareOpen(true)} data-testid="menu-share-client">
+                <Link2 className="h-4 w-4 mr-2" /> Share with client
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
               <DropdownMenuLabel>View</DropdownMenuLabel>
               <DropdownMenuItem asChild>
                 <Link href={`/projects/${id}/ghg-report`} data-testid="link-view-ghg-report">
@@ -1686,6 +1692,7 @@ export default function ProjectDetail() {
 
       <InventoryBoundaryPanel project={project} entries={entries ?? []} canWrite={canWrite || isAdmin} />
 
+      <ShareDialog projectId={id} open={shareOpen} onOpenChange={setShareOpen} />
       <SignoffPanel project={project} />
 
       <DataQualityCard projectId={project.id} />
