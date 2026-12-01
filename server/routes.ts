@@ -11,6 +11,7 @@ import { runProjectVerification, verifyEntry } from "@shared/verification";
 import { scoreInventory } from "@shared/data-quality";
 import { compareInventories } from "@shared/yoy";
 import { classifyIndustry, industryLabels, screenCategories, type Industry } from "@shared/scope3-screening";
+import { generateDisclosurePdf } from "./disclosure-pdf";
 import { reminderDue, reminderSchedule } from "@shared/reminders";
 import { buildMacc, costPerTonne, suggestActions, targetGap } from "@shared/macc";
 import { assessRecalculation, isBaseYearInventory, snapshotOf } from "@shared/recalculation";
@@ -1483,6 +1484,34 @@ export async function registerRoutes(
     res.send(disclosuresToCsv(selected));
   });
 
+  app.get("/api/projects/:id/disclosures.pdf", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const data = await disclosureData(p(req.params.id), orgId);
+    if (!data) return res.status(403).json({ message: "Access denied" });
+    const key = typeof req.query.framework === "string" ? req.query.framework : "";
+    const selected = key ? data.frameworks.filter(f => f.key === key) : data.frameworks;
+    if (!selected.length) return res.status(404).json({ message: "Unknown framework" });
+    const [org, client] = await Promise.all([
+      storage.getOrganization(orgId),
+      data.project.clientId ? storage.getClient(data.project.clientId, orgId) : Promise.resolve(undefined),
+    ]);
+    let logo: { data: Buffer; type: string } | undefined;
+    if (org?.logoUrl) { try { logo = await logoStorage.read(orgId, org.logoUrl); } catch { logo = undefined; } }
+    const pdf = await generateDisclosurePdf({
+      summary: data.summary, frameworks: selected, inventoryName: data.project.name, clientName: client?.name ?? null,
+      quality: data.quality.score != null ? { score: data.quality.score, grade: data.quality.grade } : null,
+      boundaryLines: boundaryReportLines(data.project.inventoryBoundary),
+      signedOffAt: data.project.lockedAt ?? null,
+      brand: { name: org?.firmName || org?.name || "Headwaters", color: org?.brandColor, whiteLabel: !!org?.whiteLabel, logo },
+    });
+    const safeName = data.project.name.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").slice(0, 60) || "project";
+    await storage.createAuditLog({ organizationId: orgId, projectId: data.project.id, action: "export_disclosure_pdf", entityType: "project", entityId: data.project.id, userId: (req.user as any)?.id, notes: `Exported ${key || "all frameworks"} disclosure PDF` });
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="${safeName}-${key || "all-frameworks"}-disclosure.pdf"`);
+    res.send(Buffer.from(pdf));
+  });
+
   // ── Inventory sign-off: preparer submits, a different admin approves (locks), admins reopen with a reason ──
   const signoffState = (pr: { submittedAt: Date | null; lockedAt: Date | null }) =>
     pr.lockedAt ? "approved" : pr.submittedAt ? "submitted" : "draft";
@@ -1892,7 +1921,7 @@ export async function registerRoutes(
       topSources: [...entries].sort((a, b) => (b.totalCo2e ?? 0) - (a.totalCo2e ?? 0)).slice(0, 8)
         .map(e => ({ description: e.description, scope: e.scope, tco2e: (e.totalCo2e ?? 0) / 1000 })),
       intensity: summary.intensity,
-      quality: entries.length ? { score: quality.score, grade: quality.grade } : null,
+      quality: quality.score != null ? { score: quality.score, grade: quality.grade } : null,
       verifiedShare: summary.verifiedShare,
       readiness: frameworks.map(f => ({ key: f.key, name: f.name, readiness: f.readiness })),
       yoy,

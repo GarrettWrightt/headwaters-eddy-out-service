@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useParams, Link } from "wouter";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Download, FileCheck2, Leaf, Trash2, Plus, CheckCircle2, AlertTriangle, CircleDashed, Info } from "lucide-react";
+import { FileDown, ArrowLeft, Download, FileCheck2, Leaf, Trash2, Plus, CheckCircle2, AlertTriangle, CircleDashed, Info } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -196,9 +196,10 @@ function FrameworkTable({ fw, projectId }: { fw: FrameworkDisclosure; projectId:
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="max-w-3xl text-xs text-muted-foreground">{fw.scopeNote}</p>
-        <a href={`/api/projects/${projectId}/disclosures.csv?framework=${fw.key}`} download>
-          <Button size="sm" variant="outline" className="gap-1"><Download className="h-4 w-4" /> CSV</Button>
-        </a>
+        <div className="flex gap-2">
+          <Button asChild size="sm" className="gap-1" data-testid={`button-pdf-${fw.key}`}><a href={`/api/projects/${projectId}/disclosures.pdf?framework=${fw.key}`} download><FileDown className="h-4 w-4" /> PDF</a></Button>
+          <Button asChild size="sm" variant="outline" className="gap-1"><a href={`/api/projects/${projectId}/disclosures.csv?framework=${fw.key}`} download><Download className="h-4 w-4" /> CSV</a></Button>
+        </div>
       </div>
       <div className="flex items-center gap-3">
         <Progress value={fw.readiness * 100} className="h-2 max-w-xs" />
@@ -253,8 +254,9 @@ export default function Disclosures() {
           <h1 className="text-3xl font-bold tracking-tight flex items-center gap-2" data-testid="text-disclosures-title"><FileCheck2 className="h-7 w-7 text-primary" /> Disclosure center</h1>
           <p className="text-sm text-muted-foreground mt-0.5">{project.name} · {s.period.start} to {s.period.end}{s.location ? ` · ${s.location}` : ""}</p>
         </div>
-        <div className="ml-auto">
-          <a href={`/api/projects/${id}/disclosures.csv`} download><Button variant="outline" className="gap-1" data-testid="button-download-all"><Download className="h-4 w-4" /> All frameworks (CSV)</Button></a>
+        <div className="ml-auto flex flex-wrap gap-2">
+          <Button asChild className="gap-1" data-testid="button-download-all-pdf"><a href={`/api/projects/${id}/disclosures.pdf`} download><FileDown className="h-4 w-4" /> All frameworks (PDF)</a></Button>
+          <Button asChild variant="outline" className="gap-1" data-testid="button-download-all"><a href={`/api/projects/${id}/disclosures.csv`} download><Download className="h-4 w-4" /> CSV</a></Button>
         </div>
       </div>
 

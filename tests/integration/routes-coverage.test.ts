@@ -1947,3 +1947,21 @@ describe("Data collection tasks", () => {
     expect((await outsider.agent.patch(`/api/data-tasks/${created.body.id}`).send({ status: "open" })).status).toBe(404);
   });
 });
+
+describe("Disclosure PDF export", () => {
+  it("returns a PDF per framework and for all frameworks", async () => {
+    const state = await bootAsAdmin();
+    const client = await mockStorage.createClient({ name: "PDF Co", organizationId: state.orgId } as any);
+    const project = await mockStorage.createProject({ name: "FY2025", reportingPeriodStart: "2025-01-01", reportingPeriodEnd: "2025-12-31", clientId: client.id, organizationId: state.orgId, revenue: 1_000_000 } as any);
+    await mockStorage.createEmissionEntry({ projectId: project.id, scope: 1, scopeCategory: "stationary_combustion", description: "Gas", activityData: 1, activityUnit: "kWh", totalCo2e: 5_000, co2Emissions: 5_000, dataQuality: "measured" } as any);
+    const binary = (res: any, cb: any) => { const chunks: Buffer[] = []; res.on("data", (c: Buffer) => chunks.push(c)); res.on("end", () => cb(null, Buffer.concat(chunks))); };
+    const one = await state.agent.get(`/api/projects/${project.id}/disclosures.pdf?framework=sb253`).buffer(true).parse(binary);
+    expect(one.status).toBe(200);
+    expect(one.headers["content-type"]).toBe("application/pdf");
+    expect(one.headers["content-disposition"]).toMatch(/FY2025-sb253-disclosure\.pdf/);
+    expect((one.body as Buffer).subarray(0, 5).toString()).toBe("%PDF-");
+    expect((await state.agent.get(`/api/projects/${project.id}/disclosures.pdf?framework=nope`)).status).toBe(404);
+    const outsider = await bootAsAdmin();
+    expect((await outsider.agent.get(`/api/projects/${project.id}/disclosures.pdf`)).status).toBe(403);
+  });
+});
