@@ -1785,3 +1785,30 @@ describe("White-label branding settings", () => {
     expect((await state.agent.patch("/api/organizations/branding").send({ brandColor: "" })).body.brandColor).toBeNull();
   });
 });
+
+describe("Year-over-year comparison", () => {
+  it("compares with the same client's previous inventory by default", async () => {
+    const state = await bootAsAdmin();
+    const client = await mockStorage.createClient({ name: "YoY Co", organizationId: state.orgId } as any);
+    const other = await mockStorage.createClient({ name: "Other Co", organizationId: state.orgId } as any);
+    const mk = (name: string, year: number, clientId = client.id) => mockStorage.createProject({ name, reportingPeriodStart: `${year}-01-01`, reportingPeriodEnd: `${year}-12-31`, clientId, organizationId: state.orgId } as any);
+    const y2023 = await mk("FY2023", 2023);
+    const y2024 = await mk("FY2024", 2024);
+    const y2025 = await mk("FY2025", 2025);
+    await mk("Other 2024", 2024, other.id);
+    const add = (projectId: string, kwh: number, kg: number) => mockStorage.createEmissionEntry({ projectId, scope: 2, scopeCategory: "purchased_electricity", description: "Electricity", activityData: kwh, activityUnit: "kWh", totalCo2e: kg } as any);
+    await add(y2024.id, 100_000, 50_000);
+    await add(y2025.id, 120_000, 48_000);
+
+    const res = await state.agent.get(`/api/projects/${y2025.id}/comparison`);
+    expect(res.status).toBe(200);
+    expect(res.body.previous.id).toBe(y2024.id);
+    expect(res.body.options.map((o: any) => o.name)).toEqual(["FY2024", "FY2023"]);
+    expect(res.body.comparison.effects).toMatchObject({ activityT: 10, factorT: -12 });
+
+    const chosen = await state.agent.get(`/api/projects/${y2025.id}/comparison?with=${y2023.id}`);
+    expect(chosen.body.comparison.effects.newSourcesT).toBeCloseTo(48);
+    const outsider = await bootAsAdmin();
+    expect((await outsider.agent.get(`/api/projects/${y2025.id}/comparison`)).status).toBe(403);
+  });
+});

@@ -9,6 +9,7 @@ import type { EmissionFactor, InsertEmissionEntry } from "@shared/schema";
 import { boundaryDecisionSchema, boundaryReportLines } from "@shared/inventory-boundary";
 import { runProjectVerification, verifyEntry } from "@shared/verification";
 import { scoreInventory } from "@shared/data-quality";
+import { compareInventories } from "@shared/yoy";
 import { assessRecalculation, isBaseYearInventory, snapshotOf } from "@shared/recalculation";
 import { benchmarkRows, portfolioTotals, type PortfolioRow } from "@shared/portfolio";
 import { allocateSupplierEmissions, supplierResponseSchema } from "@shared/supplier-data";
@@ -1426,6 +1427,34 @@ export async function registerRoutes(
     res.json({
       totals: portfolioTotals(rows),
       rows: rows.map(r => ({ ...r, benchmarks: benchmarks.get(r.projectId) ?? [] })),
+    });
+  });
+
+  // Year-over-year: compare with another inventory (default: the same client's previous period).
+  app.get("/api/projects/:id/comparison", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const project = await storage.getProject(p(req.params.id), orgId);
+    if (!project) return res.status(403).json({ message: "Access denied" });
+    const all = await storage.getProjects(orgId);
+    const candidates = all
+      .filter(x => x.id !== project.id && (!project.clientId || x.clientId === project.clientId))
+      .sort((a, b) => String(b.reportingPeriodEnd).localeCompare(String(a.reportingPeriodEnd)));
+    const requested = typeof req.query.with === "string" ? req.query.with : null;
+    const other = requested
+      ? candidates.find(x => x.id === requested)
+      : candidates.find(x => String(x.reportingPeriodEnd) < String(project.reportingPeriodStart)) ?? candidates[0];
+    const options = candidates.map(x => ({ id: x.id, name: x.name, periodStart: x.reportingPeriodStart, periodEnd: x.reportingPeriodEnd }));
+    if (requested && !other) return res.status(404).json({ message: "That inventory is not available for comparison." });
+    if (!other) return res.json({ previous: null, options, comparison: null });
+    const [prevEntries, curEntries] = await Promise.all([
+      storage.getEmissionEntriesByProject(other.id, orgId),
+      storage.getEmissionEntriesByProject(project.id, orgId),
+    ]);
+    res.json({
+      previous: { id: other.id, name: other.name, periodStart: other.reportingPeriodStart, periodEnd: other.reportingPeriodEnd },
+      options,
+      comparison: compareInventories(prevEntries as any, curEntries as any),
     });
   });
 

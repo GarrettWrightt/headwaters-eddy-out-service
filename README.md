@@ -29,6 +29,9 @@ PostgreSQL; nothing depends on Replit services.
 - **Disclosure center** (`/projects/:id/disclosures`): one inventory mapped to California SB 253,
   EFRAG VSME, ESRS E1, IFRS S2 and CDP, with readiness per framework, intensity metrics
   (per revenue, employee and floor area) and CSV export per framework
+- **Year-over-year comparison** (`/projects/:id/compare`): matches sources across two inventories and splits
+  each change into an activity effect and an emission-factor effect, lists new and removed sources, and
+  writes plain-language highlights for the client
 - **Consultant portfolio** (`/portfolio`): every client inventory on one sortable screen with footprint,
   scope mix, data quality, sign-off, framework readiness and intensity benchmarked against your other
   clients (by industry when three or more share one); exports to CSV. No data crosses organizations

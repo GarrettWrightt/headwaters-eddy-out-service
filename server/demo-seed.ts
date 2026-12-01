@@ -337,6 +337,36 @@ export async function seedDemoData() {
       insertedEntries.push(inserted);
     }
 
+    // --- Prior-year inventory for Alpine, so year-over-year comparison has data ---
+    const [alpinePrior] = await db.insert(projects).values({
+      organizationId: demoOrg.id,
+      clientId: alpine.id,
+      name: "Corporate GHG Emissions Report 2023",
+      reportingPeriodStart: "2023-01-01",
+      reportingPeriodEnd: "2023-12-31",
+      baselineYear: "2022",
+      methodology: "GHG Protocol Corporate Standard",
+      country: "US", stateProvince: "CO",
+      revenue: 44_000_000, employeeCount: 195, consolidationApproach: "operational_control",
+      status: "completed",
+      notes: "Prior-year inventory, before the boiler upgrade and the new logistics contract.",
+    }).returning();
+    // Activity in 2023 relative to 2024: more gas before the boiler upgrade, less production electricity.
+    const priorScale: Record<string, number> = { stationary_combustion: 1.18, mobile_combustion: 0.96, fugitive_emissions: 1.5, purchased_electricity: 0.91, cat6_business_travel: 0.8, cat1_purchased_goods: 0.93 };
+    for (const entry of alpineEntries) {
+      const k = priorScale[entry.scopeCategory];
+      const gases = entry as { co2Emissions?: number; ch4Emissions?: number; n2oEmissions?: number; evidenceReference?: string };
+      if (!k) continue; // sources added in 2024 (e.g. contracted freight) have no 2023 counterpart
+      await db.insert(emissionEntries).values({
+        ...entry,
+        projectId: alpinePrior.id,
+        activityData: entry.activityData * k,
+        co2Emissions: (gases.co2Emissions ?? 0) * k, ch4Emissions: (gases.ch4Emissions ?? 0) * k, n2oEmissions: (gases.n2oEmissions ?? 0) * k,
+        totalCo2e: entry.totalCo2e * k,
+        evidenceReference: gases.evidenceReference?.replace(/2024/g, "2023"),
+      } as any);
+    }
+
     // --- Reduction Targets ---
     const alpineTotal = alpineEntries.reduce((s, e) => s + e.totalCo2e, 0);
     const cascadeTotal = cascadeEntries.reduce((s, e) => s + e.totalCo2e, 0);

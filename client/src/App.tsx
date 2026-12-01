@@ -28,6 +28,7 @@ import ImportData from "@/pages/import-data";
 import ImportAccounting from "@/pages/import-accounting";
 import SupplierRequests from "@/pages/supplier-requests";
 import Portfolio from "@/pages/portfolio";
+import Compare from "@/pages/compare";
 import SupplierResponse from "@/pages/supplier-response";
 import DataValidation from "@/pages/data-validation";
 import ReductionTargets from "@/pages/reduction-targets";
@@ -120,6 +121,7 @@ function AppRoutes() {
       <Route path="/projects/:id/ghg-report" component={GHGReport} />
       <Route path="/projects/:id/disclosures" component={Disclosures} />
       <Route path="/projects/:id/suppliers" component={SupplierRequests} />
+      <Route path="/projects/:id/compare" component={Compare} />
       <Route path="/projects/:id/audit-document" component={AuditDocument} />
       <Route path="/projects/:id" component={ProjectDetail} />
       <Route path="/emission-factors" component={EmissionFactors} />
