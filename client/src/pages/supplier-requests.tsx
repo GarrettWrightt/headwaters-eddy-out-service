@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "wouter";
-import { ArrowLeft, Check, Copy, Loader2, Mail, Plus, Send, Truck, X } from "lucide-react";
+import { ArrowLeft, Check, Copy, Loader2, Mail, Network, Plus, Send, Truck, X } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -113,6 +113,8 @@ export default function SupplierRequests() {
         </Card>
       )}
 
+      <NetworkReuseCard projectId={id} onDone={invalidate} disabled={!!project?.lockedAt} />
+
       <Card>
         <CardHeader><CardTitle className="text-base">Requests</CardTitle></CardHeader>
         <CardContent className="space-y-3">
@@ -150,6 +152,69 @@ export default function SupplierRequests() {
 
       <RequestDialog open={open} onOpenChange={setOpen} projectId={id} spendEntries={spendEntries} onDone={invalidate} />
     </div>
+  );
+}
+
+interface NetSupplier { id: string; name: string; reportingYear: number | null; thirdPartyVerified: boolean; timesApplied: number }
+
+/** Reuse a supplier's saved answer on this project without asking again. */
+function NetworkReuseCard({ projectId, onDone, disabled }: { projectId: string; onDone: () => void; disabled: boolean }) {
+  const { toast } = useToast();
+  const { canWrite } = useAuth();
+  const { data } = useQuery<{ suppliers: NetSupplier[]; totalReuses: number }>({ queryKey: ["/api/supplier-network"] });
+  const [picked, setPicked] = useState<NetSupplier | null>(null);
+  const [spend, setSpend] = useState("");
+  const [currency, setCurrency] = useState("USD");
+  const [category, setCategory] = useState("cat1_purchased_goods");
+  const apply = useMutation({
+    mutationFn: async () => (await apiRequest("POST", `/api/projects/${projectId}/supplier-network/${picked!.id}/apply`, { spend, spendCurrency: currency, scopeCategory: category })).json(),
+    onSuccess: (r: { tco2e: number }) => {
+      onDone(); queryClient.invalidateQueries({ queryKey: ["/api/supplier-network"] }); setPicked(null); setSpend("");
+      toast({ title: `Added ${picked?.name}`, description: `${r.tco2e.toLocaleString(undefined, { maximumFractionDigits: 1 })} tCO2e allocated to this project.` });
+    },
+    onError: (e: Error) => toast({ title: "Could not apply", description: e.message, variant: "destructive" }),
+  });
+  if (!data || data.suppliers.length === 0) return null;
+  return (
+    <Card data-testid="card-supplier-network">
+      <CardHeader>
+        <CardTitle className="text-base flex items-center gap-2"><Network className="h-4 w-4 text-primary" /> Reuse from your supplier network</CardTitle>
+        <CardDescription>{data.suppliers.length} supplier{data.suppliers.length === 1 ? "" : "s"} have answered you before, reused {data.totalReuses} time{data.totalReuses === 1 ? "" : "s"}. Apply their figures here without asking again.</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-2">
+        {data.suppliers.slice(0, 8).map((sp) => (
+          <div key={sp.id} className="flex flex-wrap items-center gap-3 rounded-md border p-2.5 text-sm">
+            <div className="flex-1 min-w-[180px]">
+              <div className="flex items-center gap-2"><span className="font-medium">{sp.name}</span>{sp.thirdPartyVerified && <Badge variant="outline">Verified</Badge>}</div>
+              <span className="text-xs text-muted-foreground">{sp.reportingYear ? `FY${sp.reportingYear} · ` : ""}used {sp.timesApplied}×</span>
+            </div>
+            {canWrite && <Button size="sm" variant="outline" disabled={disabled} onClick={() => { setPicked(sp); setCategory("cat1_purchased_goods"); }} data-testid={`button-reuse-${sp.id}`}>Add to this project</Button>}
+          </div>
+        ))}
+      </CardContent>
+      <Dialog open={!!picked} onOpenChange={(o) => !o && setPicked(null)}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader><DialogTitle>Add {picked?.name}</DialogTitle><DialogDescription>Your spend with this supplier allocates their emissions to this client.</DialogDescription></DialogHeader>
+          <div className="space-y-3">
+            <div className="grid grid-cols-[1fr_6rem] gap-2">
+              <div className="space-y-1"><Label>Your annual spend</Label><Input type="number" min="0" value={spend} onChange={(e) => setSpend(e.target.value)} data-testid="input-network-spend" /></div>
+              <div className="space-y-1"><Label>Currency</Label><Input value={currency} maxLength={3} onChange={(e) => setCurrency(e.target.value.toUpperCase())} /></div>
+            </div>
+            <div className="space-y-1">
+              <Label>Category</Label>
+              <Select value={category} onValueChange={setCategory}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>{Object.entries(CATEGORIES).map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}</SelectContent>
+              </Select>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setPicked(null)}>Cancel</Button>
+            <Button disabled={!spend || apply.isPending} onClick={() => apply.mutate()} data-testid="button-confirm-reuse">{apply.isPending && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}Add</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </Card>
   );
 }
 

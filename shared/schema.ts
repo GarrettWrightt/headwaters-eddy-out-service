@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, varchar, integer, real, timestamp, boolean, jsonb, json, index, customType } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, integer, real, timestamp, boolean, jsonb, json, index, uniqueIndex, customType } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 import { PLAN_TIERS } from "./plan-tiers";
@@ -425,6 +425,24 @@ export const supplierRequests = pgTable("supplier_requests", {
   createdBy: varchar("created_by"),
   createdAt: timestamp("created_at").defaultNow(),
 }, (t) => [index("supplier_requests_project_idx").on(t.projectId)]);
+
+// Supplier emissions network: a supplier's answer saved once and reusable on any
+// of this organization's projects. Keyed by normalized supplier name per org.
+export const supplierProfiles = pgTable("supplier_profiles", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  organizationId: varchar("organization_id").notNull().references(() => organizations.id),
+  name: text("name").notNull(),
+  normalizedName: text("normalized_name").notNull(),
+  reportingYear: integer("reporting_year"),
+  response: jsonb("response").$type<Record<string, unknown>>().notNull(),
+  thirdPartyVerified: boolean("third_party_verified").notNull().default(false),
+  sourceRequestId: varchar("source_request_id"),
+  timesApplied: integer("times_applied").notNull().default(0),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+}, (t) => [index("supplier_profiles_org_idx").on(t.organizationId), uniqueIndex("supplier_profiles_org_name_idx").on(t.organizationId, t.normalizedName)]);
+export type SupplierProfile = typeof supplierProfiles.$inferSelect;
+export type InsertSupplierProfile = typeof supplierProfiles.$inferInsert;
 
 export const insertSupplierRequestSchema = z.object({
   supplierName: z.string().trim().min(1).max(200),

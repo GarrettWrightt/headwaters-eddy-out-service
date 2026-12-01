@@ -89,3 +89,17 @@ function fmt(n: number) {
 
 export const supplierRequestStatuses = ["sent", "responded", "applied", "cancelled"] as const;
 export type SupplierRequestStatus = (typeof supplierRequestStatuses)[number];
+
+/**
+ * Normalize a supplier name so the same company matches across projects:
+ * lowercase, drop punctuation and common legal suffixes (inc, ltd, llc...).
+ */
+export function normalizeSupplierName(name: string): string {
+  return (name || "")
+    .toLowerCase()
+    .replace(/[.,/&]+/g, " ")
+    .replace(/\b(inc|incorporated|ltd|limited|llc|llp|lp|plc|gmbh|co|corp|corporation|company|group|holdings|the)\b/g, " ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+}

@@ -35,3 +35,14 @@ describe("supplier responses", () => {
     expect(allocateSupplierEmissions(r, null, "EUR").method).toBe("none");
   });
 });
+
+import { normalizeSupplierName } from "../../shared/supplier-data";
+describe("supplier name matching", () => {
+  it("matches the same company across punctuation and legal suffixes", () => {
+    expect(normalizeSupplierName("Acme Steel, Inc.")).toBe("acme steel");
+    expect(normalizeSupplierName("ACME  STEEL LLC")).toBe("acme steel");
+    expect(normalizeSupplierName("Acme Steel Co.")).toBe("acme steel");
+    expect(normalizeSupplierName("Globex Corporation")).toBe("globex");
+    expect(normalizeSupplierName("")).toBe("");
+  });
+});

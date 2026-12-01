@@ -6,7 +6,7 @@ import type { IStorage } from "../../server/storage";
 import type {
   User, InsertUser, Client, InsertClient, Project, InsertProject,
   EmissionFactor, InsertEmissionFactor, EmissionEntry, InsertEmissionEntry,
-  AuditLog, InsertAuditLog, Document, InsertDocument, ReductionTarget, InsertReductionTarget, Scope2Instrument, SupplierRequest, ProjectShare, ReductionAction, DataTask, ProjectTemplate,
+  AuditLog, InsertAuditLog, Document, InsertDocument, ReductionTarget, InsertReductionTarget, Scope2Instrument, SupplierRequest, SupplierProfile, ProjectShare, ReductionAction, DataTask, ProjectTemplate,
   Organization, InsertOrganization, Invitation, InsertInvitation, PasswordResetToken,
   TelemetryMeterReading, InsertTelemetryMeterReading,
 } from "../../shared/schema";
@@ -28,6 +28,7 @@ export function createMockStorage(): IStorage {
   const reductionTargets = new Map<string, ReductionTarget>();
   const scope2Instruments = new Map<string, Scope2Instrument>();
   const supplierRequests = new Map<string, SupplierRequest>();
+  const supplierProfiles = new Map<string, SupplierProfile>();
   const projectShares = new Map<string, ProjectShare>();
   const reductionActions = new Map<string, ReductionAction>();
   const dataTasks = new Map<string, DataTask>();
@@ -461,6 +462,17 @@ export function createMockStorage(): IStorage {
       projectTemplates.delete(id);
       return true;
     },
+
+    async getSupplierProfiles(organizationId) { return [...supplierProfiles.values()].filter(x => x.organizationId === organizationId); },
+    async getSupplierProfile(id, organizationId) { const x = supplierProfiles.get(id); return x && x.organizationId === organizationId ? x : undefined; },
+    async getSupplierProfileByName(organizationId, normalizedName) { return [...supplierProfiles.values()].find(x => x.organizationId === organizationId && x.normalizedName === normalizedName); },
+    async upsertSupplierProfile(profile) {
+      const existing = [...supplierProfiles.values()].find(x => x.organizationId === profile.organizationId && x.normalizedName === profile.normalizedName);
+      if (existing) { const u = { ...existing, ...profile, id: existing.id, timesApplied: existing.timesApplied, updatedAt: new Date() } as SupplierProfile; supplierProfiles.set(existing.id, u); return u; }
+      const created = { id: nextId(), createdAt: new Date(), updatedAt: new Date(), reportingYear: null, thirdPartyVerified: false, sourceRequestId: null, timesApplied: 0, ...profile } as SupplierProfile;
+      supplierProfiles.set(created.id, created); return created;
+    },
+    async incrementSupplierProfileApplied(id) { const x = supplierProfiles.get(id); if (x) supplierProfiles.set(id, { ...x, timesApplied: x.timesApplied + 1 }); },
 
     async getTelemetryReading(organizationId, sensorId) {
       return [...telemetryReadings.values()].find(

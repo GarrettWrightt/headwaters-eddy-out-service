@@ -22,7 +22,7 @@ import { reminderDue, reminderSchedule } from "@shared/reminders";
 import { buildMacc, costPerTonne, suggestActions, targetGap } from "@shared/macc";
 import { assessRecalculation, isBaseYearInventory, snapshotOf } from "@shared/recalculation";
 import { benchmarkRows, portfolioTotals, type PortfolioRow } from "@shared/portfolio";
-import { allocateSupplierEmissions, supplierResponseSchema } from "@shared/supplier-data";
+import { allocateSupplierEmissions, supplierResponseSchema, normalizeSupplierName } from "@shared/supplier-data";
 import { assessInstrument, buildDisclosures, consolidationApproaches, disclosuresToCsv, summarizeInventory } from "@shared/disclosure";
 import { z } from "zod";
 import passport from "passport";
@@ -2431,6 +2431,69 @@ export async function registerRoutes(
     res.json({ request: requestView(updated!, req), entryId: entry.id, replacedEntryId: replaced });
   });
 
+  // ── Supplier network: reuse a supplier's answer across clients ──────────────
+  app.get("/api/supplier-network", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const profiles = await storage.getSupplierProfiles(orgId);
+    profiles.sort((a, b) => (b.updatedAt?.getTime() ?? 0) - (a.updatedAt?.getTime() ?? 0));
+    res.json({
+      suppliers: profiles.map(pf => ({
+        id: pf.id, name: pf.name, reportingYear: pf.reportingYear, thirdPartyVerified: pf.thirdPartyVerified,
+        timesApplied: pf.timesApplied, updatedAt: pf.updatedAt,
+      })),
+      totalReuses: profiles.reduce((n, pf) => n + pf.timesApplied, 0),
+    });
+  });
+
+  // Apply a saved supplier's emissions to a project, allocated by this project's spend.
+  app.post("/api/projects/:id/supplier-network/:profileId/apply", requireEditor, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const project = await storage.getProject(p(req.params.id), orgId);
+    if (!project) return res.status(403).json({ message: "Access denied" });
+    if (project.lockedAt) return res.status(409).json({ message: LOCKED_MESSAGE });
+    const profile = await storage.getSupplierProfile(p(req.params.profileId), orgId);
+    if (!profile) return res.status(404).json({ message: "Supplier not found in your network" });
+    const body = z.object({
+      spend: z.coerce.number().positive().max(1e12).optional().or(z.literal("")).transform(v => (v === "" ? undefined : v)),
+      spendCurrency: z.string().trim().length(3).toUpperCase().default("USD"),
+      scopeCategory: z.string().regex(/^cat\d{1,2}_[a-z_]+$/).default("cat1_purchased_goods"),
+      replacesEntryId: z.string().max(64).optional().or(z.literal("")).transform(v => v || undefined),
+    }).safeParse(req.body);
+    if (!body.success) return res.status(400).json(formatZodError(body.error));
+    const response = supplierResponseSchema.safeParse(profile.response);
+    if (!response.success) return res.status(400).json({ message: "The stored supplier response is incomplete." });
+    const allocation = allocateSupplierEmissions(response.data, body.data.spend, body.data.spendCurrency);
+    if (allocation.tco2e == null) return res.status(400).json({ message: allocation.explanation });
+
+    const userId = (req.user as any)?.id;
+    const r = response.data;
+    const calc = calculateDirectCo2e(allocation.tco2e, "tCO2e", `Supplier-specific data from ${r.companyName} (${r.reportingYear})`);
+    const entry = await storage.createEmissionEntry({
+      projectId: project.id, scope: 3, scopeCategory: body.data.scopeCategory,
+      description: `${profile.name} (supplier-specific)`, activityData: allocation.tco2e, activityUnit: "tCO2e",
+      customFactorSource: `Supplier network: ${r.companyName} ${r.reportingYear}${r.thirdPartyVerified ? ", third-party verified" : ""}`,
+      co2Emissions: calc.co2_kg, ch4Emissions: calc.ch4_kg, n2oEmissions: calc.n2o_kg, totalCo2e: calc.co2e_kg,
+      dataQuality: r.thirdPartyVerified ? "measured" : "calculated",
+      evidenceReference: `Supplier network profile ${profile.id}`,
+      notes: `${allocation.explanation}${allocation.warnings.length ? ` Notes: ${allocation.warnings.join(" ")}` : ""} Reused from your supplier network.`,
+      calculationMethod: `Supplier-specific method: ${allocation.method === "supplier_allocated" ? "allocation provided by the supplier" : "supplier emissions allocated by revenue share"}`,
+      verificationStatus: "unverified", methodologyReference: "GHG Protocol Scope 3 Standard, supplier-specific method", gwpSource: calc.gwpUsed,
+    } as any);
+    let replaced: string | null = null;
+    if (body.data.replacesEntryId) {
+      const existing = await storage.getEmissionEntry(body.data.replacesEntryId, orgId);
+      if (existing && existing.projectId === project.id) {
+        await storage.deleteEmissionEntry(existing.id); replaced = existing.id;
+        await storage.createAuditLog({ organizationId: orgId, projectId: project.id, action: "delete_emission_entry", entityType: "emission_entry", entityId: existing.id, previousValue: existing, userId, notes: `Replaced estimate with supplier-network data from ${profile.name}` });
+      }
+    }
+    await storage.incrementSupplierProfileApplied(profile.id);
+    await storage.createAuditLog({ organizationId: orgId, projectId: project.id, action: "apply_supplier_network", entityType: "emission_entry", entityId: entry.id, newValue: entry, userId, notes: `Applied supplier-network data for ${profile.name}: ${allocation.explanation}` });
+    res.json({ entryId: entry.id, replacedEntryId: replaced, tco2e: allocation.tco2e });
+  });
+
   // Public: the supplier's form. The 64-character token is the only credential.
   app.get("/api/public/supplier-requests/:token", supplierPublicLimit, async (req, res) => {
     const row = await storage.getSupplierRequestByToken(p(req.params.token));
@@ -2451,6 +2514,13 @@ export async function registerRoutes(
     const parsed = supplierResponseSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json(formatZodError(parsed.error));
     const updated = await storage.updateSupplierRequest(row.id, { status: "responded", response: parsed.data as Record<string, unknown>, respondedAt: new Date() });
+    // Save the answer to the organization's supplier network so it can be reused on other clients.
+    await storage.upsertSupplierProfile({
+      organizationId: row.organizationId, name: parsed.data.companyName || row.supplierName,
+      normalizedName: normalizeSupplierName(parsed.data.companyName || row.supplierName),
+      reportingYear: parsed.data.reportingYear, response: parsed.data as Record<string, unknown>,
+      thirdPartyVerified: !!parsed.data.thirdPartyVerified, sourceRequestId: row.id,
+    });
     await storage.createAuditLog({
       organizationId: row.organizationId, projectId: row.projectId, action: "supplier_response", entityType: "supplier_request",
       entityId: row.id, newValue: parsed.data, notes: `${parsed.data.companyName} responded to the data request`,

@@ -1706,7 +1706,7 @@ describe("Supplier data requests", () => {
     expect(applied.status).toBe(200);
     expect(applied.body.replacedEntryId).toBe(spendEntry.id);
     const entries = await mockStorage.getEmissionEntriesByProject(project.id, state.orgId);
-    expect(entries.map((e: any) => e.description)).toEqual(["Acme Steel (supplier-specific)"]);
+    expect(entries.map((e: any) => e.description)).toEqual(["Acme Steel Inc (supplier-specific)"]);
     expect(entries[0].totalCo2e).toBeCloseTo(50000);
     expect(entries[0].dataQuality).toBe("measured");
 
@@ -2127,3 +2127,42 @@ describe("Client portal", () => {
     expect((await portal.get("/api/portal")).status).toBe(403);
   });
 });
+
+describe("Supplier network", () => {
+  it("saves a supplier answer once and reuses it on another client, allocated by spend", async () => {
+    const state = await bootAsAdmin();
+    const clientA = await mockStorage.createClient({ name: "Buyer A", organizationId: state.orgId } as any);
+    const clientB = await mockStorage.createClient({ name: "Buyer B", organizationId: state.orgId } as any);
+    const projA = await mockStorage.createProject({ name: "A FY25", reportingPeriodStart: "2025-01-01", reportingPeriodEnd: "2025-12-31", clientId: clientA.id, organizationId: state.orgId } as any);
+    const projB = await mockStorage.createProject({ name: "B FY25", reportingPeriodStart: "2025-01-01", reportingPeriodEnd: "2025-12-31", clientId: clientB.id, organizationId: state.orgId } as any);
+    const oldEstimate = await mockStorage.createEmissionEntry({ projectId: projB.id, scope: 3, scopeCategory: "cat1_purchased_goods", description: "Acme Steel (spend-based)", activityData: 100000, activityUnit: "USD", totalCo2e: 90000 } as any);
+
+    // Project A asks Acme Steel; the supplier answers through the public link.
+    const created = await state.agent.post(`/api/projects/${projA.id}/supplier-requests`).send({ supplierName: "Acme Steel, Inc.", spend: 200000 });
+    const anon = request(state.app);
+    const answer = await anon.post(`/api/public/supplier-requests/${created.body.token}`).send({
+      companyName: "Acme Steel Inc", reportingYear: 2024, scope1Tco2e: 8000, scope2MarketTco2e: 2000, revenue: 20_000_000, thirdPartyVerified: true,
+    });
+    expect(answer.status).toBe(200);
+
+    // The answer is now in the org supplier network.
+    const net = await state.agent.get("/api/supplier-network");
+    expect(net.body.suppliers).toHaveLength(1);
+    expect(net.body.suppliers[0]).toMatchObject({ name: "Acme Steel Inc", timesApplied: 0, thirdPartyVerified: true });
+    const profileId = net.body.suppliers[0].id;
+
+    // Reuse it on Project B (a different client) without asking again.
+    const applied = await state.agent.post(`/api/projects/${projB.id}/supplier-network/${profileId}/apply`).send({ spend: 100000, scopeCategory: "cat1_purchased_goods", replacesEntryId: oldEstimate.id });
+    expect(applied.status).toBe(200);
+    expect(applied.body.replacedEntryId).toBe(oldEstimate.id);
+    // 10,000 tCO2e at revenue 20M, spend 100k => 0.5% => 50 tCO2e
+    expect(applied.body.tco2e).toBeCloseTo(50, 1);
+    const entries = await mockStorage.getEmissionEntriesByProject(projB.id, state.orgId);
+    expect(entries.map((e: any) => e.description)).toEqual(["Acme Steel Inc (supplier-specific)"]);
+    expect((await state.agent.get("/api/supplier-network")).body).toMatchObject({ totalReuses: 1 });
+
+    const outsider = await bootAsAdmin();
+    expect((await outsider.agent.get("/api/supplier-network")).body.suppliers).toHaveLength(0);
+    expect((await outsider.agent.post(`/api/projects/${projB.id}/supplier-network/${profileId}/apply`).send({ spend: 1 })).status).toBe(403);
+  });
+})

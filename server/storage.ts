@@ -15,6 +15,7 @@ import {
   type ReductionTarget, type InsertReductionTarget,
   type Scope2Instrument, type InsertScope2Instrument, scope2Instruments,
   type SupplierRequest, type InsertSupplierRequest, supplierRequests,
+  type SupplierProfile, type InsertSupplierProfile, supplierProfiles,
   type ProjectShare, type InsertProjectShare, projectShares,
   type ReductionAction, type InsertReductionAction, reductionActions,
   type DataTask, type InsertDataTask, dataTasks,
@@ -111,6 +112,11 @@ export interface IStorage {
   getSupplierRequestByToken(token: string): Promise<SupplierRequest | undefined>;
   createSupplierRequest(request: InsertSupplierRequest): Promise<SupplierRequest>;
   updateSupplierRequest(id: string, fields: Partial<SupplierRequest>): Promise<SupplierRequest | undefined>;
+  getSupplierProfiles(organizationId: string): Promise<SupplierProfile[]>;
+  getSupplierProfile(id: string, organizationId: string): Promise<SupplierProfile | undefined>;
+  getSupplierProfileByName(organizationId: string, normalizedName: string): Promise<SupplierProfile | undefined>;
+  upsertSupplierProfile(profile: InsertSupplierProfile): Promise<SupplierProfile>;
+  incrementSupplierProfileApplied(id: string): Promise<void>;
   getProjectShares(projectId: string): Promise<ProjectShare[]>;
   getProjectShare(id: string, organizationId: string): Promise<ProjectShare | undefined>;
   getProjectShareByToken(token: string): Promise<ProjectShare | undefined>;
@@ -688,6 +694,30 @@ export class DatabaseStorage implements IStorage {
     const deleted = await db.delete(projectTemplates)
       .where(and(eq(projectTemplates.id, id), eq(projectTemplates.organizationId, organizationId))).returning({ id: projectTemplates.id });
     return deleted.length > 0;
+  }
+
+  async getSupplierProfiles(organizationId: string) {
+    return db.select().from(supplierProfiles).where(eq(supplierProfiles.organizationId, organizationId));
+  }
+  async getSupplierProfile(id: string, organizationId: string) {
+    const [row] = await db.select().from(supplierProfiles).where(and(eq(supplierProfiles.id, id), eq(supplierProfiles.organizationId, organizationId)));
+    return row;
+  }
+  async getSupplierProfileByName(organizationId: string, normalizedName: string) {
+    const [row] = await db.select().from(supplierProfiles).where(and(eq(supplierProfiles.organizationId, organizationId), eq(supplierProfiles.normalizedName, normalizedName)));
+    return row;
+  }
+  async upsertSupplierProfile(profile: InsertSupplierProfile) {
+    const existing = await this.getSupplierProfileByName(profile.organizationId, profile.normalizedName);
+    if (existing) {
+      const [row] = await db.update(supplierProfiles).set({ name: profile.name, reportingYear: profile.reportingYear, response: profile.response, thirdPartyVerified: profile.thirdPartyVerified, sourceRequestId: profile.sourceRequestId, updatedAt: new Date() }).where(eq(supplierProfiles.id, existing.id)).returning();
+      return row;
+    }
+    const [row] = await db.insert(supplierProfiles).values(profile).returning();
+    return row;
+  }
+  async incrementSupplierProfileApplied(id: string) {
+    await db.update(supplierProfiles).set({ timesApplied: sql`${supplierProfiles.timesApplied} + 1` }).where(eq(supplierProfiles.id, id));
   }
 
   async getTelemetryReading(organizationId: string, sensorId: string) {
