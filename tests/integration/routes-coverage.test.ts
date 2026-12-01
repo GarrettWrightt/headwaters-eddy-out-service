@@ -2288,3 +2288,50 @@ describe("Connected data feeds", () => {
     expect((await anon.post(`/api/ingest/${token}`).send({ rows: [{ description: "x", scope: 1, directCo2e: 1 }] })).status).toBe(404);
   });
 })
+
+describe("Two-sided supplier network", () => {
+  it("shares a consented answer across organizations and lets the supplier revoke", async () => {
+    const orgA = await bootAsAdmin();
+    const orgB = await bootAsAdmin();
+    const clientA = await mockStorage.createClient({ name: "Buyer A", organizationId: orgA.orgId } as any);
+    const projA = await mockStorage.createProject({ name: "A", reportingPeriodStart: "2025-01-01", reportingPeriodEnd: "2025-12-31", clientId: clientA.id, organizationId: orgA.orgId } as any);
+    const clientB = await mockStorage.createClient({ name: "Buyer B", organizationId: orgB.orgId } as any);
+    const projB = await mockStorage.createProject({ name: "B", reportingPeriodStart: "2025-01-01", reportingPeriodEnd: "2025-12-31", clientId: clientB.id, organizationId: orgB.orgId } as any);
+    const estimate = await mockStorage.createEmissionEntry({ projectId: projB.id, scope: 3, scopeCategory: "cat1_purchased_goods", description: "Acme Steel (spend-based)", activityData: 100000, activityUnit: "USD", totalCo2e: 90000 } as any);
+
+    // Org A asks Acme Steel; the supplier answers and ticks "share with network".
+    const req = await orgA.agent.post(`/api/projects/${projA.id}/supplier-requests`).send({ supplierName: "Acme Steel", supplierEmail: "cfo@acmesteel.com" });
+    const anon = request(orgA.app);
+    const answer = await anon.post(`/api/public/supplier-requests/${req.body.token}`).send({
+      companyName: "Acme Steel Inc", reportingYear: 2024, scope1Tco2e: 8000, scope2MarketTco2e: 2000, scope3Tco2e: 5000, revenue: 20_000_000, thirdPartyVerified: true, shareWithNetwork: true,
+    });
+    expect(answer.status).toBe(200);
+    expect(answer.body.sharedWithNetwork).toBe(true);
+    expect(answer.body.networkManageUrl).toMatch(/\/supplier-network\/[0-9a-f]{64}$/);
+    const manageToken = answer.body.networkManageUrl.split("/").pop();
+
+    // Org B (a DIFFERENT organization) finds the supplier in the network and applies it.
+    const search = await orgB.agent.get("/api/supplier-network/search?name=Acme Steel&domain=acmesteel.com");
+    expect(search.body.matches).toHaveLength(1);
+    expect(search.body.matches[0]).toMatchObject({ name: "Acme Steel Inc", domain: "acmesteel.com", thirdPartyVerified: true, hasScope3: true, isOwn: false });
+    const networkId = search.body.matches[0].id;
+    // Org B cannot see who contributed it (no contributor fields leak).
+    expect(Object.keys(search.body.matches[0]).some(k => /contribut|org/i.test(k))).toBe(false);
+
+    const applied = await orgB.agent.post(`/api/projects/${projB.id}/network-supplier/${networkId}/apply`).send({ spend: 100000, scopeCategory: "cat1_purchased_goods", replacesEntryId: estimate.id });
+    expect(applied.status).toBe(200);
+    expect(applied.body.replacedEntryId).toBe(estimate.id);
+    // (8000+2000+5000)=15000 t x (100k/20M=0.5%) = 75 t
+    expect(applied.body.tco2e).toBeCloseTo(75, 1);
+    const entries = await mockStorage.getEmissionEntriesByProject(projB.id, orgB.orgId);
+    expect(entries.map((e: any) => e.description)).toEqual(["Acme Steel Inc (supplier-specific)"]);
+
+    // The supplier manages and revokes their sharing.
+    const view = await anon.get(`/api/public/network-supplier/${manageToken}`);
+    expect(view.body).toMatchObject({ displayName: "Acme Steel Inc", timesApplied: 1, revoked: false });
+    expect((await anon.post(`/api/public/network-supplier/${manageToken}/revoke`).send({})).body.revoked).toBe(true);
+    // After revoke, no org can find or apply it.
+    expect((await orgB.agent.get("/api/supplier-network/search?name=Acme Steel")).body.matches).toHaveLength(0);
+    expect((await orgB.agent.post(`/api/projects/${projB.id}/network-supplier/${networkId}/apply`).send({ spend: 1 })).status).toBe(404);
+  });
+})

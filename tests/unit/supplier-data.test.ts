@@ -46,3 +46,14 @@ describe("supplier name matching", () => {
     expect(normalizeSupplierName("")).toBe("");
   });
 });
+
+import { normalizeDomain } from "../../shared/supplier-data";
+describe("domain matching", () => {
+  it("normalizes domains and derives them from emails", () => {
+    expect(normalizeDomain("https://www.Acme.com/about")).toBe("acme.com");
+    expect(normalizeDomain("cfo@acme.com")).toBe("acme.com");
+    expect(normalizeDomain("ACME.CO.UK")).toBe("acme.co.uk");
+    expect(normalizeDomain("not a domain")).toBe("");
+    expect(normalizeDomain("")).toBe("");
+  });
+});

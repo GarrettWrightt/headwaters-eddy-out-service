@@ -502,6 +502,27 @@ export const complianceObligations = pgTable("compliance_obligations", {
 export type ComplianceObligation = typeof complianceObligations.$inferSelect;
 export type InsertComplianceObligation = typeof complianceObligations.$inferInsert;
 
+// The two-sided supplier network: a supplier's own figures, shared with consent
+// across every organization that buys from them. Global, not org-scoped.
+export const networkSuppliers = pgTable("network_suppliers", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  normalizedName: text("normalized_name").notNull(),
+  displayName: text("display_name").notNull(),
+  domain: text("domain"),
+  response: jsonb("response").$type<Record<string, unknown>>().notNull(),
+  reportingYear: integer("reporting_year"),
+  thirdPartyVerified: boolean("third_party_verified").notNull().default(false),
+  shareToken: varchar("share_token", { length: 64 }).notNull().unique(),
+  consentedAt: timestamp("consented_at").defaultNow(),
+  revokedAt: timestamp("revoked_at"),
+  contributedByOrg: varchar("contributed_by_org"),
+  timesApplied: integer("times_applied").notNull().default(0),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+}, (t) => [index("network_suppliers_name_idx").on(t.normalizedName), index("network_suppliers_domain_idx").on(t.domain)]);
+export type NetworkSupplier = typeof networkSuppliers.$inferSelect;
+export type InsertNetworkSupplier = typeof networkSuppliers.$inferInsert;
+
 export const insertSupplierRequestSchema = z.object({
   supplierName: z.string().trim().min(1).max(200),
   supplierEmail: z.string().trim().email().max(320).optional().or(z.literal("")).transform((v) => v || undefined),

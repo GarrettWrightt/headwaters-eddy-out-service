@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "wouter";
-import { ArrowLeft, Check, Copy, Loader2, Mail, Network, Plus, Send, Truck, X } from "lucide-react";
+import { ArrowLeft, Check, Copy, Globe, Loader2, Mail, Network, Plus, Search, Send, Truck, X } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -114,6 +114,7 @@ export default function SupplierRequests() {
       )}
 
       <NetworkReuseCard projectId={id} onDone={invalidate} disabled={!!project?.lockedAt} />
+      <NetworkSearchCard projectId={id} onDone={invalidate} disabled={!!project?.lockedAt} />
 
       <Card>
         <CardHeader><CardTitle className="text-base">Requests</CardTitle></CardHeader>
@@ -211,6 +212,74 @@ function NetworkReuseCard({ projectId, onDone, disabled }: { projectId: string; 
           <DialogFooter>
             <Button variant="outline" onClick={() => setPicked(null)}>Cancel</Button>
             <Button disabled={!spend || apply.isPending} onClick={() => apply.mutate()} data-testid="button-confirm-reuse">{apply.isPending && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}Add</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </Card>
+  );
+}
+
+interface NetMatch { id: string; name: string; domain: string | null; reportingYear: number | null; thirdPartyVerified: boolean; timesApplied: number; hasScope3: boolean; isOwn: boolean }
+
+/** Search the two-sided Headwaters network for a supplier that has already shared its figures. */
+function NetworkSearchCard({ projectId, onDone, disabled }: { projectId: string; onDone: () => void; disabled: boolean }) {
+  const { toast } = useToast();
+  const { canWrite } = useAuth();
+  const [query, setQuery] = useState("");
+  const [debounced, setDebounced] = useState("");
+  useEffect(() => { const t = setTimeout(() => setDebounced(query), 400); return () => clearTimeout(t); }, [query]);
+  const { data } = useQuery<{ matches: NetMatch[] }>({ queryKey: [`/api/supplier-network/search?name=${encodeURIComponent(debounced)}`], enabled: debounced.trim().length >= 2 });
+  const { data: net } = useQuery<{ networkTotal: number }>({ queryKey: ["/api/supplier-network"] });
+  const [picked, setPicked] = useState<NetMatch | null>(null);
+  const [spend, setSpend] = useState("");
+  const [currency, setCurrency] = useState("USD");
+  const [category, setCategory] = useState("cat1_purchased_goods");
+  const apply = useMutation({
+    mutationFn: async () => (await apiRequest("POST", `/api/projects/${projectId}/network-supplier/${picked!.id}/apply`, { spend, spendCurrency: currency, scopeCategory: category })).json(),
+    onSuccess: (r: { tco2e: number }) => { onDone(); setPicked(null); setSpend(""); setQuery(""); toast({ title: `Added ${picked?.name}`, description: `${r.tco2e.toLocaleString(undefined, { maximumFractionDigits: 1 })} tCO2e from the Headwaters network.` }); },
+    onError: (e: Error) => toast({ title: "Could not apply", description: e.message, variant: "destructive" }),
+  });
+  return (
+    <Card data-testid="card-network-search">
+      <CardHeader>
+        <CardTitle className="text-base flex items-center gap-2"><Globe className="h-4 w-4 text-primary" /> Headwaters supplier network</CardTitle>
+        <CardDescription>{net?.networkTotal ? `${net.networkTotal.toLocaleString()} suppliers have shared verified data across the network. ` : ""}Search for a supplier; if they have shared their figures, apply them without sending a request.</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-2">
+        <div className="relative">
+          <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
+          <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search a supplier by name" className="pl-8" data-testid="input-network-search" />
+        </div>
+        {debounced.length >= 2 && data?.matches.length === 0 && <p className="text-sm text-muted-foreground">No supplier in the network matches that name yet. Send a request and tick sharing to add them.</p>}
+        {data?.matches.map((m) => (
+          <div key={m.id} className="flex flex-wrap items-center gap-3 rounded-md border p-2.5 text-sm">
+            <div className="flex-1 min-w-[180px]">
+              <div className="flex items-center gap-2"><span className="font-medium">{m.name}</span>{m.thirdPartyVerified && <Badge variant="outline">Verified</Badge>}{m.hasScope3 && <Badge variant="secondary">incl. Scope 3</Badge>}{m.isOwn && <Badge variant="outline">Yours</Badge>}</div>
+              <span className="text-xs text-muted-foreground">{m.domain ? `${m.domain} · ` : ""}{m.reportingYear ? `FY${m.reportingYear} · ` : ""}used {m.timesApplied}×</span>
+            </div>
+            {canWrite && <Button size="sm" variant="outline" disabled={disabled} onClick={() => { setPicked(m); setCategory("cat1_purchased_goods"); }} data-testid={`button-netapply-${m.id}`}>Add to this project</Button>}
+          </div>
+        ))}
+      </CardContent>
+      <Dialog open={!!picked} onOpenChange={(o) => !o && setPicked(null)}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader><DialogTitle>Add {picked?.name}</DialogTitle><DialogDescription>Confirm this is your supplier. Your spend allocates their shared emissions to this client.</DialogDescription></DialogHeader>
+          <div className="space-y-3">
+            <div className="grid grid-cols-[1fr_6rem] gap-2">
+              <div className="space-y-1"><Label>Your annual spend</Label><Input type="number" min="0" value={spend} onChange={(e) => setSpend(e.target.value)} data-testid="input-netapply-spend" /></div>
+              <div className="space-y-1"><Label>Currency</Label><Input value={currency} maxLength={3} onChange={(e) => setCurrency(e.target.value.toUpperCase())} /></div>
+            </div>
+            <div className="space-y-1">
+              <Label>Category</Label>
+              <Select value={category} onValueChange={setCategory}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>{Object.entries(CATEGORIES).map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}</SelectContent>
+              </Select>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setPicked(null)}>Cancel</Button>
+            <Button disabled={!spend || apply.isPending} onClick={() => apply.mutate()} data-testid="button-confirm-netapply">{apply.isPending && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}Add</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

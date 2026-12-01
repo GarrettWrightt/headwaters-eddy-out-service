@@ -40,6 +40,7 @@ import Why from "@/pages/why";
 import DataTaskResponse from "@/pages/data-task-response";
 import SharedInventory from "@/pages/shared-inventory";
 import SupplierResponse from "@/pages/supplier-response";
+import NetworkSupplierManage from "@/pages/network-supplier-manage";
 import DataValidation from "@/pages/data-validation";
 import ReductionTargets from "@/pages/reduction-targets";
 import Guided from "@/pages/guided";
@@ -244,6 +245,7 @@ function RouterWithAuth() {
       <Route path="/help" component={Help} />
       <Route path="/shared/checklist" component={SharedChecklist} />
       <Route path="/supplier/:token" component={SupplierResponse} />
+      <Route path="/supplier-network/:token" component={NetworkSupplierManage} />
       <Route path="/share/:token" component={SharedInventory} />
       <Route path="/respond/:token" component={DataTaskResponse} />
       <Route path="/privacy" component={Privacy} />
@@ -261,7 +263,7 @@ initAnalytics();
 function AppChrome() {
   const [location] = useLocation();
   const { user } = useAuth();
-  if (/^\/(supplier|share|respond)\//.test(location) || (user as any)?.role === "client") return null;
+  if (/^\/(supplier|supplier-network|share|respond)\//.test(location) || (user as any)?.role === "client") return null;
   return (
     <>
       <FeedbackWidget />

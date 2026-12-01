@@ -16,6 +16,7 @@ import {
   type Scope2Instrument, type InsertScope2Instrument, scope2Instruments,
   type SupplierRequest, type InsertSupplierRequest, supplierRequests,
   type SupplierProfile, type InsertSupplierProfile, supplierProfiles,
+  type NetworkSupplier, type InsertNetworkSupplier, networkSuppliers,
   type ComplianceObligation, type InsertComplianceObligation, complianceObligations,
   type BenchmarkSample, type InsertBenchmarkSample, benchmarkSamples,
   type IngestionSource, type InsertIngestionSource, ingestionSources,
@@ -120,6 +121,13 @@ export interface IStorage {
   getSupplierProfileByName(organizationId: string, normalizedName: string): Promise<SupplierProfile | undefined>;
   upsertSupplierProfile(profile: InsertSupplierProfile): Promise<SupplierProfile>;
   incrementSupplierProfileApplied(id: string): Promise<void>;
+  findNetworkSuppliersByName(normalizedName: string): Promise<NetworkSupplier[]>;
+  getNetworkSupplier(id: string): Promise<NetworkSupplier | undefined>;
+  getNetworkSupplierByToken(token: string): Promise<NetworkSupplier | undefined>;
+  upsertNetworkSupplier(s: InsertNetworkSupplier & { matchDomain: string | null }): Promise<NetworkSupplier>;
+  updateNetworkSupplier(id: string, fields: Partial<NetworkSupplier>): Promise<NetworkSupplier | undefined>;
+  incrementNetworkSupplierApplied(id: string): Promise<void>;
+  countNetworkSuppliers(): Promise<number>;
   getComplianceObligations(organizationId: string): Promise<ComplianceObligation[]>;
   getComplianceObligationsByProject(projectId: string): Promise<ComplianceObligation[]>;
   getComplianceObligation(id: string, organizationId: string): Promise<ComplianceObligation | undefined>;
@@ -758,6 +766,26 @@ export class DatabaseStorage implements IStorage {
     const deleted = await db.delete(complianceObligations).where(and(eq(complianceObligations.id, id), eq(complianceObligations.organizationId, organizationId))).returning({ id: complianceObligations.id });
     return deleted.length > 0;
   }
+
+  async findNetworkSuppliersByName(normalizedName: string) {
+    return db.select().from(networkSuppliers).where(and(eq(networkSuppliers.normalizedName, normalizedName), sql`${networkSuppliers.revokedAt} IS NULL`));
+  }
+  async getNetworkSupplier(id: string) { const [r] = await db.select().from(networkSuppliers).where(eq(networkSuppliers.id, id)); return r; }
+  async getNetworkSupplierByToken(token: string) { const [r] = await db.select().from(networkSuppliers).where(eq(networkSuppliers.shareToken, token)); return r; }
+  async upsertNetworkSupplier(sp: InsertNetworkSupplier & { matchDomain: string | null }) {
+    // Match an existing entry by name, and by domain when both have one (so different companies with the same name stay separate).
+    const candidates = await db.select().from(networkSuppliers).where(eq(networkSuppliers.normalizedName, sp.normalizedName));
+    const existing = candidates.find(c => (c.domain && sp.matchDomain) ? c.domain === sp.matchDomain : (!c.domain || !sp.matchDomain) && c.revokedAt == null) ?? candidates.find(c => c.revokedAt == null && !c.domain);
+    if (existing) {
+      const [r] = await db.update(networkSuppliers).set({ displayName: sp.displayName, domain: sp.domain ?? existing.domain, response: sp.response, reportingYear: sp.reportingYear, thirdPartyVerified: sp.thirdPartyVerified, revokedAt: null, updatedAt: new Date() }).where(eq(networkSuppliers.id, existing.id)).returning();
+      return r;
+    }
+    const [r] = await db.insert(networkSuppliers).values(sp).returning();
+    return r;
+  }
+  async updateNetworkSupplier(id: string, fields: Partial<NetworkSupplier>) { const [r] = await db.update(networkSuppliers).set({ ...fields, updatedAt: new Date() }).where(eq(networkSuppliers.id, id)).returning(); return r; }
+  async incrementNetworkSupplierApplied(id: string) { await db.update(networkSuppliers).set({ timesApplied: sql`${networkSuppliers.timesApplied} + 1` }).where(eq(networkSuppliers.id, id)); }
+  async countNetworkSuppliers() { const [r] = await db.select({ n: sql<number>`count(*)` }).from(networkSuppliers).where(sql`${networkSuppliers.revokedAt} IS NULL`); return Number(r?.n ?? 0); }
 
   async getSupplierProfiles(organizationId: string) {
     return db.select().from(supplierProfiles).where(eq(supplierProfiles.organizationId, organizationId));
