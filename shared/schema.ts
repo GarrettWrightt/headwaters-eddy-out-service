@@ -469,6 +469,23 @@ export const benchmarkSamples = pgTable("benchmark_samples", {
 export type BenchmarkSample = typeof benchmarkSamples.$inferSelect;
 export type InsertBenchmarkSample = typeof benchmarkSamples.$inferInsert;
 
+// Ingestion sources: a token that lets an external system push activity rows to a project.
+export const ingestionSources = pgTable("ingestion_sources", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  organizationId: varchar("organization_id").notNull().references(() => organizations.id),
+  projectId: varchar("project_id").notNull().references(() => projects.id),
+  name: text("name").notNull(),
+  kind: text("kind").notNull().default("api"),
+  token: varchar("token", { length: 64 }).notNull().unique(),
+  active: boolean("active").notNull().default(true),
+  lastReceivedAt: timestamp("last_received_at"),
+  recordCount: integer("record_count").notNull().default(0),
+  createdBy: varchar("created_by"),
+  createdAt: timestamp("created_at").defaultNow(),
+}, (t) => [index("ingestion_sources_project_idx").on(t.projectId)]);
+export type IngestionSource = typeof ingestionSources.$inferSelect;
+export type InsertIngestionSource = typeof ingestionSources.$inferInsert;
+
 export const complianceObligations = pgTable("compliance_obligations", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   organizationId: varchar("organization_id").notNull().references(() => organizations.id),

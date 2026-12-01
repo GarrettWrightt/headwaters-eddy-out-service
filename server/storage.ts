@@ -18,6 +18,7 @@ import {
   type SupplierProfile, type InsertSupplierProfile, supplierProfiles,
   type ComplianceObligation, type InsertComplianceObligation, complianceObligations,
   type BenchmarkSample, type InsertBenchmarkSample, benchmarkSamples,
+  type IngestionSource, type InsertIngestionSource, ingestionSources,
   type ProjectShare, type InsertProjectShare, projectShares,
   type ReductionAction, type InsertReductionAction, reductionActions,
   type DataTask, type InsertDataTask, dataTasks,
@@ -128,6 +129,12 @@ export interface IStorage {
   getBenchmarkSamplesByIndustry(industry: string): Promise<BenchmarkSample[]>;
   upsertBenchmarkSample(sample: InsertBenchmarkSample): Promise<void>;
   deleteBenchmarkSample(projectId: string): Promise<void>;
+  getIngestionSources(projectId: string): Promise<IngestionSource[]>;
+  getIngestionSource(id: string, organizationId: string): Promise<IngestionSource | undefined>;
+  getIngestionSourceByToken(token: string): Promise<IngestionSource | undefined>;
+  createIngestionSource(src: InsertIngestionSource): Promise<IngestionSource>;
+  updateIngestionSource(id: string, fields: Partial<IngestionSource>): Promise<IngestionSource | undefined>;
+  deleteIngestionSource(id: string, organizationId: string): Promise<boolean>;
   getProjectShares(projectId: string): Promise<ProjectShare[]>;
   getProjectShare(id: string, organizationId: string): Promise<ProjectShare | undefined>;
   getProjectShareByToken(token: string): Promise<ProjectShare | undefined>;
@@ -399,6 +406,7 @@ export class DatabaseStorage implements IStorage {
     await db.delete(dataTasks).where(eq(dataTasks.projectId, id));
     await db.delete(complianceObligations).where(eq(complianceObligations.projectId, id));
     await db.delete(benchmarkSamples).where(eq(benchmarkSamples.projectId, id));
+    await db.delete(ingestionSources).where(eq(ingestionSources.projectId, id));
     await db.delete(projects).where(
       and(eq(projects.id, id), eq(projects.organizationId, organizationId))
     );
@@ -708,6 +716,13 @@ export class DatabaseStorage implements IStorage {
       .where(and(eq(projectTemplates.id, id), eq(projectTemplates.organizationId, organizationId))).returning({ id: projectTemplates.id });
     return deleted.length > 0;
   }
+
+  async getIngestionSources(projectId: string) { return db.select().from(ingestionSources).where(eq(ingestionSources.projectId, projectId)); }
+  async getIngestionSource(id: string, organizationId: string) { const [r] = await db.select().from(ingestionSources).where(and(eq(ingestionSources.id, id), eq(ingestionSources.organizationId, organizationId))); return r; }
+  async getIngestionSourceByToken(token: string) { const [r] = await db.select().from(ingestionSources).where(eq(ingestionSources.token, token)); return r; }
+  async createIngestionSource(src: InsertIngestionSource) { const [r] = await db.insert(ingestionSources).values(src).returning(); return r; }
+  async updateIngestionSource(id: string, fields: Partial<IngestionSource>) { const [r] = await db.update(ingestionSources).set(fields).where(eq(ingestionSources.id, id)).returning(); return r; }
+  async deleteIngestionSource(id: string, organizationId: string) { const d = await db.delete(ingestionSources).where(and(eq(ingestionSources.id, id), eq(ingestionSources.organizationId, organizationId))).returning({ id: ingestionSources.id }); return d.length > 0; }
 
   async getBenchmarkSamplesByIndustry(industry: string) {
     return db.select().from(benchmarkSamples).where(eq(benchmarkSamples.industry, industry));

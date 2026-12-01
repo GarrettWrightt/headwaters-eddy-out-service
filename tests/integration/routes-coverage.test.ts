@@ -2256,3 +2256,35 @@ describe("Industry benchmarking", () => {
     expect((await state.agent.get(`/api/projects/${mine.id}/benchmark`)).body.contributing).toBe(false);
   });
 })
+
+describe("Connected data feeds", () => {
+  it("creates a token, ingests rows via the public endpoint, and tracks counts", async () => {
+    const state = await bootAsAdmin();
+    const factor = await mockStorage.createEmissionFactor({ activityType: "Grid", unit: "kgCO2e/kWh", co2eFactor: 0.4, co2Factor: 0.4, ch4Factor: null, n2oFactor: null, scope: 2, scopeCategory: "purchased_electricity", category: "Purchased Electricity", subcategory: null, source: "Test", region: "US", country: "US", isActive: true, organizationId: null, isCustom: false, gasCoverage: "co2e" } as any);
+    const client = await mockStorage.createClient({ name: "Feed Co", organizationId: state.orgId } as any);
+    const project = await mockStorage.createProject({ name: "FY2025", reportingPeriodStart: "2025-01-01", reportingPeriodEnd: "2025-12-31", clientId: client.id, organizationId: state.orgId } as any);
+    const src = await state.agent.post(`/api/projects/${project.id}/ingestion-sources`).send({ name: "Utility webhook" });
+    expect(src.status).toBe(201);
+    expect(src.body.url).toMatch(/\/api\/ingest\/[0-9a-f]{64}$/);
+    const token = src.body.token;
+
+    const anon = request(state.app);
+    const push = await anon.post(`/api/ingest/${token}`).send({ rows: [
+      { description: "January electricity", scope: 2, scopeCategory: "purchased_electricity", activityData: 10000, activityUnit: "kWh", emissionFactorId: factor.id },
+      { description: "Offset purchase", scope: 1, scopeCategory: "stationary_combustion", directCo2e: 5, directCo2eUnit: "tCO2e" },
+      { description: "bad row", scope: 2 },
+    ] });
+    expect(push.status).toBe(200);
+    expect(push.body.imported).toBe(2);
+    expect(push.body.errors).toHaveLength(1);
+    const entries = await mockStorage.getEmissionEntriesByProject(project.id, state.orgId);
+    expect(entries.map((e: any) => e.description).sort()).toEqual(["January electricity", "Offset purchase"]);
+    expect(entries.find((e: any) => e.description === "January electricity").totalCo2e).toBeCloseTo(4000, 0);
+
+    const list = await state.agent.get(`/api/projects/${project.id}/ingestion-sources`);
+    expect(list.body[0]).toMatchObject({ recordCount: 2 });
+    expect((await anon.post("/api/ingest/" + "0".repeat(64)).send({ rows: [{ description: "x", scope: 1, directCo2e: 1 }] })).status).toBe(404);
+    expect((await state.agent.delete(`/api/ingestion-sources/${src.body.id}`)).status).toBe(204);
+    expect((await anon.post(`/api/ingest/${token}`).send({ rows: [{ description: "x", scope: 1, directCo2e: 1 }] })).status).toBe(404);
+  });
+})

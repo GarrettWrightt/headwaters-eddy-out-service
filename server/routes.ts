@@ -2518,6 +2518,92 @@ export async function registerRoutes(
     res.json({ request: requestView(updated!, req), entryId: entry.id, replacedEntryId: replaced });
   });
 
+  // ── Connected data feeds (ingestion API) ────────────────────────────────────
+  const ingestView = (src: any, req: Request) => ({ id: src.id, name: src.name, kind: src.kind, active: src.active, lastReceivedAt: src.lastReceivedAt, recordCount: src.recordCount, token: src.token, url: `${getAppUrl(req)}/api/ingest/${src.token}` });
+
+  app.get("/api/projects/:id/ingestion-sources", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const project = await storage.getProject(p(req.params.id), orgId);
+    if (!project) return res.status(403).json({ message: "Access denied" });
+    const rows = await storage.getIngestionSources(project.id);
+    res.json(rows.map(r => ingestView(r, req)));
+  });
+
+  app.post("/api/projects/:id/ingestion-sources", requireEditor, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const project = await storage.getProject(p(req.params.id), orgId);
+    if (!project) return res.status(403).json({ message: "Access denied" });
+    const parsed = z.object({ name: z.string().trim().min(1).max(120) }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json(formatZodError(parsed.error));
+    const created = await storage.createIngestionSource({ organizationId: orgId, projectId: project.id, name: parsed.data.name, token: randomBytes(32).toString("hex"), createdBy: (req.user as any)?.id });
+    res.status(201).json(ingestView(created, req));
+  });
+
+  app.delete("/api/ingestion-sources/:id", requireEditor, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    if (!await storage.deleteIngestionSource(p(req.params.id), orgId)) return res.status(404).json({ message: "Source not found" });
+    res.status(204).send();
+  });
+
+  // Public: an external system pushes activity rows using the source token.
+  const ingestLimit = process.env.NODE_ENV === "test" ? ((_q: Request, _r: Response, n: () => void) => n()) : createRateLimiter(120, 60 * 1000);
+  app.post("/api/ingest/:token", ingestLimit, async (req, res) => {
+    const src = await storage.getIngestionSourceByToken(p(req.params.token));
+    if (!src || !src.active) return res.status(404).json({ message: "Unknown or inactive ingestion token." });
+    const orgId = src.organizationId;
+    if (await isProjectLocked(src.projectId, orgId)) return res.status(409).json({ message: "The inventory is signed off and locked." });
+    const rowSchema = z.object({
+      description: z.string().trim().min(1).max(300),
+      scope: z.coerce.number().int().min(1).max(3),
+      scopeCategory: z.string().max(64).optional(),
+      activityData: z.coerce.number().finite().optional(),
+      activityUnit: z.string().max(40).optional(),
+      emissionFactorId: z.string().max(80).optional(),
+      directCo2e: z.coerce.number().finite().optional(),
+      directCo2eUnit: z.enum(["kgCO2e", "tCO2e"]).optional(),
+      customFactorSource: z.string().max(200).optional(),
+      evidenceReference: z.string().max(200).optional(),
+      dataQuality: z.string().max(32).optional(),
+    });
+    const parsed = z.object({ rows: z.array(rowSchema).min(1).max(500) }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json(formatZodError(parsed.error));
+    let imported = 0;
+    const errors: { row: number; message: string }[] = [];
+    for (let i = 0; i < parsed.data.rows.length; i++) {
+      const row = parsed.data.rows[i];
+      try {
+        let calc: EmissionCalculationResult = { co2_kg: 0, ch4_kg: 0, n2o_kg: 0, co2e_kg: 0, calcMethod: "", methodologyRef: "", gwpUsed: "AR6" };
+        if (row.emissionFactorId) {
+          const ef = await storage.getEmissionFactor(row.emissionFactorId);
+          if (!ef || (ef.organizationId && ef.organizationId !== orgId)) throw new Error("Emission factor not found in your library.");
+          if (row.activityData == null) throw new Error("activityData is required with emissionFactorId.");
+          calc = calculateWithEmissionFactor(row.activityData, row.activityUnit || "", ef as any);
+        } else if (row.directCo2e != null) {
+          calc = calculateDirectCo2e(row.directCo2e, row.directCo2eUnit === "tCO2e" ? "tCO2e" : "kgCO2e", row.customFactorSource || src.name);
+        } else {
+          throw new Error("Provide emissionFactorId with activityData, or directCo2e.");
+        }
+        await storage.createEmissionEntry({
+          projectId: src.projectId, scope: row.scope, scopeCategory: row.scopeCategory || (row.scope === 3 ? "cat1_purchased_goods" : row.scope === 2 ? "purchased_electricity" : "stationary_combustion"),
+          description: row.description, activityData: row.activityData ?? calc.co2e_kg, activityUnit: row.activityUnit || (row.emissionFactorId ? "" : "kgCO2e"),
+          emissionFactorId: row.emissionFactorId, customFactorSource: row.emissionFactorId ? undefined : (row.customFactorSource || src.name),
+          co2Emissions: calc.co2_kg, ch4Emissions: calc.ch4_kg, n2oEmissions: calc.n2o_kg, totalCo2e: calc.co2e_kg,
+          dataQuality: row.dataQuality || "measured", evidenceReference: row.evidenceReference || `Feed: ${src.name}`,
+          calculationMethod: calc.calcMethod, factorSnapshot: (calc as any).factorSnapshot, verificationStatus: "unverified", gwpSource: calc.gwpUsed,
+        } as any);
+        imported++;
+      } catch (err: any) {
+        errors.push({ row: i + 1, message: err.message || "error" });
+      }
+    }
+    await storage.updateIngestionSource(src.id, { lastReceivedAt: new Date(), recordCount: src.recordCount + imported });
+    if (imported > 0) await storage.createAuditLog({ organizationId: orgId, projectId: src.projectId, action: "ingest_feed", entityType: "ingestion_source", entityId: src.id, notes: `Feed "${src.name}" imported ${imported} entries${errors.length ? `, ${errors.length} errors` : ""}` });
+    res.status(imported > 0 ? 200 : 400).json({ imported, errors });
+  });
+
   // ── Anonymous industry benchmarking ─────────────────────────────────────────
   async function contributeBenchmarkSample(project: any, data: { summary: any }, orgId: string) {
     const org = await storage.getOrganization(orgId);

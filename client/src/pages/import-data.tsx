@@ -38,6 +38,7 @@ import type { Project, EmissionFactor } from "@shared/schema";
 import { scopeCategories } from "@shared/schema";
 import { FactorSearchDialog } from "@/components/factor-search-dialog";
 import TelemetryImportTab from "@/components/telemetry-import-tab";
+import { FeedsCard } from "@/components/feeds-card";
 import { Radio } from "lucide-react";
 import { importedActivityForCountry } from "@/lib/import-activity-units";
 import { activityUnitsCompatible, convertActivity, isUSCountry } from "@shared/activity-units";
@@ -742,6 +743,8 @@ export default function ImportData() {
         </div>
         <ArrowRight className="h-4 w-4 text-muted-foreground" />
       </Link>
+
+      {csvProjectId && <FeedsCard projectId={csvProjectId} />}
 
       {/* Mode selector */}
       <Tabs value={mode} onValueChange={(v) => setMode(v as "csv" | "pdf" | "telemetry")}>

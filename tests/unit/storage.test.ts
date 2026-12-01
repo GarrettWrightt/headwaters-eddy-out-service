@@ -384,8 +384,8 @@ describe("DatabaseStorage clients & projects", () => {
     }
 
     const deletes = callLog.filter((c) => c.kind === "delete");
-    // 12 child-row deletes + 1 project delete (via deleteProject) + 1 client delete = 14
-    expect(deletes.length).toBe(14);
+    // 13 child-row deletes + 1 project delete (via deleteProject) + 1 client delete = 15
+    expect(deletes.length).toBe(15);
   });
 
   it("getProjects, getProject, getProjectsByClient", async () => {
@@ -419,7 +419,7 @@ describe("DatabaseStorage clients & projects", () => {
 
   it("deleteProject deletes child rows and the project itself", async () => {
     const s = await loadStorage();
-    // Sequence: getProject -> 12 child deletes -> delete project
+    // Sequence: getProject -> 13 child deletes -> delete project
     const sequence: unknown[] = [
       [{ id: "p1", organizationId: "o1" }],
       [], [], [], [], [], [], [], [], [], [], [],
@@ -442,7 +442,7 @@ describe("DatabaseStorage clients & projects", () => {
       (dbStub as any).delete = origDelete;
     }
     const deletes = callLog.filter((c) => c.kind === "delete");
-    expect(deletes.length).toBe(13);
+    expect(deletes.length).toBe(14);
   });
 });
 

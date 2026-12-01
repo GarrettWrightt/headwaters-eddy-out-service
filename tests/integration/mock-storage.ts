@@ -6,7 +6,7 @@ import type { IStorage } from "../../server/storage";
 import type {
   User, InsertUser, Client, InsertClient, Project, InsertProject,
   EmissionFactor, InsertEmissionFactor, EmissionEntry, InsertEmissionEntry,
-  AuditLog, InsertAuditLog, Document, InsertDocument, ReductionTarget, InsertReductionTarget, Scope2Instrument, SupplierRequest, SupplierProfile, ComplianceObligation, BenchmarkSample, ProjectShare, ReductionAction, DataTask, ProjectTemplate,
+  AuditLog, InsertAuditLog, Document, InsertDocument, ReductionTarget, InsertReductionTarget, Scope2Instrument, SupplierRequest, SupplierProfile, ComplianceObligation, BenchmarkSample, IngestionSource, ProjectShare, ReductionAction, DataTask, ProjectTemplate,
   Organization, InsertOrganization, Invitation, InsertInvitation, PasswordResetToken,
   TelemetryMeterReading, InsertTelemetryMeterReading,
 } from "../../shared/schema";
@@ -31,6 +31,7 @@ export function createMockStorage(): IStorage {
   const supplierProfiles = new Map<string, SupplierProfile>();
   const complianceObligations = new Map<string, ComplianceObligation>();
   const benchmarkSamples = new Map<string, BenchmarkSample>();
+  const ingestionSources = new Map<string, IngestionSource>();
   const projectShares = new Map<string, ProjectShare>();
   const reductionActions = new Map<string, ReductionAction>();
   const dataTasks = new Map<string, DataTask>();
@@ -464,6 +465,13 @@ export function createMockStorage(): IStorage {
       projectTemplates.delete(id);
       return true;
     },
+
+    async getIngestionSources(projectId) { return [...ingestionSources.values()].filter(x => x.projectId === projectId); },
+    async getIngestionSource(id, organizationId) { const x = ingestionSources.get(id); return x && x.organizationId === organizationId ? x : undefined; },
+    async getIngestionSourceByToken(token) { return [...ingestionSources.values()].find(x => x.token === token); },
+    async createIngestionSource(src) { const created = { id: nextId(), createdAt: new Date(), kind: "api", active: true, lastReceivedAt: null, recordCount: 0, createdBy: null, ...src } as IngestionSource; ingestionSources.set(created.id, created); return created; },
+    async updateIngestionSource(id, fields) { const x = ingestionSources.get(id); if (!x) return undefined; const u = { ...x, ...fields }; ingestionSources.set(id, u); return u; },
+    async deleteIngestionSource(id, organizationId) { const x = ingestionSources.get(id); if (!x || x.organizationId !== organizationId) return false; ingestionSources.delete(id); return true; },
 
     async getBenchmarkSamplesByIndustry(industry) { return [...benchmarkSamples.values()].filter(x => x.industry === industry); },
     async upsertBenchmarkSample(sample) {
