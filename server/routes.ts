@@ -10,6 +10,7 @@ import { boundaryDecisionSchema, boundaryReportLines } from "@shared/inventory-b
 import { runProjectVerification, verifyEntry } from "@shared/verification";
 import { scoreInventory } from "@shared/data-quality";
 import { compareInventories } from "@shared/yoy";
+import { classifyIndustry, industryLabels, screenCategories, type Industry } from "@shared/scope3-screening";
 import { buildMacc, costPerTonne, suggestActions, targetGap } from "@shared/macc";
 import { assessRecalculation, isBaseYearInventory, snapshotOf } from "@shared/recalculation";
 import { benchmarkRows, portfolioTotals, type PortfolioRow } from "@shared/portfolio";
@@ -1590,6 +1591,26 @@ export async function registerRoutes(
       entityId: p(req.params.instrumentId), userId: (req.user as any)?.id, notes: "Removed Scope 2 instrument",
     });
     res.status(204).send();
+  });
+
+  app.get("/api/projects/:id/scope3-screening", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const project = await storage.getProject(p(req.params.id), orgId);
+    if (!project) return res.status(403).json({ message: "Access denied" });
+    const [entries, client] = await Promise.all([
+      storage.getEmissionEntriesByProject(project.id, orgId),
+      project.clientId ? storage.getClient(project.clientId, orgId) : Promise.resolve(undefined),
+    ]);
+    const requested = typeof req.query.industry === "string" && req.query.industry in industryLabels ? req.query.industry as Industry : null;
+    const industry = requested ?? classifyIndustry(client?.industry);
+    const byCat: Record<string, number> = {};
+    for (const e of entries) if (e.scope === 3 && e.scopeCategory) byCat[e.scopeCategory] = (byCat[e.scopeCategory] ?? 0) + (e.totalCo2e ?? 0) / 1000;
+    const boundary = project.inventoryBoundary ?? {};
+    res.json({
+      industry, industryLabel: industryLabels[industry], clientIndustry: client?.industry ?? null, locked: !!project.lockedAt,
+      categories: screenCategories(industry, byCat).map(c => ({ ...c, decision: boundary[`category:3:${c.key}`] ?? null })),
+    });
   });
 
   // ── Reduction plan: actions, MAC curve and gap to target ─────────────────────

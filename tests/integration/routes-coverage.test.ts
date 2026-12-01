@@ -1885,3 +1885,23 @@ describe("Reduction plan", () => {
     expect((await outsider.agent.get(`/api/projects/${project.id}/reduction-plan`)).status).toBe(403);
   });
 });
+
+describe("Scope 3 screening", () => {
+  it("suggests by client industry and reflects saved boundary decisions", async () => {
+    const state = await bootAsAdmin();
+    const client = await mockStorage.createClient({ name: "Bank Co", industry: "Regional bank", organizationId: state.orgId } as any);
+    const project = await mockStorage.createProject({ name: "FY2025", reportingPeriodStart: "2025-01-01", reportingPeriodEnd: "2025-12-31", clientId: client.id, organizationId: state.orgId } as any);
+    const res = await state.agent.get(`/api/projects/${project.id}/scope3-screening`);
+    expect(res.status).toBe(200);
+    expect(res.body.industry).toBe("finance");
+    expect(res.body.categories).toHaveLength(15);
+    expect(res.body.categories.find((c: any) => c.key === "cat15_investments").likelihood).toBe("likely");
+
+    const saved = await state.agent.patch(`/api/projects/${project.id}/boundary`).send({ target: "category:3:cat11_use_of_sold", status: "not_relevant", reason: "Screened: meets none of the GHG Protocol relevance criteria." });
+    expect(saved.status).toBe(200);
+    const again = await state.agent.get(`/api/projects/${project.id}/scope3-screening?industry=manufacturing`);
+    expect(again.body.industry).toBe("manufacturing");
+    expect(again.body.categories.find((c: any) => c.key === "cat11_use_of_sold").decision.status).toBe("not_relevant");
+    expect((await state.agent.get(`/api/projects/${project.id}/scope3-screening?industry=nonsense`)).body.industry).toBe("finance");
+  });
+});

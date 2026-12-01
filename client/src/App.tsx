@@ -30,6 +30,7 @@ import SupplierRequests from "@/pages/supplier-requests";
 import Portfolio from "@/pages/portfolio";
 import Compare from "@/pages/compare";
 import ReductionPlan from "@/pages/reduction-plan";
+import Scope3Screening from "@/pages/scope3-screening";
 import SharedInventory from "@/pages/shared-inventory";
 import SupplierResponse from "@/pages/supplier-response";
 import DataValidation from "@/pages/data-validation";
@@ -125,6 +126,7 @@ function AppRoutes() {
       <Route path="/projects/:id/suppliers" component={SupplierRequests} />
       <Route path="/projects/:id/compare" component={Compare} />
       <Route path="/projects/:id/reduction-plan" component={ReductionPlan} />
+      <Route path="/projects/:id/scope3-screening" component={Scope3Screening} />
       <Route path="/projects/:id/audit-document" component={AuditDocument} />
       <Route path="/projects/:id" component={ProjectDetail} />
       <Route path="/emission-factors" component={EmissionFactors} />

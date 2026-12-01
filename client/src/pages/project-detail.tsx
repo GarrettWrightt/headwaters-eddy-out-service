@@ -90,6 +90,7 @@ import {
   XCircle,
   Truck,
   GitCompareArrows,
+  ListChecks,
   TrendingDown,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
@@ -926,6 +927,11 @@ export default function ProjectDetail() {
               <DropdownMenuItem asChild>
                 <Link href={`/projects/${id}/reduction-plan`} data-testid="link-view-reduction-plan">
                   <TrendingDown className="h-4 w-4 mr-2" /> Reduction plan
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <Link href={`/projects/${id}/scope3-screening`} data-testid="link-view-scope3-screening">
+                  <ListChecks className="h-4 w-4 mr-2" /> Scope 3 screening
                 </Link>
               </DropdownMenuItem>
               <DropdownMenuItem asChild>
