@@ -27,6 +27,9 @@ PostgreSQL; nothing depends on Replit services.
 - **Disclosure center** (`/projects/:id/disclosures`): one inventory mapped to California SB 253,
   EFRAG VSME, ESRS E1, IFRS S2 and CDP, with readiness per framework, intensity metrics
   (per revenue, employee and floor area) and CSV export per framework
+- **Consultant portfolio** (`/portfolio`): every client inventory on one sortable screen with footprint,
+  scope mix, data quality, sign-off, framework readiness and intensity benchmarked against your other
+  clients (by industry when three or more share one); exports to CSV. No data crosses organizations
 - **Supplier data requests** (`/projects/:id/suppliers`): send a supplier a link (by email or copied) to a
   short VSME-aligned form, no account needed; their Scope 1, 2 and revenue figures are allocated by your
   spend share, or they give an allocation directly, and one click replaces the spend-based estimate

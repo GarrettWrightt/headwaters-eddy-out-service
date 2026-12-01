@@ -27,6 +27,7 @@ import AuditDocument from "@/pages/audit-document";
 import ImportData from "@/pages/import-data";
 import ImportAccounting from "@/pages/import-accounting";
 import SupplierRequests from "@/pages/supplier-requests";
+import Portfolio from "@/pages/portfolio";
 import SupplierResponse from "@/pages/supplier-response";
 import DataValidation from "@/pages/data-validation";
 import ReductionTargets from "@/pages/reduction-targets";
@@ -124,6 +125,7 @@ function AppRoutes() {
       <Route path="/emission-factors" component={EmissionFactors} />
       <Route path="/audit-trail" component={AuditTrail} />
       <Route path="/reports" component={Reports} />
+      <Route path="/portfolio" component={Portfolio} />
       <Route path="/import/accounting" component={ImportAccounting} />
       <Route path="/import" component={ImportData} />
       <Route path="/data-validation" component={DataValidation} />

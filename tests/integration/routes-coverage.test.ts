@@ -1722,3 +1722,25 @@ describe("Supplier data requests", () => {
     expect((await b.agent.post(`/api/supplier-requests/${created.body.id}/cancel`).send({})).status).toBe(404);
   });
 });
+
+describe("Consultant portfolio", () => {
+  const period = { reportingPeriodStart: "2026-01-01", reportingPeriodEnd: "2026-12-31" };
+
+  it("lists every inventory with totals and benchmarks inside the organization only", async () => {
+    const state = await bootAsAdmin();
+    for (const [name, revenue, kg] of [["A", 1_000_000, 10_000], ["B", 2_000_000, 60_000], ["C", 1_000_000, 90_000]] as const) {
+      const client = await mockStorage.createClient({ name: `${name} Builders`, industry: "Construction", organizationId: state.orgId } as any);
+      const project = await mockStorage.createProject({ ...period, name: `${name} FY2026`, clientId: client.id, organizationId: state.orgId, revenue } as any);
+      await mockStorage.createEmissionEntry({ projectId: project.id, scope: 1, scopeCategory: "stationary_combustion", description: "Gas", activityData: 1, activityUnit: "kWh", totalCo2e: kg, dataQuality: "measured" } as any);
+    }
+    const other = await bootAsAdmin();
+    const res = await state.agent.get("/api/portfolio");
+    expect(res.status).toBe(200);
+    expect(res.body.totals).toMatchObject({ inventories: 3, clients: 3, totalMarketT: 160 });
+    const a = res.body.rows.find((r: any) => r.projectName === "A FY2026");
+    expect(a).toMatchObject({ industry: "Construction", perRevenueM: 10, signoff: "draft" });
+    expect(a.benchmarks[0]).toMatchObject({ metric: "perRevenueM", peerGroup: "Construction", peers: 3, median: 30, position: "leader" });
+    expect(a.readiness).toHaveProperty("sb253");
+    expect((await other.agent.get("/api/portfolio")).body.rows).toHaveLength(0);
+  });
+});

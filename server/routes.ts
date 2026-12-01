@@ -9,6 +9,7 @@ import type { EmissionFactor, InsertEmissionEntry } from "@shared/schema";
 import { boundaryDecisionSchema, boundaryReportLines } from "@shared/inventory-boundary";
 import { runProjectVerification, verifyEntry } from "@shared/verification";
 import { scoreInventory } from "@shared/data-quality";
+import { benchmarkRows, portfolioTotals, type PortfolioRow } from "@shared/portfolio";
 import { allocateSupplierEmissions, supplierResponseSchema } from "@shared/supplier-data";
 import { assessInstrument, buildDisclosures, consolidationApproaches, disclosuresToCsv, summarizeInventory } from "@shared/disclosure";
 import { z } from "zod";
@@ -1381,6 +1382,51 @@ export async function registerRoutes(
     const summary = summarizeInventory(project, entries, instruments, quality, describeLocation(location) || null);
     return { project, summary, frameworks: buildDisclosures(summary), quality };
   }
+
+  // Consultant portfolio: every inventory in the organization with totals, quality,
+  // sign-off and readiness, benchmarked against peers inside this organization only.
+  app.get("/api/portfolio", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const [projectList, clientList, factors] = await Promise.all([storage.getProjects(orgId), storage.getClients(orgId), storage.getEmissionFactors(orgId)]);
+    const clientsById = new Map(clientList.map(c => [c.id, c]));
+    const factorsById = new Map(factors.map(f => [f.id, f]));
+    const rows: PortfolioRow[] = [];
+    for (const project of projectList) {
+      const [entries, instruments] = await Promise.all([storage.getEmissionEntriesByProject(project.id, orgId), storage.getScope2Instruments(project.id)]);
+      const location = { country: project.country, stateProvince: project.stateProvince, gridSubregion: project.gridSubregion };
+      const quality = scoreInventory(entries, location, factorsById);
+      const summary = summarizeInventory(project, entries, instruments, quality, null);
+      const client = project.clientId ? clientsById.get(project.clientId) : undefined;
+      rows.push({
+        projectId: project.id,
+        projectName: project.name,
+        clientId: project.clientId ?? null,
+        clientName: client?.name ?? null,
+        industry: client?.industry ?? null,
+        periodEnd: summary.period.end,
+        totalMarketT: summary.totalMarketT,
+        totalLocationT: summary.totalLocationT,
+        scope1T: summary.scope1T,
+        scope2MarketT: summary.scope2.marketT,
+        scope3T: summary.scope3T,
+        entryCount: entries.length,
+        qualityScore: entries.length ? quality.score : null,
+        qualityGrade: entries.length ? quality.grade : null,
+        verifiedShare: summary.verifiedShare,
+        readiness: Object.fromEntries(buildDisclosures(summary).map(f => [f.key, f.readiness])),
+        signoff: project.lockedAt ? "approved" : project.submittedAt ? "submitted" : "draft",
+        perRevenueM: summary.intensity.perRevenue?.market ?? null,
+        revenueCurrency: summary.intensity.perRevenue ? (project.revenueCurrency || "USD") : null,
+        perEmployee: summary.intensity.perEmployee?.market ?? null,
+      });
+    }
+    const benchmarks = benchmarkRows(rows);
+    res.json({
+      totals: portfolioTotals(rows),
+      rows: rows.map(r => ({ ...r, benchmarks: benchmarks.get(r.projectId) ?? [] })),
+    });
+  });
 
   app.get("/api/projects/:id/disclosures", requireAuth, async (req, res) => {
     const orgId = getOrgId(req);

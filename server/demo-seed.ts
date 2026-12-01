@@ -120,6 +120,7 @@ export async function seedDemoData() {
       baselineYear: "2022",
       methodology: "GHG Protocol Corporate Standard",
       country: "US", stateProvince: "CO",
+      revenue: 48_000_000, employeeCount: 210, consolidationApproach: "operational_control",
       status: "active",
       notes: "First year of mandatory disclosure under California SB 253. Boundary: operational control.",
     }).returning();
@@ -133,6 +134,7 @@ export async function seedDemoData() {
       baselineYear: "2023",
       methodology: "GHG Protocol Corporate Standard",
       country: "US", stateProvince: "WA",
+      revenue: 62_000_000, employeeCount: 540, floorArea: 41_000, consolidationApproach: "operational_control",
       status: "active",
       notes: "Preparing for GRESB Real Estate Assessment submission. Includes all 12 properties.",
     }).returning();
@@ -146,6 +148,7 @@ export async function seedDemoData() {
       baselineYear: "2023",
       methodology: "GHG Protocol Corporate Standard",
       country: "US", stateProvince: "CA",
+      revenue: 35_000_000, employeeCount: 160, consolidationApproach: "operational_control",
       status: "active",
       notes: "Fleet electrification feasibility study supporting this assessment.",
     }).returning();

@@ -1,5 +1,6 @@
 import {
   LayoutDashboard,
+  BarChart3,
   Users,
   FolderKanban,
   Database,
@@ -95,6 +96,7 @@ export function AppSidebar() {
         { title: "Dashboard", url: "/", icon: LayoutDashboard },
         { title: "Clients", url: "/clients", icon: Users },
         { title: "Projects", url: "/projects", icon: FolderKanban },
+        { title: "Portfolio", url: "/portfolio", icon: BarChart3 },
       ];
 
   return (
