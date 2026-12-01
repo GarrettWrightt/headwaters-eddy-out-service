@@ -869,14 +869,14 @@ export default function ProjectDetail() {
   return (
     <div className="p-4 md:p-8 space-y-6 max-w-7xl mx-auto">
       <div className="flex items-center justify-between flex-wrap gap-4">
-        <div className="flex items-center gap-3">
-          <Link href={client ? `/clients/${client.id}` : "/projects"}>
-            <Button variant="ghost" size="icon" data-testid="button-back-project">
+        <div className="flex flex-col items-start gap-1 sm:flex-row sm:gap-3 min-w-0">
+          <Button asChild variant="ghost" size="icon" className="-ml-2 sm:ml-0 sm:mt-0.5 shrink-0" data-testid="button-back-project">
+            <Link href={client ? `/clients/${client.id}` : "/projects"} aria-label={client ? `Back to ${client.name}` : "Back to projects"}>
               <ArrowLeft className="h-4 w-4" />
-            </Button>
-          </Link>
-          <div>
-            <h1 className="text-3xl font-bold tracking-tight" data-testid="text-project-name">{project.name}</h1>
+            </Link>
+          </Button>
+          <div className="min-w-0">
+            <h1 className="text-2xl md:text-3xl font-bold tracking-tight break-words" data-testid="text-project-name">{project.name}</h1>
             <p className="text-sm text-muted-foreground mt-0.5">
               {client?.name} &middot; {project.reportingPeriodStart} to {project.reportingPeriodEnd}
               {project.baselineYear ? ` \u00b7 Baseline: ${project.baselineYear}` : ""}

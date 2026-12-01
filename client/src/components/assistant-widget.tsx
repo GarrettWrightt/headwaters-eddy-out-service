@@ -90,15 +90,19 @@ export function AssistantWidget() {
   return (
     <>
       {!open && (
-        <Button
-          onClick={() => setOpen(true)}
-          className="fixed bottom-5 right-5 z-50 h-14 w-14 rounded-full shadow-lg"
-          size="icon"
-          data-testid="button-open-assistant"
-          title="Ask the assistant"
-        >
-          <MessageCircle className="h-6 w-6" />
-        </Button>
+        // The wrapper carries `fixed`: the elevate hover styles force buttons to position: relative.
+        <div className="fixed bottom-5 right-5 z-50">
+          <Button
+            onClick={() => setOpen(true)}
+            className="h-14 w-14 rounded-full shadow-lg"
+            size="icon"
+            data-testid="button-open-assistant"
+            title="Ask the assistant"
+            aria-label="Ask the assistant"
+          >
+            <MessageCircle className="h-6 w-6" />
+          </Button>
+        </div>
       )}
 
       {open && (

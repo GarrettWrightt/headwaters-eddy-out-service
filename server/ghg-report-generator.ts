@@ -355,7 +355,7 @@ function buildGHGReportDocument(data: ReportData): Document {
           }),
           new Paragraph({
             alignment: AlignmentType.CENTER,
-            children: [new TextRun({ text: "ISO 14064-1 Compliant", font: FONTS.body, size: 20, italics: true, color: COLORS.gray })],
+            children: [new TextRun({ text: "Aligned with ISO 14064-1", font: FONTS.body, size: 20, italics: true, color: COLORS.gray })],
             spacing: { after: 600 },
           }),
           new Paragraph({

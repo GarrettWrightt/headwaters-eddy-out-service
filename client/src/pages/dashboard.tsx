@@ -160,7 +160,7 @@ function ConsultantDashboard({
         <OnboardingChecklist status={onboardingStatus} />
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
           {[
-            { icon: ShieldCheck, title: "ISO 14064 Compliant", desc: "Full GHG Protocol Corporate Standard support across Scopes 1, 2, and 3." },
+            { icon: ShieldCheck, title: "ISO 14064-1 aligned", desc: "Full GHG Protocol Corporate Standard support across Scopes 1, 2, and 3." },
             { icon: BarChart3, title: `${FACTOR_COUNT_LABEL} Emission Factors`, desc: `Pre-loaded from ${FACTOR_SOURCES_SHORT}.` },
             { icon: Activity, title: "Audit Trail Built-in", desc: "Every change is logged automatically for third-party assurance." },
           ].map((f) => (
@@ -186,7 +186,7 @@ function ConsultantDashboard({
       <div className="flex items-start justify-between flex-wrap gap-4">
         <div>
           <h1 className="text-3xl font-bold tracking-tight" data-testid="text-dashboard-title">
-            Client Portfolio
+            Dashboard
           </h1>
           <p className="text-muted-foreground mt-1 text-sm">
             {selectedClientId
@@ -196,7 +196,7 @@ function ConsultantDashboard({
         </div>
         <div className="flex items-center gap-2">
           <Badge variant="outline" className="gap-1 px-3 py-1 text-xs font-medium" data-testid="badge-compliance">
-            <ShieldCheck className="h-3 w-3" /> ISO 14064
+            <ShieldCheck className="h-3 w-3" /> ISO 14064-1 aligned
           </Badge>
           <Badge variant="outline" className="gap-1 px-3 py-1 text-xs font-medium" data-testid="badge-ghg">
             <Leaf className="h-3 w-3" /> GHG Protocol
@@ -639,7 +639,7 @@ export default function Dashboard() {
         <OnboardingChecklist status={onboardingStatus} />
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
           {[
-            { icon: ShieldCheck, title: "ISO 14064 Compliant", desc: "Full GHG Protocol Corporate Standard support across Scopes 1, 2, and 3." },
+            { icon: ShieldCheck, title: "ISO 14064-1 aligned", desc: "Full GHG Protocol Corporate Standard support across Scopes 1, 2, and 3." },
             { icon: BarChart3, title: `${FACTOR_COUNT_LABEL} Emission Factors`, desc: `Published factors from ${FACTOR_SOURCES_SHORT}, matched to each project's location.` },
             { icon: Activity, title: "Audit Trail Built-in", desc: "Every change is logged automatically for third-party assurance." },
           ].map((feature) => (
@@ -673,7 +673,7 @@ export default function Dashboard() {
         </div>
         <div className="flex items-center gap-2">
           <Badge variant="outline" className="gap-1 px-3 py-1 text-xs font-medium" data-testid="badge-compliance">
-            <ShieldCheck className="h-3 w-3" /> ISO 14064
+            <ShieldCheck className="h-3 w-3" /> ISO 14064-1 aligned
           </Badge>
           <Badge variant="outline" className="gap-1 px-3 py-1 text-xs font-medium" data-testid="badge-ghg">
             <Leaf className="h-3 w-3" /> GHG Protocol

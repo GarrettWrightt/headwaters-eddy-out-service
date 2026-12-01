@@ -82,18 +82,20 @@ export function FeedbackWidget() {
 
   return (
     <>
-      <div className="fixed bottom-5 left-5 z-40">
+      {/* Sits left of the assistant button so it never covers the sidebar footer or page content. */}
+      <div className="fixed bottom-7 right-[5.5rem] z-40">
       <Button
         type="button"
         variant="outline"
         onClick={() => handleOpenChange(true)}
-        className="h-11 rounded-full border-primary/20 bg-background/95 px-4 shadow-soft-lg backdrop-blur-sm"
+        className="h-10 rounded-full border-primary/20 bg-background/95 px-3 sm:px-4 shadow-soft-lg backdrop-blur-sm"
+        aria-label="Send feedback"
         aria-haspopup="dialog"
         aria-expanded={open}
         data-testid="button-open-feedback"
       >
         <MessageSquareText className="h-4 w-4 text-primary" aria-hidden="true" />
-        <span>Feedback</span>
+        <span className="hidden sm:inline">Feedback</span>
       </Button>
       </div>
 
