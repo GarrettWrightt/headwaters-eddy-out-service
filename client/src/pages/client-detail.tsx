@@ -1,5 +1,6 @@
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useParams, Link, useLocation } from "wouter";
+import { PortalAccessCard } from "@/components/portal-access-card";
 import { useAuth } from "@/hooks/use-auth";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -242,6 +243,7 @@ export default function ClientDetail() {
           ))}
         </div>
       )}
+      <PortalAccessCard clientId={client.id} clientName={client.name} />
     </div>
   );
 }

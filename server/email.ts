@@ -360,3 +360,25 @@ export async function sendDataTaskEmail(params: {
     return false;
   }
 }
+
+/** Client portal invitation: a client contact gets read access to their own inventories. */
+export async function sendPortalInviteEmail(params: { to: string; firm: string; clientName: string; url: string }): Promise<boolean> {
+  const { to, firm, clientName, url } = params;
+  const html = `
+    <div style="font-family: sans-serif; max-width: 520px; margin: 0 auto;">
+      <h2 style="color: #1a1a1a;">${escapeHtml(firm)} invited you to the ${escapeHtml(clientName)} carbon portal</h2>
+      <p style="color: #444;">See your greenhouse gas inventories by year, download disclosure reports, and answer the data requests ${escapeHtml(firm)} sends you, all in one place.</p>
+      <a href="${url}" style="display: inline-block; margin: 16px 0; padding: 12px 24px; background: #166534; color: #fff; border-radius: 6px; text-decoration: none; font-weight: 600;">Create your login</a>
+      <p style="color: #888; font-size: 13px;">This invitation expires in 14 days. You will see ${escapeHtml(clientName)}'s results only.</p>
+      <p style="color: #aaa; font-size: 12px;">Or copy this URL: ${url}</p>
+    </div>`;
+  const transport = createTransport();
+  if (!transport) { console.log(`[Email] PORTAL INVITE to ${to}: ${url}`); return false; }
+  try {
+    await transport.sendMail({ from: getFromAddress(), to, subject: `${firm} invited you to your carbon portal`, html });
+    return true;
+  } catch (err) {
+    console.error(`[Email] Failed to send portal invite to ${to}:`, err);
+    return false;
+  }
+}

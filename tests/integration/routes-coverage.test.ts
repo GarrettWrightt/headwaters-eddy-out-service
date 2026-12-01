@@ -39,6 +39,7 @@ vi.mock("../../server/email", () => ({
   sendReportGeneratedEmail: vi.fn().mockResolvedValue(undefined),
   sendSupplierRequestEmail: vi.fn().mockResolvedValue(true),
   sendDataTaskEmail: vi.fn().mockResolvedValue(true),
+  sendPortalInviteEmail: vi.fn().mockResolvedValue(true),
 }));
 
 const analyzePDFBuffer = vi.fn();
@@ -2076,5 +2077,53 @@ describe("Inventory templates", () => {
     const outsider = await bootAsAdmin();
     expect((await outsider.agent.get("/api/templates")).body.some((t: any) => t.id === saved.body.id)).toBe(false);
     expect((await outsider.agent.delete(`/api/templates/${saved.body.id}`)).status).toBe(404);
+  });
+});
+
+describe("Client portal", () => {
+  it("confines a client login to its own client's inventories", async () => {
+    const state = await bootAsAdmin();
+    const acme = await mockStorage.createClient({ name: "Acme", organizationId: state.orgId } as any);
+    const other = await mockStorage.createClient({ name: "Other", organizationId: state.orgId } as any);
+    const mk = (name: string, clientId: string, year: number) => mockStorage.createProject({ name, reportingPeriodStart: `${year}-01-01`, reportingPeriodEnd: `${year}-12-31`, clientId, organizationId: state.orgId } as any);
+    const a2024 = await mk("Acme FY2024", acme.id, 2024);
+    const a2025 = await mk("Acme FY2025", acme.id, 2025);
+    const secret = await mk("Other FY2025", other.id, 2025);
+    await mockStorage.createEmissionEntry({ projectId: a2025.id, scope: 1, scopeCategory: "stationary_combustion", description: "Gas", activityData: 1, activityUnit: "kWh", totalCo2e: 5000, notes: "internal note", evidenceReference: "invoice-123.pdf" } as any);
+    await mockStorage.createDataTask({ organizationId: state.orgId, projectId: a2025.id, title: "Gas bills", token: "w".repeat(64) } as any);
+
+    const membersBefore = (await state.agent.get("/api/team/members")).body?.length;
+    const invite = await state.agent.post(`/api/clients/${acme.id}/portal-invite`).send({ email: "cfo@acme.example" });
+    expect(invite.status).toBe(201);
+    const token = new URL(invite.body.inviteUrl).searchParams.get("invite");
+    const portal = request.agent(state.app);
+    const reg = await portal.post("/api/auth/register").send({ username: "acme-cfo", email: "cfo@acme.example", password: "Password123!", inviteToken: token, agreedToTerms: true });
+    expect(reg.status).toBeLessThan(300);
+    const me = await portal.get("/api/auth/me");
+    expect(me.body).toMatchObject({ role: "client", portalClientId: acme.id });
+
+    const home = await portal.get("/api/portal");
+    expect(home.status).toBe(200);
+    expect(home.body.client.name).toBe("Acme");
+    expect(home.body.inventories.map((i: any) => i.name)).toEqual(["Acme FY2025", "Acme FY2024"]);
+    expect(home.body.tasks.map((t: any) => t.title)).toEqual(["Gas bills"]);
+
+    const view = await portal.get(`/api/portal/projects/${a2025.id}`);
+    expect(view.status).toBe(200);
+    expect(JSON.stringify(view.body)).not.toMatch(/internal note|invoice-123/);
+    expect((await portal.get(`/api/portal/projects/${secret.id}`)).status).toBe(404);
+    expect((await portal.get(`/api/portal/projects/${a2024.id}/disclosures.pdf?framework=sb253`)).status).toBe(200);
+
+    // Everything outside the portal is refused, reads and writes alike.
+    for (const [method, url] of [["get", "/api/projects"], ["get", "/api/clients"], ["get", `/api/projects/${a2025.id}`], ["get", "/api/inbox"], ["get", "/api/emission-factors"], ["post", "/api/emission-entries"], ["get", `/api/projects/${secret.id}/disclosures.pdf`], ["get", "/api/portfolio"]] as const) {
+      expect((await (portal as any)[method](url).send({})).status, `${method} ${url}`).toBe(403);
+    }
+    // Portal users take no seat and do not count as team members.
+    if (membersBefore != null) expect((await state.agent.get("/api/team/members")).body.length).toBe(membersBefore);
+
+    const users = await state.agent.get(`/api/clients/${acme.id}/portal-users`);
+    expect(users.body.users.map((u: any) => u.username)).toEqual(["acme-cfo"]);
+    expect((await state.agent.delete(`/api/clients/${acme.id}/portal-users/${users.body.users[0].id}`)).status).toBe(204);
+    expect((await portal.get("/api/portal")).status).toBe(403);
   });
 });

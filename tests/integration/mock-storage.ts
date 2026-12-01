@@ -106,7 +106,8 @@ export function createMockStorage(): IStorage {
         role: user.role ?? "admin",
         emailVerified: false,
         verificationToken: user.verificationToken ?? null,
-      };
+        portalClientId: (user as any).portalClientId ?? null,
+      } as User;
       users.set(created.id, created);
       return created;
     },
@@ -118,7 +119,10 @@ export function createMockStorage(): IStorage {
       return updated;
     },
     async getOrgMembers(organizationId) {
-      return [...users.values()].filter(u => u.organizationId === organizationId);
+      return [...users.values()].filter(u => u.organizationId === organizationId && u.role !== "client");
+    },
+    async getPortalUsers(organizationId, clientId) {
+      return [...users.values()].filter(u => u.organizationId === organizationId && u.role === "client" && (u as any).portalClientId === clientId);
     },
     async removeOrgMember(userId, organizationId) {
       const user = users.get(userId);

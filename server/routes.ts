@@ -47,7 +47,7 @@ import { analyzePDFBuffer, analyzePDFText } from "./pdf-analyzer";
 import { isAiConfigured } from "./ai-client";
 import { bestFactorForLocation, describeLocation, legacyMatchType, normalizeProjectLocation, type ProjectLocation } from "@shared/locations";
 import { randomBytes, timingSafeEqual } from "crypto";
-import { sendVerificationEmail, sendPasswordResetEmail, sendVerificationStatusEmail, sendReportGeneratedEmail, sendInvitationEmail, sendSupplierRequestEmail, sendDataTaskEmail } from "./email";
+import { sendVerificationEmail, sendPasswordResetEmail, sendVerificationStatusEmail, sendReportGeneratedEmail, sendInvitationEmail, sendSupplierRequestEmail, sendDataTaskEmail, sendPortalInviteEmail } from "./email";
 import { getUncachableStripeClient, getStripePublishableKey } from "./stripeClient";
 import { db } from "./db";
 import { sql } from "drizzle-orm";
@@ -257,6 +257,14 @@ export async function registerRoutes(
   app: Express
 ): Promise<Server> {
   app.use("/api", protectBrowserWrites);
+  // Client portal users are confined to their portal: every other API is denied by default,
+  // including endpoints added later.
+  app.use("/api", (req, res, next) => {
+    if ((req.user as any)?.role !== "client") return next();
+    const path = req.originalUrl.split("?")[0];
+    if (/^\/api\/(auth|portal|public)(\/|$)/.test(path) || path === "/api/app-config" || path === "/api/health") return next();
+    res.status(403).json({ message: "Client portal accounts can only use the portal." });
+  });
   // Test factories have their own test coverage; avoid throttling unrelated suites.
   if (process.env.NODE_ENV !== "test") {
     app.use(["/api/auth/login", "/api/auth/register", "/api/auth/reset-password"],
@@ -313,6 +321,7 @@ export async function registerRoutes(
       userType: user.userType ?? "consultant",
       companyName: user.companyName,
       companyClientId: user.companyClientId,
+      portalClientId: user.portalClientId ?? null,
       organizationId: user.organizationId,
       role: user.role ?? "admin",
       emailVerified: user.emailVerified ?? false,
@@ -384,7 +393,8 @@ export async function registerRoutes(
       const hashed = await hashPassword(parsed.password);
 
       let organizationId: string;
-      let role: "admin" | "editor" | "viewer" = "admin";
+      let role: "admin" | "editor" | "viewer" | "client" = "admin";
+      let portalClientId: string | null = null;
 
       if (inviteToken) {
         // Joining via invitation
@@ -397,6 +407,8 @@ export async function registerRoutes(
         }
 
         // Re-check seat cap at acceptance time — the org may have been full when this invite is redeemed.
+        // Client portal users never take a seat.
+        if (invitation.role !== "client") {
         const acceptOrg = await storage.getOrganization(invitation.organizationId);
         const acceptPlanTier = effectivePlanTier(acceptOrg?.planTier);
         const acceptLimits = PLAN_LIMITS[acceptPlanTier] ?? PLAN_LIMITS[PLAN_TIERS.FREE];
@@ -407,8 +419,13 @@ export async function registerRoutes(
           });
         }
 
+        }
         organizationId = invitation.organizationId;
         role = (invitation.role as "admin" | "editor" | "viewer") ?? "viewer";
+        if (invitation.role === "client") {
+          if (!invitation.clientId) return res.status(400).json({ message: "Invalid invitation" });
+          portalClientId = invitation.clientId;
+        }
       } else {
         // Creating a new organization
         const orgName = parsed.companyName || `${parsed.username}'s Organization`;
@@ -423,21 +440,22 @@ export async function registerRoutes(
         username: parsed.username,
         email,
         password: hashed,
-        userType: parsed.userType ?? "consultant",
+        userType: (portalClientId ? "client" : parsed.userType ?? "consultant") as any,
         companyName: parsed.companyName,
         organizationId,
         role,
+        portalClientId,
         verificationToken,
         termsAcceptedAt: new Date(),
         termsVersion: CURRENT_TERMS_VERSION,
-      });
+      } as any);
 
       if (inviteToken) {
         await storage.acceptInvitation(inviteToken, user.id);
       }
 
       // For business users, auto-create their company as a client
-      if (parsed.userType === "business" && parsed.companyName && !inviteToken) {
+      if (parsed.userType === "business" && parsed.companyName && !inviteToken && !portalClientId) {
         const companyClient = await storage.createClient({
           name: parsed.companyName,
           organizationId,
@@ -2111,30 +2129,147 @@ export async function registerRoutes(
     return { share } as const;
   }
 
-  app.get("/api/public/shares/:token", supplierPublicLimit, async (req, res) => {
-    const found = await activeShare(p(req.params.token));
-    if ("error" in found) return res.status(found.error!).json({ message: found.message });
-    const { share } = found;
-    const data = await disclosureData(share.projectId, share.organizationId);
-    if (!data) return res.status(404).json({ message: "This link is not valid." });
+  // ── Client portal ───────────────────────────────────────────────────────────
+  function portalScope(req: Request) {
+    const u = req.user as any;
+    return u?.role === "client" && u.portalClientId && u.organizationId ? { orgId: u.organizationId as string, clientId: u.portalClientId as string } : null;
+  }
+
+  app.get("/api/portal", requireAuth, async (req, res) => {
+    const scope = portalScope(req);
+    if (!scope) return res.status(403).json({ message: "Not a portal account" });
+    const [org, client, projectList] = await Promise.all([storage.getOrganization(scope.orgId), storage.getClient(scope.clientId, scope.orgId), storage.getProjects(scope.orgId)]);
+    if (!client) return res.status(403).json({ message: "This portal is no longer available." });
+    const mine = projectList.filter(pr => pr.clientId === scope.clientId).sort((a, b) => String(b.reportingPeriodEnd).localeCompare(String(a.reportingPeriodEnd)));
+    const inventories = await Promise.all(mine.map(async pr => {
+      const data = await disclosureData(pr.id, scope.orgId);
+      return { id: pr.id, name: pr.name, periodStart: pr.reportingPeriodStart, periodEnd: pr.reportingPeriodEnd, signedOff: !!pr.lockedAt, totalMarketT: data?.summary.totalMarketT ?? 0, scope1T: data?.summary.scope1T ?? 0, scope2MarketT: data?.summary.scope2.marketT ?? 0, scope3T: data?.summary.scope3T ?? 0, entryCount: data?.summary.entryCount ?? 0 };
+    }));
+    const tasks = (await Promise.all(mine.map(pr => storage.getDataTasks(pr.id)))).flat()
+      .filter(t => t.status === "open")
+      .map(t => ({ id: t.id, title: t.title, details: t.details, dueDate: t.dueDate, projectName: mine.find(pr => pr.id === t.projectId)?.name ?? "", link: `/respond/${t.token}` }));
+    res.setHeader("Cache-Control", "private, no-store");
+    res.json({
+      client: { name: client.name },
+      brand: { name: org?.firmName || org?.name || "Your consultant", color: org?.brandColor ?? null, whiteLabel: !!org?.whiteLabel, hasLogo: !!org?.logoUrl },
+      inventories, tasks,
+    });
+  });
+
+  async function portalProject(req: Request) {
+    const scope = portalScope(req);
+    if (!scope) return null;
+    const project = await storage.getProject(p(req.params.id), scope.orgId);
+    return project && project.clientId === scope.clientId ? { project, ...scope } : null;
+  }
+
+  app.get("/api/portal/projects/:id", requireAuth, async (req, res) => {
+    const found = await portalProject(req);
+    if (!found) return res.status(404).json({ message: "Inventory not found" });
+    const view = await inventoryView(found.project.id, found.orgId);
+    if (!view) return res.status(404).json({ message: "Inventory not found" });
+    res.setHeader("Cache-Control", "private, no-store");
+    res.json(view);
+  });
+
+  app.get("/api/portal/projects/:id/disclosures.pdf", requireAuth, async (req, res) => {
+    const found = await portalProject(req);
+    if (!found) return res.status(404).json({ message: "Inventory not found" });
+    const data = await disclosureData(found.project.id, found.orgId);
+    if (!data) return res.status(404).json({ message: "Inventory not found" });
+    const key = typeof req.query.framework === "string" ? req.query.framework : "";
+    const selected = key ? data.frameworks.filter(f => f.key === key) : data.frameworks;
+    if (!selected.length) return res.status(404).json({ message: "Unknown framework" });
+    const [org, client] = await Promise.all([storage.getOrganization(found.orgId), storage.getClient(found.clientId, found.orgId)]);
+    let logo: { data: Buffer; type: string } | undefined;
+    if (org?.logoUrl) { try { logo = await logoStorage.read(found.orgId, org.logoUrl); } catch { logo = undefined; } }
+    const pdf = await generateDisclosurePdf({
+      summary: data.summary, frameworks: selected, inventoryName: data.project.name, clientName: client?.name ?? null,
+      quality: data.quality.score != null ? { score: data.quality.score, grade: data.quality.grade } : null,
+      boundaryLines: boundaryReportLines(data.project.inventoryBoundary),
+      uncertainty: data.uncertainty.pct != null ? { pct: data.uncertainty.pct, rating: data.uncertainty.rating!, lowT: data.uncertainty.lowT, highT: data.uncertainty.highT } : null,
+      signedOffAt: data.project.lockedAt ?? null,
+      brand: { name: org?.firmName || org?.name || "Headwaters", color: org?.brandColor, whiteLabel: !!org?.whiteLabel, logo },
+    });
+    const safeName = data.project.name.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").slice(0, 60) || "inventory";
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="${safeName}-${key || "all-frameworks"}-disclosure.pdf"`);
+    res.send(Buffer.from(pdf));
+  });
+
+  app.get("/api/portal/logo", requireAuth, async (req, res) => {
+    const scope = portalScope(req);
+    if (!scope) return res.status(404).end();
+    const org = await storage.getOrganization(scope.orgId);
+    if (!org?.logoUrl) return res.status(404).end();
+    try {
+      const image = await logoStorage.read(org.id, org.logoUrl);
+      res.setHeader("Cache-Control", "private, max-age=300");
+      res.type(image.type === "jpg" ? "image/jpeg" : `image/${image.type}`).send(image.data);
+    } catch { res.status(404).end(); }
+  });
+
+  // Consultant side: invite client contacts and manage their access.
+  app.get("/api/clients/:id/portal-users", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const client = await storage.getClient(p(req.params.id), orgId);
+    if (!client) return res.status(404).json({ message: "Client not found" });
+    const [usersList, invites] = await Promise.all([storage.getPortalUsers(orgId, client.id), storage.getOrgInvitations(orgId)]);
+    res.json({
+      users: usersList.map(u => ({ id: u.id, username: u.username, email: u.email })),
+      pending: invites.filter(i => i.role === "client" && i.clientId === client.id && !i.acceptedAt && new Date() < i.expiresAt).map(i => ({ id: i.id, email: i.email, expiresAt: i.expiresAt })),
+    });
+  });
+
+  app.post("/api/clients/:id/portal-invite", requireAdmin, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const client = await storage.getClient(p(req.params.id), orgId);
+    if (!client) return res.status(404).json({ message: "Client not found" });
+    const parsed = z.object({ email: z.string().trim().toLowerCase().email().max(320) }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json(formatZodError(parsed.error));
+    const token = randomBytes(32).toString("hex");
+    const invitation = await storage.createInvitation({ organizationId: orgId, email: parsed.data.email, role: "client", clientId: client.id, token, invitedBy: (req.user as any)?.id, expiresAt: new Date(Date.now() + 14 * 86_400_000) } as any);
+    const url = `${getAppUrl(req)}/register?invite=${token}`;
+    const org = await storage.getOrganization(orgId);
+    const emailed = await sendPortalInviteEmail({ to: parsed.data.email, firm: org?.firmName || org?.name || "Your consultant", clientName: client.name, url });
+    await storage.createAuditLog({ organizationId: orgId, action: "portal_invite", entityType: "client", entityId: client.id, userId: (req.user as any)?.id, notes: `Invited ${parsed.data.email} to the ${client.name} portal${emailed ? " by email" : ""}` });
+    res.status(201).json({ id: invitation.id, email: parsed.data.email, inviteUrl: url, emailed });
+  });
+
+  app.delete("/api/clients/:id/portal-users/:userId", requireAdmin, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const client = await storage.getClient(p(req.params.id), orgId);
+    if (!client) return res.status(404).json({ message: "Client not found" });
+    const target = (await storage.getPortalUsers(orgId, client.id)).find(u => u.id === p(req.params.userId));
+    if (!target) return res.status(404).json({ message: "Portal user not found" });
+    await storage.removeOrgMember(target.id, orgId);
+    await storage.createAuditLog({ organizationId: orgId, action: "portal_revoke", entityType: "client", entityId: client.id, userId: (req.user as any)?.id, notes: `Removed ${target.email ?? target.username} from the ${client.name} portal` });
+    res.status(204).send();
+  });
+
+  // Read-only inventory summary shared by client links and the client portal. No evidence, notes or audit data.
+  async function inventoryView(projectId: string, orgId: string) {
+    const data = await disclosureData(projectId, orgId);
+    if (!data) return null;
     const { project, summary, frameworks, quality, uncertainty } = data;
     const [org, client, entries] = await Promise.all([
-      storage.getOrganization(share.organizationId),
-      project.clientId ? storage.getClient(project.clientId, share.organizationId) : Promise.resolve(undefined),
-      storage.getEmissionEntriesByProject(project.id, share.organizationId),
+      storage.getOrganization(orgId),
+      project.clientId ? storage.getClient(project.clientId, orgId) : Promise.resolve(undefined),
+      storage.getEmissionEntriesByProject(project.id, orgId),
     ]);
     // Year-over-year headline against the same client's previous inventory, when one exists.
     let yoy: { previousYear: string; deltaT: number; deltaPct: number | null } | null = null;
-    const prior = (await storage.getProjects(share.organizationId))
+    const prior = (await storage.getProjects(orgId))
       .filter(x => x.id !== project.id && x.clientId === project.clientId && String(x.reportingPeriodEnd) < String(project.reportingPeriodStart))
       .sort((a, b) => String(b.reportingPeriodEnd).localeCompare(String(a.reportingPeriodEnd)))[0];
     if (prior) {
-      const c = compareInventories((await storage.getEmissionEntriesByProject(prior.id, share.organizationId)) as any, entries as any);
+      const c = compareInventories((await storage.getEmissionEntriesByProject(prior.id, orgId)) as any, entries as any);
       yoy = { previousYear: String(prior.reportingPeriodEnd).slice(0, 4), deltaT: c.deltaT, deltaPct: c.deltaPct };
     }
-    await storage.updateProjectShare(share.id, { viewCount: (share.viewCount ?? 0) + 1, lastViewedAt: new Date() });
-    res.setHeader("Cache-Control", "private, no-store");
-    res.json({
+    return {
       inventory: {
         name: project.name, client: client?.name ?? null, periodStart: project.reportingPeriodStart, periodEnd: project.reportingPeriodEnd,
         baseYear: project.baselineYear, location: summary.location, consolidationApproach: summary.consolidationApproach,
@@ -2152,7 +2287,18 @@ export async function registerRoutes(
       yoy,
       brand: { name: org?.firmName || org?.name || "Your consultant", color: org?.brandColor ?? null, whiteLabel: !!org?.whiteLabel, hasLogo: !!org?.logoUrl },
       generatedAt: new Date().toISOString(),
-    });
+    };
+  }
+
+  app.get("/api/public/shares/:token", supplierPublicLimit, async (req, res) => {
+    const found = await activeShare(p(req.params.token));
+    if ("error" in found) return res.status(found.error!).json({ message: found.message });
+    const { share } = found;
+    const view = await inventoryView(share.projectId, share.organizationId);
+    if (!view) return res.status(404).json({ message: "This link is not valid." });
+    await storage.updateProjectShare(share.id, { viewCount: (share.viewCount ?? 0) + 1, lastViewedAt: new Date() });
+    res.setHeader("Cache-Control", "private, no-store");
+    res.json(view);
   });
 
   app.get("/api/public/shares/:token/logo", supplierPublicLimit, async (req, res) => {

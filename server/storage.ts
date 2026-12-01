@@ -38,6 +38,7 @@ export interface IStorage {
   getUserByVerificationToken(token: string): Promise<User | undefined>;
   createUser(user: InsertUser & { organizationId?: string; role?: string; verificationToken?: string; termsAcceptedAt?: Date; termsVersion?: string }): Promise<User>;
   updateUser(id: string, data: Partial<Pick<User, "companyClientId" | "companyName" | "userType" | "organizationId" | "role" | "emailVerified" | "notificationPreferences" | "onboardingReportDoneAt" | "onboardingDismissedAt" | "hasSeenWelcome" | "termsVersion" | "termsAcceptedAt">> & { verificationToken?: string | null }): Promise<User>;
+  getPortalUsers(organizationId: string, clientId: string): Promise<User[]>;
   getOrgMembers(organizationId: string): Promise<User[]>;
   removeOrgMember(userId: string, organizationId: string): Promise<void>;
   updateOrgMemberRole(orgId: string, userId: string, role: string): Promise<User>;
@@ -215,8 +216,13 @@ export class DatabaseStorage implements IStorage {
     await db.delete(passwordResetTokens).where(eq(passwordResetTokens.userId, userId));
   }
 
+  // Team members only: client portal users never take a seat or count toward sign-off rules.
   async getOrgMembers(organizationId: string) {
-    return db.select().from(users).where(eq(users.organizationId, organizationId));
+    return db.select().from(users).where(and(eq(users.organizationId, organizationId), sql`${users.role} <> 'client'`));
+  }
+
+  async getPortalUsers(organizationId: string, clientId: string) {
+    return db.select().from(users).where(and(eq(users.organizationId, organizationId), eq(users.role, "client"), eq(users.portalClientId, clientId)));
   }
 
   async removeOrgMember(userId: string, organizationId: string) {

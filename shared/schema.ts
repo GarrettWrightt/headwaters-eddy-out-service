@@ -91,6 +91,8 @@ export const users = pgTable("users", {
   hasSeenWelcome: boolean("has_seen_welcome").notNull().default(false),
   termsAcceptedAt: timestamp("terms_accepted_at"),
   termsVersion: text("terms_version"),
+  // Client portal users (role "client") see only this client's inventories.
+  portalClientId: varchar("portal_client_id"),
 });
 
 export type NotificationPreferences = {
@@ -127,6 +129,8 @@ export const invitations = pgTable("invitations", {
   organizationId: varchar("organization_id").notNull().references(() => organizations.id),
   email: text("email").notNull(),
   role: text("role").notNull().default("editor"),
+  // Set for client portal invitations (role "client").
+  clientId: varchar("client_id"),
   token: text("token").notNull().unique(),
   invitedBy: varchar("invited_by").references(() => users.id),
   acceptedAt: timestamp("accepted_at"),

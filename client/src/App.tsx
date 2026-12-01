@@ -34,6 +34,7 @@ import Scope3Screening from "@/pages/scope3-screening";
 import DataTasks from "@/pages/data-tasks";
 import Cat3 from "@/pages/cat3";
 import Inbox from "@/pages/inbox";
+import Portal from "@/pages/portal";
 import DataTaskResponse from "@/pages/data-task-response";
 import SharedInventory from "@/pages/shared-inventory";
 import SupplierResponse from "@/pages/supplier-response";
@@ -207,7 +208,7 @@ function LoadingScreen() {
 }
 
 function RouterWithAuth() {
-  const { isAuthenticated, isLoading, authError, retryAuth } = useAuth();
+  const { isAuthenticated, isLoading, authError, retryAuth, user } = useAuth();
   const [location] = useLocation();
 
   useEffect(() => {
@@ -244,7 +245,7 @@ function RouterWithAuth() {
       <Route path="/privacy" component={Privacy} />
       <Route path="/terms" component={Terms} />
       <Route>
-        {isAuthenticated ? <AuthenticatedApp /> : <LandingRoute />}
+        {isAuthenticated ? ((user as any)?.role === "client" ? <Portal /> : <AuthenticatedApp />) : <LandingRoute />}
       </Route>
     </Switch>
   );
@@ -255,7 +256,8 @@ initAnalytics();
 // Feedback and analytics consent belong to app users, not suppliers answering a data request.
 function AppChrome() {
   const [location] = useLocation();
-  if (/^\/(supplier|share|respond)\//.test(location)) return null;
+  const { user } = useAuth();
+  if (/^\/(supplier|share|respond)\//.test(location) || (user as any)?.role === "client") return null;
   return (
     <>
       <FeedbackWidget />

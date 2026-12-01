@@ -5,7 +5,7 @@ import { CheckCircle2, Loader2, Lock, MapPin, Printer, TrendingDown, TrendingUp 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 
-interface SharedView {
+export interface SharedView {
   inventory: { name: string; client: string | null; periodStart: string; periodEnd: string; baseYear: string | null; location: string | null; consolidationApproach: string | null; signedOff: boolean; signedOffAt: string | null };
   totals: { scope1T: number; scope2LocationT: number; scope2MarketT: number; scope3T: number; totalLocationT: number; totalMarketT: number };
   scope3ByCategory: Array<{ number: number; label: string; tco2e: number }>;
@@ -43,13 +43,6 @@ export default function SharedInventory() {
   }
 
   const accent = data.brand.color || "hsl(var(--primary))";
-  const { totals: t, inventory: inv } = data;
-  const scopes = [
-    { label: "Scope 1", sub: "Direct: fuel and refrigerants", value: t.scope1T },
-    { label: "Scope 2", sub: "Purchased energy (market-based)", value: t.scope2MarketT },
-    { label: "Scope 3", sub: "Value chain", value: t.scope3T },
-  ];
-  const max3 = Math.max(...data.scope3ByCategory.map((c) => c.tco2e), 0.001);
 
   return (
     <div className="min-h-screen bg-background print:bg-white">
@@ -64,6 +57,25 @@ export default function SharedInventory() {
       </header>
 
       <main className="max-w-5xl mx-auto px-4 py-8 space-y-6">
+        <InventoryReportBody data={data} />
+      </main>
+    </div>
+  );
+}
+
+/** The inventory summary itself, shared by client links and the client portal. */
+export function InventoryReportBody({ data }: { data: SharedView }) {
+  const accent = data.brand.color || "hsl(var(--primary))";
+  const { totals: t, inventory: inv } = data;
+  const scopes = [
+    { label: "Scope 1", sub: "Direct: fuel and refrigerants", value: t.scope1T },
+    { label: "Scope 2", sub: "Purchased energy (market-based)", value: t.scope2MarketT },
+    { label: "Scope 3", sub: "Value chain", value: t.scope3T },
+  ];
+  const max3 = Math.max(...data.scope3ByCategory.map((c) => c.tco2e), 0.001);
+
+  return (
+    <>
         <div>
           <p className="text-sm text-muted-foreground">{inv.client ?? "Greenhouse gas inventory"}</p>
           <h1 className="text-2xl md:text-3xl font-semibold mt-1">{inv.name}</h1>
@@ -158,7 +170,6 @@ export default function SharedInventory() {
           Prepared by {data.brand.name} under the GHG Protocol Corporate Standard. Figures as of {new Date(data.generatedAt).toLocaleString()}.
           {!data.brand.whiteLabel && " Powered by Headwaters."}
         </p>
-      </main>
-    </div>
+    </>
   );
 }

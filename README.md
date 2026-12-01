@@ -40,6 +40,9 @@ PostgreSQL; nothing depends on Replit services.
 - **Year-over-year comparison** (`/projects/:id/compare`): matches sources across two inventories and splits
   each change into an activity effect and an emission-factor effect, lists new and removed sources, and
   writes plain-language highlights for the client
+- **Client portal**: invite a client's contacts from the client page; they get their own login showing
+  that client's inventories by year, the change against last year, disclosure PDFs and open data requests.
+  Portal accounts are denied every other API by default, see only their own client, and use no team seats
 - **Client share links**: a read-only, branded summary of one inventory (totals, scopes, largest sources,
   Scope 3 categories, data quality, readiness, change versus last year) that a client opens without an
   account; links can expire, can be turned off, and count views. Evidence, notes and the audit trail stay private
