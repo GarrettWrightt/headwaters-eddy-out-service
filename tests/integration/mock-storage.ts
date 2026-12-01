@@ -6,7 +6,7 @@ import type { IStorage } from "../../server/storage";
 import type {
   User, InsertUser, Client, InsertClient, Project, InsertProject,
   EmissionFactor, InsertEmissionFactor, EmissionEntry, InsertEmissionEntry,
-  AuditLog, InsertAuditLog, Document, InsertDocument, ReductionTarget, InsertReductionTarget,
+  AuditLog, InsertAuditLog, Document, InsertDocument, ReductionTarget, InsertReductionTarget, Scope2Instrument,
   Organization, InsertOrganization, Invitation, InsertInvitation, PasswordResetToken,
   TelemetryMeterReading, InsertTelemetryMeterReading,
 } from "../../shared/schema";
@@ -26,6 +26,7 @@ export function createMockStorage(): IStorage {
   const auditLogs = new Map<string, AuditLog>();
   const documents = new Map<string, Document>();
   const reductionTargets = new Map<string, ReductionTarget>();
+  const scope2Instruments = new Map<string, Scope2Instrument>();
   const invitations = new Map<string, Invitation>();
   const passwordResetTokens = new Map<string, PasswordResetToken>();
   const telemetryReadings = new Map<string, TelemetryMeterReading>();
@@ -335,6 +336,24 @@ export function createMockStorage(): IStorage {
       return created;
     },
     async deleteReductionTarget(id) { reductionTargets.delete(id); },
+    async updateProjectSignoff(id, fields) {
+      const existing = projects.get(id)!;
+      const updated = { ...existing, ...fields };
+      projects.set(id, updated);
+      return updated;
+    },
+    async getScope2Instruments(projectId) { return [...scope2Instruments.values()].filter(i => i.projectId === projectId); },
+    async createScope2Instrument(instrument) {
+      const created = { id: nextId(), createdAt: new Date(), emissionFactor: 0, market: null, vintage: null, certificateReference: null, quality: {}, ...instrument } as Scope2Instrument;
+      scope2Instruments.set(created.id, created);
+      return created;
+    },
+    async deleteScope2Instrument(id, projectId) {
+      const found = scope2Instruments.get(id);
+      if (!found || found.projectId !== projectId) return false;
+      scope2Instruments.delete(id);
+      return true;
+    },
 
     async getTelemetryReading(organizationId, sensorId) {
       return [...telemetryReadings.values()].find(

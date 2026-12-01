@@ -95,6 +95,8 @@ import { trackEvent } from "@/lib/analytics";
 import { QuickQuestions } from "@/components/quick-questions";
 import TelemetryReadingsPanel from "@/components/telemetry-readings-panel";
 import InventoryBoundaryPanel from "@/components/inventory-boundary-panel";
+import { DataQualityCard } from "@/components/data-quality-card";
+import { SignoffPanel } from "@/components/signoff-panel";
 import { scopeCategories, dataQualityOptions, verificationStatusOptions } from "@shared/schema";
 import { boundaryStatuses, effectiveBoundary } from "@shared/inventory-boundary";
 import type { Client, Project, EmissionEntry, EmissionFactor } from "@shared/schema";
@@ -279,7 +281,7 @@ export default function ProjectDetail() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/projects", id, "entries"] });
       queryClient.invalidateQueries({ queryKey: ["/api/emission-entries"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/projects", id, "verification"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", id, "verification"] }); queryClient.invalidateQueries({ queryKey: ["/api/projects", id, "data-quality"] });
       setActivityEditEntry(null);
       toast({ title: "Quantity updated", description: "The same factor was applied with a documented unit conversion." });
     },
@@ -295,7 +297,7 @@ export default function ProjectDetail() {
       queryClient.invalidateQueries({ queryKey: ["/api/projects", id, "entries"] });
       queryClient.invalidateQueries({ queryKey: ["/api/emission-entries"] });
       setEntryDialogOpen(false);
-      queryClient.invalidateQueries({ queryKey: ["/api/projects", id, "verification"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", id, "verification"] }); queryClient.invalidateQueries({ queryKey: ["/api/projects", id, "data-quality"] });
       setEntryMethod(null);
       resetFactorSelection();
       toast({ title: "Emission entry added" });
@@ -313,7 +315,7 @@ export default function ProjectDetail() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/projects", id, "entries"] });
       queryClient.invalidateQueries({ queryKey: ["/api/emission-entries"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/projects", id, "verification"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", id, "verification"] }); queryClient.invalidateQueries({ queryKey: ["/api/projects", id, "data-quality"] });
       toast({ title: "Entry deleted" });
     },
   });
@@ -327,7 +329,7 @@ export default function ProjectDetail() {
       queryClient.invalidateQueries({ queryKey: ["/api/projects", id, "entries"] });
       queryClient.invalidateQueries({ queryKey: ["/api/emission-entries"] });
       setFactorEditEntryId(null);
-      queryClient.invalidateQueries({ queryKey: ["/api/projects", id, "verification"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", id, "verification"] }); queryClient.invalidateQueries({ queryKey: ["/api/projects", id, "data-quality"] });
       toast({ title: "Emission factor updated", description: "CO₂e has been recalculated." });
     },
     onError: (err: Error) => {
@@ -342,7 +344,7 @@ export default function ProjectDetail() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/projects", id, "entries"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/projects", id, "verification"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", id, "verification"] }); queryClient.invalidateQueries({ queryKey: ["/api/projects", id, "data-quality"] });
       queryClient.invalidateQueries({ queryKey: ["/api/emission-entries"] });
       toast({ title: "Verification status updated" });
     },
@@ -879,7 +881,7 @@ export default function ProjectDetail() {
               {project.baselineYear ? ` \u00b7 Baseline: ${project.baselineYear}` : ""}
               {" \u00b7 "}GHG Protocol Corporate Standard
             </p>
-            <div className="mt-1"><ProjectLocationEditor project={project} canEdit={canWrite} /></div>
+            <div className="mt-1"><ProjectLocationEditor project={project} canEdit={canWrite && !project.lockedAt} /></div>
           </div>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
@@ -895,6 +897,11 @@ export default function ProjectDetail() {
               <DropdownMenuItem asChild>
                 <Link href={`/projects/${id}/ghg-report`} data-testid="link-view-ghg-report">
                   <FileBarChart className="h-4 w-4 mr-2" /> GHG Report
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <Link href={`/projects/${id}/disclosures`} data-testid="link-view-disclosures">
+                  <FileText className="h-4 w-4 mr-2" /> Disclosure center
                 </Link>
               </DropdownMenuItem>
               <DropdownMenuItem asChild>
@@ -914,7 +921,12 @@ export default function ProjectDetail() {
           </DropdownMenu>
 
           {/* Add Entry dialog */}
-          {canWrite && <Dialog open={entryDialogOpen} onOpenChange={(open) => { setEntryDialogOpen(open); if (!open) { resetFactorSelection(); setEntryMethod(null); } }}>
+          {canWrite && project.lockedAt && (
+            <Button disabled title="Signed off and locked. An admin can reopen it to add entries." data-testid="button-add-entry-locked">
+              <Plus className="h-4 w-4 mr-1" /> Add Entry
+            </Button>
+          )}
+          {canWrite && !project.lockedAt && <Dialog open={entryDialogOpen} onOpenChange={(open) => { setEntryDialogOpen(open); if (!open) { resetFactorSelection(); setEntryMethod(null); } }}>
             <DialogTrigger asChild>
               <Button data-testid="button-add-entry">
                 <Plus className="h-4 w-4 mr-1" /> Add Entry
@@ -1661,6 +1673,10 @@ export default function ProjectDetail() {
       )}
 
       <InventoryBoundaryPanel project={project} entries={entries ?? []} canWrite={canWrite || isAdmin} />
+
+      <SignoffPanel project={project} />
+
+      <DataQualityCard projectId={project.id} />
       <TelemetryReadingsPanel projectId={id!} />
 
       <Tabs value={activeScopeTab} onValueChange={setActiveScopeTab}>

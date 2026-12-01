@@ -32,6 +32,7 @@ import {
   ChevronDown,
   ChevronUp,
   Sparkles,
+  BookOpen,
 } from "lucide-react";
 import type { Project, EmissionFactor } from "@shared/schema";
 import { scopeCategories } from "@shared/schema";
@@ -419,6 +420,7 @@ export default function ImportData() {
       queryClient.invalidateQueries({ queryKey: ["/api/emission-entries"] });
       queryClient.invalidateQueries({ queryKey: ["/api/audit-logs"] });
       queryClient.invalidateQueries({ queryKey: ["/api/projects", results.projectId, "entries"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", results.projectId, "data-quality"] });
       queryClient.invalidateQueries({ queryKey: ["/api/projects", results.projectId, "verification"] });
       setInterruptedProjectId("");
       toast({ title: "Import complete", description: `${results.imported} entries imported, ${results.errors} errors` });
@@ -454,6 +456,7 @@ export default function ImportData() {
       queryClient.invalidateQueries({ queryKey: ["/api/emission-entries"] });
       queryClient.invalidateQueries({ queryKey: ["/api/audit-logs"] });
       queryClient.invalidateQueries({ queryKey: ["/api/projects", results.projectId, "entries"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", results.projectId, "data-quality"] });
       queryClient.invalidateQueries({ queryKey: ["/api/projects", results.projectId, "verification"] });
       // These extracted records were saved already; do not offer them again as unsaved guided answers.
       if (results.imported > 0) sessionStorage.removeItem(`headwaters.pdf_prefill.${results.projectId}`);
@@ -730,6 +733,15 @@ export default function ImportData() {
           <p className="text-sm font-medium">Viewers cannot import data. Contact your organization admin or editor to upload data.</p>
         </div>
       )}
+
+      <Link href="/import/accounting" className="flex items-center gap-3 p-4 rounded-xl border hover:bg-muted/50 transition-colors" data-testid="link-accounting-import">
+        <BookOpen className="h-5 w-5 text-primary shrink-0" />
+        <div className="flex-1">
+          <p className="text-sm font-medium">Have a QuickBooks or Xero export? Use the accounting import.</p>
+          <p className="text-xs text-muted-foreground">Groups spend by account, suggests a Scope 3 category and spend factor for each, and explains why. A first Scope 3 estimate in minutes.</p>
+        </div>
+        <ArrowRight className="h-4 w-4 text-muted-foreground" />
+      </Link>
 
       {/* Mode selector */}
       <Tabs value={mode} onValueChange={(v) => setMode(v as "csv" | "pdf" | "telemetry")}>

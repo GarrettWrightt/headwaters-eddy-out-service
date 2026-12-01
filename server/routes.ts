@@ -2,12 +2,14 @@ import type { Express, Request, Response, NextFunction } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { requireAuth, requireEditor, requireAdmin, requireActiveSubscription, getOrgId } from "./middleware";
-import { insertClientSchema, insertProjectSchema, insertEmissionEntrySchema, insertDocumentSchema, insertReductionTargetSchema, insertUserSchema, updateOrganizationBrandingSchema, createCustomEmissionFactorSchema, CURRENT_TERMS_VERSION } from "@shared/schema";
+import { insertClientSchema, insertProjectSchema, insertEmissionEntrySchema, insertDocumentSchema, insertReductionTargetSchema, insertScope2InstrumentSchema, insertUserSchema, updateOrganizationBrandingSchema, createCustomEmissionFactorSchema, CURRENT_TERMS_VERSION } from "@shared/schema";
 import { PLAN_TIERS, PLAN_NAMES, PLAN_LIMITS } from "@shared/plan-tiers";
 import { getAssistantReply } from "./assistant";
 import type { EmissionFactor, InsertEmissionEntry } from "@shared/schema";
 import { boundaryDecisionSchema, boundaryReportLines } from "@shared/inventory-boundary";
 import { runProjectVerification, verifyEntry } from "@shared/verification";
+import { scoreInventory } from "@shared/data-quality";
+import { assessInstrument, buildDisclosures, consolidationApproaches, disclosuresToCsv, summarizeInventory } from "@shared/disclosure";
 import { z } from "zod";
 import passport from "passport";
 import { hashPassword } from "./auth";
@@ -195,6 +197,12 @@ async function assertProjectOwnership(projectId: string | null | undefined, orgI
   if (!projectId || !orgId) return false;
   const project = await storage.getProject(projectId, orgId);
   return !!project;
+}
+
+const LOCKED_MESSAGE = "This inventory is signed off and locked. An admin can reopen it (with a reason) to make changes.";
+async function isProjectLocked(projectId: string, orgId: string): Promise<boolean> {
+  const project = await storage.getProject(projectId, orgId);
+  return Boolean(project?.lockedAt);
 }
 
 async function notifyVerificationStatusChange(
@@ -815,6 +823,7 @@ export async function registerRoutes(
     if (!orgId) return res.status(400).json({ message: "No organization" });
     const project = await storage.getProject(p(req.params.id), orgId);
     if (!project) return res.status(403).json({ message: "Access denied" });
+    if (project.lockedAt) return res.status(409).json({ message: LOCKED_MESSAGE });
     const schema = z.object({
       reportTitle: z.string().optional(),
       preparerName: z.string().optional(),
@@ -1102,6 +1111,7 @@ export async function registerRoutes(
       if (!orgId) return res.status(403).json({ message: "No organization" });
       const project = await storage.getProject(p(req.params.id), orgId);
       if (!project) return res.status(404).json({ message: "Project not found" });
+      if (project.lockedAt) return res.status(409).json({ message: LOCKED_MESSAGE });
 
       if ("inventoryBoundary" in req.body) return res.status(400).json({ message: "Use reporting boundary decisions to preserve the audit trail" });
       const projectPatch = insertProjectSchema.omit({ organizationId: true }).partial().parse(req.body);
@@ -1342,6 +1352,150 @@ export async function registerRoutes(
     res.json(runProjectVerification(entries, factors, evidenceCountByEntry));
   });
 
+  // Data quality: per-entry 1-5 scores, emissions-weighted inventory score, and improvement priorities.
+  app.get("/api/projects/:id/data-quality", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const project = await storage.getProject(p(req.params.id), orgId);
+    if (!project) return res.status(403).json({ message: "Access denied" });
+    const [entries, factors] = await Promise.all([
+      storage.getEmissionEntriesByProject(project.id, orgId),
+      storage.getEmissionFactors(orgId),
+    ]);
+    const location = { country: project.country, stateProvince: project.stateProvince, gridSubregion: project.gridSubregion };
+    res.json(scoreInventory(entries, location, new Map(factors.map(f => [f.id, f]))));
+  });
+
+  // ── Disclosure center: one inventory mapped to SB 253, VSME, ESRS E1, IFRS S2 and CDP ──
+  async function disclosureData(projectId: string, orgId: string) {
+    const project = await storage.getProject(projectId, orgId);
+    if (!project) return null;
+    const [entries, factors, instruments] = await Promise.all([
+      storage.getEmissionEntriesByProject(project.id, orgId),
+      storage.getEmissionFactors(orgId),
+      storage.getScope2Instruments(project.id),
+    ]);
+    const location = { country: project.country, stateProvince: project.stateProvince, gridSubregion: project.gridSubregion };
+    const quality = scoreInventory(entries, location, new Map(factors.map(f => [f.id, f])));
+    const summary = summarizeInventory(project, entries, instruments, quality, describeLocation(location) || null);
+    return { project, summary, frameworks: buildDisclosures(summary), quality };
+  }
+
+  app.get("/api/projects/:id/disclosures", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const data = await disclosureData(p(req.params.id), orgId);
+    if (!data) return res.status(403).json({ message: "Access denied" });
+    res.json({ summary: data.summary, frameworks: data.frameworks, quality: { score: data.quality.score, grade: data.quality.grade } });
+  });
+
+  app.get("/api/projects/:id/disclosures.csv", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const data = await disclosureData(p(req.params.id), orgId);
+    if (!data) return res.status(403).json({ message: "Access denied" });
+    const key = typeof req.query.framework === "string" ? req.query.framework : "";
+    const selected = key ? data.frameworks.filter(f => f.key === key) : data.frameworks;
+    if (!selected.length) return res.status(404).json({ message: "Unknown framework" });
+    const safeName = data.project.name.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").slice(0, 60) || "project";
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="${safeName}-${key || "all-frameworks"}-disclosures.csv"`);
+    res.send(disclosuresToCsv(selected));
+  });
+
+  // ── Inventory sign-off: preparer submits, a different admin approves (locks), admins reopen with a reason ──
+  const signoffState = (pr: { submittedAt: Date | null; lockedAt: Date | null }) =>
+    pr.lockedAt ? "approved" : pr.submittedAt ? "submitted" : "draft";
+
+  app.post("/api/projects/:id/signoff/submit", requireEditor, async (req, res) => {
+    const orgId = getOrgId(req);
+    const userId = (req.user as any)?.id;
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const project = await storage.getProject(p(req.params.id), orgId);
+    if (!project) return res.status(403).json({ message: "Access denied" });
+    if (project.lockedAt) return res.status(409).json({ message: "Already signed off." });
+    const entries = await storage.getEmissionEntriesByProject(project.id, orgId);
+    if (!entries.length) return res.status(400).json({ message: "Add emission entries before submitting for sign-off." });
+    const note = typeof req.body?.note === "string" ? req.body.note.trim().slice(0, 2000) : null;
+    const updated = await storage.updateProjectSignoff(project.id, { submittedAt: new Date(), submittedBy: userId, signoffNote: note });
+    await storage.createAuditLog({ organizationId: orgId, projectId: project.id, action: "signoff_submit", entityType: "project", entityId: project.id, userId, previousValue: { state: signoffState(project) }, newValue: { state: "submitted", note }, notes: "Submitted inventory for sign-off" });
+    res.json({ ...updated, signoffState: signoffState(updated) });
+  });
+
+  app.post("/api/projects/:id/signoff/approve", requireAdmin, async (req, res) => {
+    const orgId = getOrgId(req);
+    const userId = (req.user as any)?.id;
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const project = await storage.getProject(p(req.params.id), orgId);
+    if (!project) return res.status(403).json({ message: "Access denied" });
+    if (project.lockedAt) return res.status(409).json({ message: "Already signed off." });
+    if (!project.submittedAt) return res.status(400).json({ message: "Submit the inventory for sign-off first." });
+    let selfApproved = false;
+    if (project.submittedBy === userId) {
+      const members = await storage.getOrgMembers(orgId);
+      if (members.length > 1) return res.status(403).json({ message: "A different admin must approve: the person who submitted an inventory cannot also sign it off." });
+      selfApproved = true; // single-member organisation: no second person exists
+    }
+    const updated = await storage.updateProjectSignoff(project.id, { lockedAt: new Date(), lockedBy: userId });
+    await storage.createAuditLog({ organizationId: orgId, projectId: project.id, action: "signoff_approve", entityType: "project", entityId: project.id, userId, previousValue: { state: "submitted" }, newValue: { state: "approved", selfApproved }, notes: selfApproved ? "Signed off and locked (self-approved: single-member organisation)" : "Signed off and locked" });
+    res.json({ ...updated, signoffState: signoffState(updated), selfApproved });
+  });
+
+  app.post("/api/projects/:id/signoff/reopen", requireAdmin, async (req, res) => {
+    const orgId = getOrgId(req);
+    const userId = (req.user as any)?.id;
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const project = await storage.getProject(p(req.params.id), orgId);
+    if (!project) return res.status(403).json({ message: "Access denied" });
+    const reason = typeof req.body?.reason === "string" ? req.body.reason.trim() : "";
+    if (reason.length < 10) return res.status(400).json({ message: "Explain why the inventory is being reopened (at least 10 characters). The reason is kept in the audit trail." });
+    if (!project.lockedAt && !project.submittedAt) return res.status(400).json({ message: "This inventory is not submitted or locked." });
+    const updated = await storage.updateProjectSignoff(project.id, { submittedAt: null, submittedBy: null, lockedAt: null, lockedBy: null });
+    await storage.createAuditLog({ organizationId: orgId, projectId: project.id, action: "signoff_reopen", entityType: "project", entityId: project.id, userId, previousValue: { state: signoffState(project), lockedAt: project.lockedAt, lockedBy: project.lockedBy }, newValue: { state: "draft", reason }, notes: `Reopened inventory: ${reason.slice(0, 500)}` });
+    res.json({ ...updated, signoffState: signoffState(updated) });
+  });
+
+  // ── Scope 2 contractual instruments (market-based method) ──
+  app.get("/api/projects/:id/instruments", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const project = await storage.getProject(p(req.params.id), orgId);
+    if (!project) return res.status(403).json({ message: "Access denied" });
+    const instruments = await storage.getScope2Instruments(project.id);
+    res.json(instruments.map(i => ({ ...i, assessment: assessInstrument(i) })));
+  });
+
+  app.post("/api/projects/:id/instruments", requireEditor, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const project = await storage.getProject(p(req.params.id), orgId);
+    if (!project) return res.status(403).json({ message: "Access denied" });
+    if (project.lockedAt) return res.status(409).json({ message: "This inventory is signed off and locked. Reopen it to make changes." });
+    const parsed = insertScope2InstrumentSchema.safeParse({ ...req.body, projectId: project.id });
+    if (!parsed.success) return res.status(400).json(formatZodError(parsed.error));
+    const created = await storage.createScope2Instrument(parsed.data);
+    await storage.createAuditLog({
+      organizationId: orgId, projectId: project.id, action: "create_scope2_instrument", entityType: "scope2_instrument",
+      entityId: created.id, newValue: created, userId: (req.user as any)?.id, notes: `Added Scope 2 instrument: ${created.description}`,
+    });
+    res.status(201).json({ ...created, assessment: assessInstrument(created) });
+  });
+
+  app.delete("/api/projects/:id/instruments/:instrumentId", requireEditor, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const project = await storage.getProject(p(req.params.id), orgId);
+    if (!project) return res.status(403).json({ message: "Access denied" });
+    if (project.lockedAt) return res.status(409).json({ message: "This inventory is signed off and locked. Reopen it to make changes." });
+    const deleted = await storage.deleteScope2Instrument(p(req.params.instrumentId), project.id);
+    if (!deleted) return res.status(404).json({ message: "Instrument not found" });
+    await storage.createAuditLog({
+      organizationId: orgId, projectId: project.id, action: "delete_scope2_instrument", entityType: "scope2_instrument",
+      entityId: p(req.params.instrumentId), userId: (req.user as any)?.id, notes: "Removed Scope 2 instrument",
+    });
+    res.status(204).send();
+  });
+
   // List ALL emission entries for the current org (used by the dashboard overview).
   app.get("/api/emission-entries", requireAuth, async (req, res) => {
     const orgId = getOrgId(req);
@@ -1360,6 +1514,7 @@ export async function registerRoutes(
       if (!orgId) return res.status(403).json({ message: "No organization" });
       const projectOwned = await assertProjectOwnership(parsed.data.projectId, orgId);
       if (!projectOwned) return res.status(403).json({ message: "Project not found in your organization" });
+      if (await isProjectLocked(parsed.data.projectId, orgId)) return res.status(409).json({ message: LOCKED_MESSAGE });
 
       // Use validated + coerced data from schema parse, not raw req.body
       const data = parsed.data;
@@ -1461,6 +1616,7 @@ export async function registerRoutes(
       for (const pid of projectIds) {
         const owned = await assertProjectOwnership(pid, orgId);
         if (!owned) return res.status(403).json({ message: `Project ${pid} not found in your organization` });
+        if (await isProjectLocked(pid, orgId)) return res.status(409).json({ message: LOCKED_MESSAGE });
       }
 
       let imported = 0;
@@ -1663,6 +1819,11 @@ export async function registerRoutes(
           } as any);
         }
 
+        if (project.lockedAt) {
+          summary.warnings.push(`${group.locationName}: inventory "${project.name}" is signed off and locked; its readings were skipped.`);
+          continue;
+        }
+
         for (const row of group.rows) {
           if (row.warning) summary.warnings.push(`${row.deviceName} / ${row.sensorName}: ${row.warning}`);
           if (row.isBaseline) summary.baselinesEstablished++;
@@ -1768,6 +1929,7 @@ export async function registerRoutes(
       if (!orgId) return res.status(403).json({ message: "No organization" });
       const prev = await storage.getEmissionEntry(p(req.params.id), orgId);
       if (!prev) return res.status(404).json({ message: "Entry not found" });
+      if (await isProjectLocked(prev.projectId, orgId)) return res.status(409).json({ message: LOCKED_MESSAGE });
 
       const { emissionFactorId, customEmissionFactor, customFactorSource, verificationStatus: newVerificationStatus } = parsedPatch.data;
 
@@ -1874,6 +2036,7 @@ export async function registerRoutes(
       if (!orgId) return res.status(403).json({ message: "No organization" });
       const entry = await storage.getEmissionEntry(p(req.params.id), orgId);
       if (!entry) return res.status(404).json({ message: "Entry not found" });
+      if (await isProjectLocked(entry.projectId, orgId)) return res.status(409).json({ message: LOCKED_MESSAGE });
 
       const { verificationStatus } = req.body;
       const validStatuses = ["unverified", "internal_review", "third_party_verified", "assured"];
@@ -1933,6 +2096,7 @@ export async function registerRoutes(
     if (!orgId) return res.status(403).json({ message: "No organization" });
     const entry = await storage.getEmissionEntry(p(req.params.id), orgId);
     if (!entry) return res.status(404).json({ message: "Entry not found" });
+    if (await isProjectLocked(entry.projectId, orgId)) return res.status(409).json({ message: LOCKED_MESSAGE });
 
     await storage.deleteEmissionEntry(p(req.params.id));
     await storage.createAuditLog({

@@ -166,11 +166,34 @@ export const projects = pgTable("projects", {
   stateProvince: text("state_province"),
   // US only: eGRID subregion acronym ("NWPP"). Defaults from the state; confirm by ZIP when a state spans several.
   gridSubregion: text("grid_subregion"),
+  // Denominators for intensity metrics (ESRS E1, VSME, CDP) and the organisational boundary.
+  revenue: real("revenue"),
+  revenueCurrency: text("revenue_currency").default("USD"),
+  employeeCount: integer("employee_count"),
+  floorArea: real("floor_area"),
+  floorAreaUnit: text("floor_area_unit").default("m2"),
+  consolidationApproach: text("consolidation_approach"),
+  // Sign-off: a preparer submits, a different admin approves, which locks the inventory.
+  submittedAt: timestamp("submitted_at"),
+  submittedBy: varchar("submitted_by"),
+  lockedAt: timestamp("locked_at"),
+  lockedBy: varchar("locked_by"),
+  signoffNote: text("signoff_note"),
   inventoryBoundary: jsonb("inventory_boundary").$type<InventoryBoundary>().notNull().default({}),
   createdAt: timestamp("created_at").defaultNow(),
 });
 
-export const insertProjectSchema = createInsertSchema(projects).omit({ id: true, createdAt: true, inventoryBoundary: true });
+export const insertProjectSchema = createInsertSchema(projects, {
+  consolidationApproach: z.enum(["operational_control", "financial_control", "equity_share"]).nullable().optional(),
+  floorAreaUnit: z.enum(["m2", "ft2"]).nullable().optional(),
+  revenue: z.coerce.number().nonnegative().nullable().optional(),
+  employeeCount: z.coerce.number().int().nonnegative().nullable().optional(),
+  floorArea: z.coerce.number().nonnegative().nullable().optional(),
+}).omit({
+  id: true, createdAt: true, inventoryBoundary: true,
+  // Sign-off fields change only through the sign-off endpoints.
+  submittedAt: true, submittedBy: true, lockedAt: true, lockedBy: true, signoffNote: true,
+});
 export type InsertProject = z.infer<typeof insertProjectSchema>;
 export type Project = typeof projects.$inferSelect;
 
@@ -312,6 +335,52 @@ export const documents = pgTable("documents", {
 export const insertDocumentSchema = createInsertSchema(documents).omit({ id: true, uploadedAt: true });
 export type InsertDocument = z.infer<typeof insertDocumentSchema>;
 export type Document = typeof documents.$inferSelect;
+
+/**
+ * Scope 2 contractual instruments (market-based method): certificates, power
+ * purchase agreements, green tariffs and supplier-specific rates. Only
+ * instruments passing every quality criterion reduce market-based Scope 2.
+ */
+export const scope2InstrumentTypes = {
+  unbundled_certificate: "Energy attribute certificate bought separately (REC, GO, I-REC)",
+  bundled_certificate: "Certificate bundled with the electricity (on-site or direct line)",
+  ppa: "Power purchase agreement (physical or virtual)",
+  green_tariff: "Utility green tariff or renewable product",
+  supplier_specific: "Supplier-specific emission rate (from the utility)",
+} as const;
+export const instrumentQualityCriteria = {
+  conveysAttributes: "Conveys the emission rate of the generation it represents",
+  uniqueClaim: "Is the only claim on that generation (tracked, not double counted)",
+  retiredForReporter: "Is retired or cancelled on behalf of this organisation",
+  vintageMatches: "Comes from generation close in time to the reporting period",
+  sameMarket: "Comes from the same market as the electricity consumed",
+} as const;
+export type InstrumentQuality = Partial<Record<keyof typeof instrumentQualityCriteria, boolean>>;
+
+export const scope2Instruments = pgTable("scope2_instruments", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  projectId: varchar("project_id").notNull().references(() => projects.id),
+  type: text("type").notNull(),
+  description: text("description").notNull(),
+  mwh: real("mwh").notNull(),
+  // kgCO2e per kWh conveyed by the instrument: 0 for renewable certificates and PPAs.
+  emissionFactor: real("emission_factor").notNull().default(0),
+  market: text("market"),
+  vintage: text("vintage"),
+  certificateReference: text("certificate_reference"),
+  quality: jsonb("quality").$type<InstrumentQuality>().notNull().default({}),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const insertScope2InstrumentSchema = createInsertSchema(scope2Instruments, {
+  type: z.enum(Object.keys(scope2InstrumentTypes) as [string, ...string[]]),
+  description: z.string().trim().min(1).max(500),
+  mwh: z.coerce.number().positive("MWh must be greater than 0").max(1e9),
+  emissionFactor: z.coerce.number().min(0).max(5),
+  quality: z.record(z.boolean()).optional(),
+}).omit({ id: true, createdAt: true });
+export type InsertScope2Instrument = z.infer<typeof insertScope2InstrumentSchema>;
+export type Scope2Instrument = typeof scope2Instruments.$inferSelect;
 
 export const reductionTargets = pgTable("reduction_targets", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),

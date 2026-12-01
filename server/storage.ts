@@ -13,6 +13,7 @@ import {
   type AuditLog, type InsertAuditLog,
   type Document, type InsertDocument,
   type ReductionTarget, type InsertReductionTarget,
+  type Scope2Instrument, type InsertScope2Instrument, scope2Instruments,
   type Organization, type InsertOrganization,
   type Invitation, type InsertInvitation,
   type PasswordResetToken,
@@ -94,6 +95,11 @@ export interface IStorage {
   getReductionTarget(id: string): Promise<ReductionTarget | undefined>;
   createReductionTarget(target: InsertReductionTarget): Promise<ReductionTarget>;
   deleteReductionTarget(id: string): Promise<void>;
+
+  updateProjectSignoff(id: string, fields: Partial<Pick<Project, "submittedAt" | "submittedBy" | "lockedAt" | "lockedBy" | "signoffNote">>): Promise<Project>;
+  getScope2Instruments(projectId: string): Promise<Scope2Instrument[]>;
+  createScope2Instrument(instrument: InsertScope2Instrument): Promise<Scope2Instrument>;
+  deleteScope2Instrument(id: string, projectId: string): Promise<boolean>;
 
   getTelemetryReading(organizationId: string, sensorId: string): Promise<TelemetryMeterReading | undefined>;
   getTelemetryReadingsByProject(projectId: string, organizationId: string): Promise<TelemetryMeterReading[]>;
@@ -515,6 +521,27 @@ export class DatabaseStorage implements IStorage {
 
   async deleteReductionTarget(id: string) {
     await db.delete(reductionTargets).where(eq(reductionTargets.id, id));
+  }
+
+  async updateProjectSignoff(id: string, fields: Partial<Pick<Project, "submittedAt" | "submittedBy" | "lockedAt" | "lockedBy" | "signoffNote">>) {
+    const [updated] = await db.update(projects).set(fields).where(eq(projects.id, id)).returning();
+    return updated;
+  }
+
+  async getScope2Instruments(projectId: string) {
+    return db.select().from(scope2Instruments).where(eq(scope2Instruments.projectId, projectId));
+  }
+
+  async createScope2Instrument(instrument: InsertScope2Instrument) {
+    const [created] = await db.insert(scope2Instruments).values(instrument as any).returning();
+    return created;
+  }
+
+  async deleteScope2Instrument(id: string, projectId: string) {
+    const deleted = await db.delete(scope2Instruments)
+      .where(and(eq(scope2Instruments.id, id), eq(scope2Instruments.projectId, projectId)))
+      .returning({ id: scope2Instruments.id });
+    return deleted.length > 0;
   }
 
   async getTelemetryReading(organizationId: string, sensorId: string) {

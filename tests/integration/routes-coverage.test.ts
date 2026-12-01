@@ -1562,3 +1562,97 @@ describe("Auth gating: unauthenticated requests are rejected with 401", () => {
     expect(res.status).toBe(401);
   });
 });
+
+describe("Inventory sign-off, Scope 2 instruments and disclosures", () => {
+  const period = { reportingPeriodStart: "2026-01-01", reportingPeriodEnd: "2026-12-31" };
+
+  async function setup() {
+    const state = await bootAsAdmin();
+    const client = await mockStorage.createClient({ name: "Signoff Co", organizationId: state.orgId, country: "US" } as any);
+    const project = await mockStorage.createProject({ ...period, name: "FY2026", clientId: client.id, organizationId: state.orgId, country: "US", revenue: 2_000_000, consolidationApproach: "operational_control" } as any);
+    await mockStorage.createEmissionEntry({
+      projectId: project.id, scope: 2, scopeCategory: "purchased_electricity", description: "Grid electricity",
+      activityData: 100000, activityUnit: "kWh", totalCo2e: 40000, co2Emissions: 40000, dataQuality: "measured",
+      factorSnapshot: { source: "Cornerstone Emission Factors Hub", year: "2026" },
+    } as any);
+    return { state, project };
+  }
+
+  async function secondAdmin(state: AdminAgentState) {
+    const { hashPassword } = await import("../../server/auth");
+    const username = `approver-${Math.random().toString(36).slice(2, 8)}`;
+    await mockStorage.createUser({ username, password: await hashPassword("Password123!"), organizationId: state.orgId, role: "admin", emailVerified: true } as any);
+    const agent = request.agent(state.app);
+    const login = await agent.post("/api/auth/login").send({ username, password: "Password123!" });
+    expect(login.status).toBe(200);
+    return agent;
+  }
+
+  it("requires a different admin to approve, then locks entries until reopened with a reason", async () => {
+    const { state, project } = await setup();
+    const submit = await state.agent.post(`/api/projects/${project.id}/signoff/submit`).send({ note: "Ready for review" });
+    expect(submit.status).toBe(200);
+    expect(submit.body.signoffState).toBe("submitted");
+
+    const approver = await secondAdmin(state);
+    const self = await state.agent.post(`/api/projects/${project.id}/signoff/approve`).send({});
+    expect(self.status).toBe(403);
+    expect(self.body.message).toMatch(/different admin/);
+
+    const approve = await approver.post(`/api/projects/${project.id}/signoff/approve`).send({});
+    expect(approve.status).toBe(200);
+    expect(approve.body.signoffState).toBe("approved");
+
+    const blocked = await state.agent.post("/api/emission-entries").send({ projectId: project.id, scope: 1, scopeCategory: "stationary_combustion", description: "Gas", activityData: 10, activityUnit: "kWh", customEmissionFactor: 0.2 });
+    expect(blocked.status).toBe(409);
+    expect((await state.agent.patch(`/api/projects/${project.id}`).send({ name: "Renamed" })).status).toBe(409);
+
+    expect((await approver.post(`/api/projects/${project.id}/signoff/reopen`).send({ reason: "short" })).status).toBe(400);
+    const reopen = await approver.post(`/api/projects/${project.id}/signoff/reopen`).send({ reason: "Utility issued a corrected December bill" });
+    expect(reopen.status).toBe(200);
+    expect(reopen.body.signoffState).toBe("draft");
+    const logs = await mockStorage.getAuditLogsByProject(project.id, state.orgId);
+    expect(logs.map((l: any) => l.action)).toEqual(expect.arrayContaining(["signoff_submit", "signoff_approve", "signoff_reopen"]));
+  });
+
+  it("lets a single-member organisation self-approve and records it", async () => {
+    const { state, project } = await setup();
+    await state.agent.post(`/api/projects/${project.id}/signoff/submit`).send({});
+    const approve = await state.agent.post(`/api/projects/${project.id}/signoff/approve`).send({});
+    expect(approve.status).toBe(200);
+    expect(approve.body.selfApproved).toBe(true);
+  });
+
+  it("records instruments with quality checks and reflects them in market-based disclosures", async () => {
+    const { state, project } = await setup();
+    const bad = await state.agent.post(`/api/projects/${project.id}/instruments`).send({ type: "nope", description: "x", mwh: 1 });
+    expect(bad.status).toBe(400);
+    const pass = { conveysAttributes: true, uniqueClaim: true, retiredForReporter: true, vintageMatches: true, sameMarket: true };
+    const created = await state.agent.post(`/api/projects/${project.id}/instruments`).send({ type: "unbundled_certificate", description: "2026 RECs", mwh: 25, emissionFactor: 0, market: "US", quality: pass });
+    expect(created.status).toBe(201);
+    expect(created.body.assessment.qualifies).toBe(true);
+
+    const disc = await state.agent.get(`/api/projects/${project.id}/disclosures`);
+    expect(disc.status).toBe(200);
+    expect(disc.body.summary.scope2.locationT).toBe(40);
+    expect(disc.body.summary.scope2.marketT).toBeCloseTo(30, 3);
+    expect(disc.body.summary.intensity.perRevenue.location).toBe(20);
+    expect(disc.body.frameworks.map((f: any) => f.key)).toContain("esrs_e1");
+
+    const csv = await state.agent.get(`/api/projects/${project.id}/disclosures.csv?framework=sb253`);
+    expect(csv.status).toBe(200);
+    expect(csv.headers["content-type"]).toMatch(/text\/csv/);
+    expect(csv.text).toMatch(/Gross Scope 1 emissions/);
+    expect((await state.agent.get(`/api/projects/${project.id}/disclosures.csv?framework=unknown`)).status).toBe(404);
+
+    expect((await state.agent.delete(`/api/projects/${project.id}/instruments/${created.body.id}`)).status).toBe(204);
+  });
+
+  it("scores data quality for a project", async () => {
+    const { state, project } = await setup();
+    const q = await state.agent.get(`/api/projects/${project.id}/data-quality`);
+    expect(q.status).toBe(200);
+    expect(q.body.score).toBeGreaterThanOrEqual(1);
+    expect(q.body.entries).toHaveLength(1);
+  });
+});

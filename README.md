@@ -20,8 +20,20 @@ PostgreSQL; nothing depends on Replit services.
 - **Location-based factors**: a project's country, US state (eGRID subregion) or Canadian province picks the matching factor automatically
 - **Data entry**: manual forms, guided questions, CSV/Excel import with column
   mapping, and PDF utility-bill extraction (Claude)
+- **Accounting import** (`/import/accounting`): upload a QuickBooks, Xero or any general-ledger export;
+  Headwaters nets spend by account, suggests a Scope 3 category and spend factor with the reason,
+  excludes payroll, taxes and financing, and flags utilities to enter as activity data instead
 - **Reports**: GHG inventory report (DOCX), audit document, GHG Protocol audit CSV
-- **Data quality**: anomaly and duplicate checks, scope gap analysis, four-stage verification
+- **Disclosure center** (`/projects/:id/disclosures`): one inventory mapped to California SB 253,
+  EFRAG VSME, ESRS E1, IFRS S2 and CDP, with readiness per framework, intensity metrics
+  (per revenue, employee and floor area) and CSV export per framework
+- **Scope 2 instruments**: register RECs, PPAs, green tariffs and supplier factors, checked against the
+  GHG Protocol Scope 2 quality criteria; only qualifying MWh count toward the market-based total
+- **Data quality score**: each entry scored 1 to 5 from activity basis and factor fit, an emissions-weighted
+  inventory score, and the entries to improve first
+- **Sign-off and locking**: a preparer submits, a different admin approves and locks the inventory;
+  reopening needs a reason that goes to the audit trail
+- **Data checks**: anomaly and duplicate checks, scope gap analysis, four-stage verification
 - **Targets and scenarios**: SBTi-aligned targets, what-if modeling, reduction ideas
 - **Teams**: organizations with `admin` / `editor` / `viewer` roles and email invites
 - **Beta tooling**: allow-listed sign-up, in-app feedback button, demo workspaces in development

@@ -363,7 +363,7 @@ export default function Guided() {
       if (created > 0) {
         queryClient.invalidateQueries({ queryKey: ["/api/emission-entries"] });
         queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId, "entries"] });
-        queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId, "verification"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId, "verification"] }); queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId, "data-quality"] });
       }
       if (currentScope.scope < 3) {
         const projCountry = country || getProjectCountry(projectId);
