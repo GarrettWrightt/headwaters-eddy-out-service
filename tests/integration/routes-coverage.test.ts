@@ -2199,3 +2199,31 @@ describe("Compliance deadlines", () => {
     expect((await outsider.agent.get("/api/compliance")).body.obligations).toHaveLength(0);
   });
 })
+
+describe("Assurance pack", () => {
+  it("scores readiness and exports an evidence index and PDF", async () => {
+    const state = await bootAsAdmin();
+    const client = await mockStorage.createClient({ name: "Assure Co", organizationId: state.orgId } as any);
+    const project = await mockStorage.createProject({ name: "FY2025", reportingPeriodStart: "2025-01-01", reportingPeriodEnd: "2025-12-31", clientId: client.id, organizationId: state.orgId, baselineYear: "2024" } as any);
+    await mockStorage.createEmissionEntry({ projectId: project.id, scope: 1, scopeCategory: "stationary_combustion", description: "Gas", activityData: 1000, activityUnit: "kWh", totalCo2e: 900000, evidenceReference: null, verificationStatus: "unverified", emissionFactorId: "f1", dataQuality: "estimated" } as any);
+
+    const ready = await state.agent.get(`/api/projects/${project.id}/assurance`);
+    expect(ready.status).toBe(200);
+    expect(ready.body.grade).toBe("Not ready");
+    expect(ready.body.checks.find((c: any) => c.id === "evidence").passed).toBe(false);
+
+    const csv = await state.agent.get(`/api/projects/${project.id}/assurance-pack.csv`);
+    expect(csv.status).toBe(200);
+    expect(csv.headers["content-type"]).toMatch(/text\/csv/);
+    expect(csv.text.split("\n")[0]).toMatch(/Source file/);
+    expect(csv.text).toMatch(/Gas/);
+
+    const binary = (res: any, cb: any) => { const chunks: Buffer[] = []; res.on("data", (c: Buffer) => chunks.push(c)); res.on("end", () => cb(null, Buffer.concat(chunks))); };
+    const pdf = await state.agent.get(`/api/projects/${project.id}/assurance-pack.pdf`).buffer(true).parse(binary);
+    expect(pdf.status).toBe(200);
+    expect((pdf.body as Buffer).subarray(0, 5).toString()).toBe("%PDF-");
+
+    const outsider = await bootAsAdmin();
+    expect((await outsider.agent.get(`/api/projects/${project.id}/assurance`)).status).toBe(403);
+  });
+})

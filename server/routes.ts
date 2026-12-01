@@ -16,6 +16,8 @@ import { combineUncertainty } from "@shared/uncertainty";
 import { CAT3_METHOD_PREFIX, planCat3 } from "@shared/cat3";
 import { classifyIndustry, industryLabels, screenCategories, type Industry } from "@shared/scope3-screening";
 import { generateDisclosurePdf } from "./disclosure-pdf";
+import { assessAssurance } from "@shared/assurance";
+import { generateAssurancePack, evidenceCsv, type EvidenceRow } from "./assurance-pack";
 import { recommendFactors } from "@shared/factor-recommendation";
 import { upgradePaths } from "@shared/upgrade-paths";
 import { BUILTIN_TEMPLATES, templatePayloadSchema, type TemplatePayload } from "@shared/templates";
@@ -1575,6 +1577,83 @@ export async function registerRoutes(
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.setHeader("Content-Disposition", `attachment; filename="${safeName}-${key || "all-frameworks"}-disclosures.csv"`);
     res.send(disclosuresToCsv(selected));
+  });
+
+  // ── Assurance pack and readiness ────────────────────────────────────────────
+  async function assuranceData(projectId: string, orgId: string) {
+    const project = await storage.getProject(projectId, orgId);
+    if (!project) return null;
+    const [entries, factors, members] = await Promise.all([
+      storage.getEmissionEntriesByProject(project.id, orgId), storage.getEmissionFactors(orgId), storage.getOrgMembers(orgId),
+    ]);
+    const factorById = new Map(factors.map(f => [f.id, f]));
+    const userName = (id: string | null | undefined) => (id ? members.find(m => m.id === id)?.username ?? id : null);
+    const catLabel = (scope: number, key: string | null) => scopeCategories[scope as 1 | 2 | 3]?.find(c => c.key === key)?.label ?? key ?? "";
+    const evidence: EvidenceRow[] = entries.map(e => {
+      const f = e.emissionFactorId ? factorById.get(e.emissionFactorId) : undefined;
+      const snap = (e.factorSnapshot ?? {}) as any;
+      const factorName = f?.activityType ?? snap.activityType ?? (e.customFactorSource ? "Custom factor" : "Direct entry");
+      const factorValue = f ? `${f.co2eFactor} ${f.unit}` : snap.co2eFactor ? `${snap.co2eFactor} ${snap.unit ?? ""}` : (e.customEmissionFactor != null ? `${e.customEmissionFactor}` : "n/a");
+      const source = (f as any)?.source ?? snap.source ?? e.customFactorSource ?? "direct";
+      const sourceLocation = (f as any)?.sourceLocation ?? snap.sourceLocation ?? "";
+      const checksum = ((f as any)?.sourceFileSha256 ?? snap.sourceFileSha256 ?? "").slice(0, 16);
+      return {
+        scope: e.scope, category: catLabel(e.scope, e.scopeCategory), description: e.description,
+        activity: e.activityData != null ? `${e.activityData} ${e.activityUnit ?? ""}`.trim() : "",
+        factor: String(factorName), factorValue: String(factorValue),
+        source: String(source), sourceLocation: String(sourceLocation), checksum: String(checksum),
+        evidence: e.evidenceReference ?? "", dataQuality: e.dataQuality ?? "", verification: (e.verificationStatus ?? "unverified").replace(/_/g, " "),
+        uncertaintyPct: e.uncertaintyPct != null ? String(e.uncertaintyPct) : "default",
+        tco2e: Math.round((e.totalCo2e ?? 0) / 10) / 100,
+      };
+    });
+    const boundaryDecisionCount = Object.keys(project.inventoryBoundary ?? {}).length;
+    const readiness = assessAssurance({
+      entries: entries.map(e => ({ id: e.id, scope: e.scope, description: e.description, totalCo2e: e.totalCo2e, evidenceReference: e.evidenceReference, verificationStatus: e.verificationStatus, emissionFactorId: e.emissionFactorId, customFactorSource: e.customFactorSource, factorSnapshot: e.factorSnapshot, dataQuality: e.dataQuality, uncertaintyPct: e.uncertaintyPct })),
+      signedOff: !!project.lockedAt, boundaryDecisionCount, baseYear: project.baselineYear ?? null,
+    });
+    const signoff = { submittedBy: userName(project.submittedBy), submittedAt: project.submittedAt, approvedBy: userName(project.lockedBy), approvedAt: project.lockedAt };
+    return { project, evidence, readiness, signoff, factorLibraryVersion: factors[0]?.libraryVersion ?? null };
+  }
+
+  app.get("/api/projects/:id/assurance", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const data = await assuranceData(p(req.params.id), orgId);
+    if (!data) return res.status(403).json({ message: "Access denied" });
+    res.json(data.readiness);
+  });
+
+  app.get("/api/projects/:id/assurance-pack.csv", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const data = await assuranceData(p(req.params.id), orgId);
+    if (!data) return res.status(403).json({ message: "Access denied" });
+    const safe = data.project.name.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").slice(0, 60) || "inventory";
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="${safe}-evidence-index.csv"`);
+    res.send(evidenceCsv(data.evidence));
+  });
+
+  app.get("/api/projects/:id/assurance-pack.pdf", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const data = await assuranceData(p(req.params.id), orgId);
+    if (!data) return res.status(403).json({ message: "Access denied" });
+    const [org, client, discl] = await Promise.all([storage.getOrganization(orgId), data.project.clientId ? storage.getClient(data.project.clientId, orgId) : Promise.resolve(undefined), disclosureData(data.project.id, orgId)]);
+    const pdf = await generateAssurancePack({
+      readiness: data.readiness, evidence: data.evidence, inventoryName: data.project.name, clientName: client?.name ?? null,
+      period: { start: String(data.project.reportingPeriodStart), end: String(data.project.reportingPeriodEnd) },
+      location: discl?.summary.location ?? null, baseYear: data.project.baselineYear ?? null,
+      consolidationApproach: data.project.consolidationApproach ?? null, signoff: data.signoff,
+      boundaryLines: boundaryReportLines(data.project.inventoryBoundary), factorLibraryVersion: data.factorLibraryVersion,
+      brand: { name: org?.firmName || org?.name || "Headwaters", color: org?.brandColor, whiteLabel: !!org?.whiteLabel },
+    });
+    const safe = data.project.name.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").slice(0, 60) || "inventory";
+    await storage.createAuditLog({ organizationId: orgId, projectId: data.project.id, action: "export_assurance_pack", entityType: "project", entityId: data.project.id, userId: (req.user as any)?.id, notes: "Exported assurance pack" });
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="${safe}-assurance-pack.pdf"`);
+    res.send(Buffer.from(pdf));
   });
 
   app.get("/api/projects/:id/disclosures.pdf", requireAuth, async (req, res) => {

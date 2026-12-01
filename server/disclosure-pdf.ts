@@ -19,7 +19,7 @@ export interface DisclosurePdfInput {
   generatedAt?: Date;
 }
 
-const PAGE = { w: 612, h: 792, margin: 54 }; // US Letter, 0.75in margins
+export const PAGE = { w: 612, h: 792, margin: 54 }; // US Letter, 0.75in margins
 const STATUS_LABEL: Record<string, string> = { ready: "Ready", missing: "Missing", optional: "Optional", review: "Review" };
 
 // Built-in fonts cover WinAnsi only; map common symbols and drop the rest.
@@ -30,7 +30,7 @@ export function pdfSafe(text: unknown): string {
     .replace(/[^\x09\x0a\x0d\x20-\x7e -ÿ€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ]/g, "");
 }
 
-function hexToRgb(hex?: string | null): RGB {
+export function hexToRgb(hex?: string | null): RGB {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex ?? "");
   const v = m ? m[1] : "0D9488";
   return rgb(parseInt(v.slice(0, 2), 16) / 255, parseInt(v.slice(2, 4), 16) / 255, parseInt(v.slice(4, 6), 16) / 255);
@@ -38,7 +38,7 @@ function hexToRgb(hex?: string | null): RGB {
 
 const fmtT = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: n < 10 ? 3 : 1 });
 
-class Layout {
+export class Layout {
   page!: PDFPage;
   y = 0;
   pages: PDFPage[] = [];
