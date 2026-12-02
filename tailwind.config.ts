@@ -6,9 +6,10 @@ export default {
   theme: {
     extend: {
       borderRadius: {
-        lg: ".5625rem", /* 9px */
-        md: ".375rem", /* 6px */
-        sm: ".1875rem", /* 3px */
+        xl: "1.125rem", /* 18px — softer marketing cards */
+        lg: ".75rem", /* 12px */
+        md: ".5rem", /* 8px */
+        sm: ".3125rem", /* 5px */
       },
       colors: {
         // Flat / base colors (regular buttons)

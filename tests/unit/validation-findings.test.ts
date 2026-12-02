@@ -185,11 +185,14 @@ describe("errors, uncertainty and inventory coverage are distinct", () => {
     expect(coverage.every(f => f.reason.includes("not relevant") && f.action.includes("exclusion"))).toBe(true);
     expect(result.some(f => f.group === "error")).toBe(false);
   });
-  it("does not mark estimates or unsigned entries as errors", () => {
+  it("does not mark estimates as errors", () => {
     const result = findings([entry({ dataQuality: "estimated" })]);
     expect(result.filter(f => f.group === "error")).toHaveLength(0);
     expect(result.find(f => f.id === "estimates-p1")!.group).toBe("info");
-    expect(result.find(f => f.id === "manual-p1")!.group).toBe("info");
+  });
+  it("no longer raises a per-entry manual sign-off finding", () => {
+    const result = findings([entry({ verificationStatus: "unverified" })]);
+    expect(result.find(f => f.id === "manual-p1")).toBeUndefined();
   });
   it("retains a genuine saved calculation error", () => {
     const result = findings([entry({ totalCo2e: 99999 })]);
@@ -233,7 +236,7 @@ describe("errors, uncertainty and inventory coverage are distinct", () => {
 describe("entry-level factor explanation rendering", () => {
   it("renders saved activity, converted quantity, factor source and result", () => {
     const html = renderToStaticMarkup(createElement(AppliedFactorDetails, { entry: entry(), factor }));
-    for (const text of ["Diesel (vehicle)", "US gallons", "litre", "EPA 2025", "Geography", "37.85411784", "Manual sign-off", "Original saved calculation record"]) expect(html).toContain(text);
+    for (const text of ["Diesel (vehicle)", "US gallons", "litre", "EPA 2025", "Geography", "37.85411784", "Data quality", "Original saved calculation record"]) expect(html).toContain(text);
   });
   it("explains that direct totals do not use a multiplication factor", () => {
     const calc = calculateDirectCo2e(2, "tCO2e", "Supplier");

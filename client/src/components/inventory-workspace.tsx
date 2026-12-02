@@ -71,7 +71,7 @@ export function InventoryWorkspace({ project, reportPreparation = false }: { pro
     {reportPreparation && <Card data-testid="report-preparation-summary"><CardContent className="space-y-3 p-4 text-sm">
       <p><strong>Saved data:</strong> {model.entriesKnown ? `${model.records.length} entries` : "Not available"} · <strong>Recorded emissions:</strong> {model.totalKg === null ? "Not available (empty, missing, or still loading)" : `${model.totalKg.toLocaleString(undefined, { maximumFractionDigits: 3 })} kgCO2e`}</p>
       <p><strong>Automated checks:</strong> {model.checksAvailable ? `${model.errors} data-error findings; ${model.reviews} review questions; ${model.missingEvidence} entries without supporting evidence` : "Not yet available; retry before relying on this summary"}</p>
-      {model.entriesKnown && <p>{model.estimates} estimated/extrapolated entries · {model.unsigned} entries awaiting manual sign-off. Neither is automatically a calculation error.</p>}
+      {model.entriesKnown && <p>{model.estimates} estimated/extrapolated entries. An estimate is not automatically a calculation error.</p>}
       <p>Review the reporting period, method, original factor sources, coverage and assumptions before sharing. Exports contain recorded entries, including entries in excluded areas. Automated success is not human verification, compliance or audit readiness.</p>
       <details><summary className="cursor-pointer font-medium">Reporting boundary and exclusions</summary><ul className="mt-2 space-y-2 break-words">{model.boundaryLines.map((line, i) => <li key={i}>{line}</li>)}</ul></details>
       <InventoryProjectNav project={project} />

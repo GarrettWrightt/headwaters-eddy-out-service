@@ -127,15 +127,6 @@ export default function GHGReport() {
     return Array.from(sourceMap.values()).sort((a, b) => a.source.localeCompare(b.source));
   }, [usedFactors]);
 
-  const verificationSummary = useMemo(() => {
-    const counts: Record<string, number> = { unverified: 0, internal_review: 0, third_party_verified: 0, assured: 0 };
-    entries?.forEach((e) => {
-      const s = e.verificationStatus || "unverified";
-      counts[s] = (counts[s] || 0) + 1;
-    });
-    return counts;
-  }, [entries]);
-
   const dataQualitySummary = useMemo(() => {
     const counts: Record<string, number> = {};
     entries?.forEach((e) => {
@@ -370,15 +361,17 @@ export default function GHGReport() {
               </div>
 
               <div>
-                <p className="font-semibold mb-1">Verification Status</p>
+                <p className="font-semibold mb-1">Sign-off status</p>
                 <p className="text-muted-foreground">
-                  This inventory contains{" "}
-                  <strong>{verificationSummary.third_party_verified + verificationSummary.assured} entries</strong>{" "}
-                  verified by a third party or assured to ISO 14064-3 standard, and{" "}
-                  <strong>{verificationSummary.internal_review} entries</strong> under internal review.
-                  {verificationSummary.unverified > 0 && (
-                    <> An additional <strong>{verificationSummary.unverified} entries</strong> remain unverified
-                    and are identified as such in the underlying data.</>
+                  {project.lockedAt ? (
+                    <>This inventory has been <strong>signed off and locked</strong>. The person responsible has
+                    confirmed the figures are correct and complete, and the inventory is closed to further edits.</>
+                  ) : project.submittedAt ? (
+                    <>This inventory has been <strong>submitted for sign-off</strong> and is awaiting final approval.
+                    The figures below are a draft pending confirmation.</>
+                  ) : (
+                    <>This inventory is in <strong>draft</strong>. It has not yet been signed off, so the figures
+                    below may change before they are confirmed.</>
                   )}
                 </p>
                 {verification && verification.summary.total > 0 && (
@@ -757,20 +750,29 @@ export default function GHGReport() {
               </Table>
             </div>
 
-            {/* Verification breakdown */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-4 border-t">
-              {[
-                { label: "Third-Party Verified / Assured", count: verificationSummary.third_party_verified + verificationSummary.assured, color: "text-green-600 dark:text-green-400" },
-                { label: "Internal Review", count: verificationSummary.internal_review, color: "text-blue-600 dark:text-blue-400" },
-                { label: "Unverified", count: verificationSummary.unverified, color: "text-orange-600 dark:text-orange-400" },
-                { label: "Total Entries", count: totalEntries, color: "text-foreground" },
-              ].map(s => (
-                <div key={s.label} className="text-center p-3 rounded-md border">
-                  <p className={`text-xl font-bold ${s.color}`} >{s.count}</p>
-                  <p className="text-xs text-muted-foreground mt-1">{s.label}</p>
+            {/* Data double-check breakdown (automated, not a human sign-off) */}
+            {verification && verification.summary.total > 0 ? (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-4 border-t">
+                {[
+                  { label: "Passed cleanly", count: verification.summary.verified, color: "text-green-600 dark:text-green-400" },
+                  { label: "Flagged for review", count: verification.summary.review, color: "text-amber-600 dark:text-amber-400" },
+                  { label: "Failed the check", count: verification.summary.failed, color: "text-red-600 dark:text-red-400" },
+                  { label: "Total Entries", count: totalEntries, color: "text-foreground" },
+                ].map(s => (
+                  <div key={s.label} className="text-center p-3 rounded-md border">
+                    <p className={`text-xl font-bold ${s.color}`} >{s.count}</p>
+                    <p className="text-xs text-muted-foreground mt-1">{s.label}</p>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="pt-4 border-t">
+                <div className="text-center p-3 rounded-md border max-w-[12rem] mx-auto">
+                  <p className="text-xl font-bold text-foreground">{totalEntries}</p>
+                  <p className="text-xs text-muted-foreground mt-1">Total Entries</p>
                 </div>
-              ))}
-            </div>
+              </div>
+            )}
           </CardContent>
         </Card>
 

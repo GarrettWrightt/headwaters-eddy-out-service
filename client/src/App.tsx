@@ -44,6 +44,8 @@ import NetworkSupplierManage from "@/pages/network-supplier-manage";
 import DataValidation from "@/pages/data-validation";
 import ReductionTargets from "@/pages/reduction-targets";
 import Guided from "@/pages/guided";
+import Guides from "@/pages/guides";
+import GuideDetail from "@/pages/guide-detail";
 import DataPlanner from "@/pages/data-planner";
 import Help from "@/pages/help";
 import Training from "@/pages/training";
@@ -151,6 +153,8 @@ function AppRoutes() {
       <Route path="/data-validation" component={DataValidation} />
       <Route path="/reduction-targets" component={ReductionTargets} />
       <Route path="/guided" component={Guided} />
+      <Route path="/guides/:id" component={GuideDetail} />
+      <Route path="/guides" component={Guides} />
       <Route path="/data-planner" component={DataPlanner} />
       <Route path="/help" component={Help} />
       <Route path="/training" component={Training} />

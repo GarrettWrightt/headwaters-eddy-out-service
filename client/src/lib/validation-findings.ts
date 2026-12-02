@@ -115,11 +115,6 @@ export function buildValidationFindings({ projects, entries, factors, factorStat
       title: `${estimates.length} entries use estimates or extrapolation`,
       reason: "Estimates are identifiable inputs, not automatic errors. Their assumptions and factor sources should remain visible.",
       action: "Inspect the applied factor and source. Refine estimates when better evidence becomes available; do not relabel them as measured without evidence." });
-    const unsigned = records.filter(e => !e.verificationStatus || e.verificationStatus === "unverified");
-    if (unsigned.length) push(project.id, { id: `manual-${project.id}`, group: "info", entryIds: unsigned.map(e => e.id),
-      title: `${unsigned.length} entries await manual sign-off`,
-      reason: "Human sign-off and automated data checks are separate. Pending sign-off does not imply a failed calculation.",
-      action: "Arrange the appropriate human review when ready. Automated checks do not provide formal verification or assurance." });
     const scope2 = records.filter(e => e.scope === 2).map(e => resolveAppliedFactor(e, factors?.find(f => f.id === e.emissionFactorId), factorState));
     if (scope2.some(a => /^market-based$/i.test(a.approach)) && !scope2.some(a => /^location-based$/i.test(a.approach)) && factorState === "success") push(project.id, {
       id: `scope2-method-${project.id}`, group: "coverage", entryIds: records.filter(e => e.scope === 2).map(e => e.id), scope: 2,

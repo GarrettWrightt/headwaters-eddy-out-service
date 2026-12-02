@@ -163,8 +163,8 @@ export default function Reports() {
         <Card>
           <CardContent className="p-4">
             <div className="flex items-center gap-3">
-              <div className="rounded-lg bg-orange-500/10 p-2">
-                <Flame className="h-4 w-4 text-orange-500" />
+              <div className="rounded-lg bg-chart-1/12 p-2">
+                <Flame className="h-4 w-4 text-chart-1" />
               </div>
               <p className="text-xs text-muted-foreground font-medium">Scope 1 - Direct</p>
             </div>
@@ -179,8 +179,8 @@ export default function Reports() {
         <Card>
           <CardContent className="p-4">
             <div className="flex items-center gap-3">
-              <div className="rounded-lg bg-blue-500/10 p-2">
-                <Zap className="h-4 w-4 text-blue-500" />
+              <div className="rounded-lg bg-chart-2/12 p-2">
+                <Zap className="h-4 w-4 text-chart-2" />
               </div>
               <p className="text-xs text-muted-foreground font-medium">Scope 2 - Energy</p>
             </div>
@@ -195,8 +195,8 @@ export default function Reports() {
         <Card>
           <CardContent className="p-4">
             <div className="flex items-center gap-3">
-              <div className="rounded-lg bg-emerald-500/10 p-2">
-                <Globe className="h-4 w-4 text-emerald-500" />
+              <div className="rounded-lg bg-chart-3/12 p-2">
+                <Globe className="h-4 w-4 text-chart-3" />
               </div>
               <p className="text-xs text-muted-foreground font-medium">Scope 3 - Indirect</p>
             </div>

@@ -1,6 +1,7 @@
 import { Link } from "wouter";
 import { ArrowRight, BadgeCheck, CalendarClock, FileCheck2, Network, Plug, ShieldCheck, Sparkles, Trophy, Users } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
+import { Medallion, toneForIndex } from "@/components/ui/medallion";
 
 interface Diff {
   icon: typeof Network;
@@ -95,10 +96,10 @@ export default function Why() {
             <p className="text-sm text-muted-foreground mt-1 max-w-2xl">{g.blurb}</p>
           </div>
           <div className="grid gap-4">
-            {g.items.map((d) => (
+            {g.items.map((d, i) => (
               <Card key={d.title}>
                 <CardContent className="py-5 flex gap-4">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10"><d.icon className="h-5 w-5 text-primary" /></div>
+                  <Medallion icon={d.icon} tone={toneForIndex(i)} className="mt-0.5" />
                   <div className="space-y-1.5 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="font-semibold">{d.title}</h3>

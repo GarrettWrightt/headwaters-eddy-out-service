@@ -94,12 +94,11 @@ describe("inventory workflow uses saved evidence, not page visits", () => {
     expect(model.missingEvidence).toBe(0);
     expect(model.actions.some(f => f.id.startsWith("evidence-"))).toBe(false);
   });
-  it("does not treat estimates or pending manual sign-off as hard failures", () => {
+  it("does not treat estimates as hard failures", () => {
     const model = build([entry({ dataQuality: "estimated" })]);
     expect(model.errors).toBe(0);
     expect(model.estimates).toBe(1);
-    expect(model.unsigned).toBe(1);
-    expect(model.actions.some(f => /^(manual|estimates)-/.test(f.id))).toBe(false);
+    expect(model.actions.some(f => /^estimates-/.test(f.id))).toBe(false);
   });
   it("documents exclusions without dropping recorded emissions", () => {
     const inventoryBoundary = { "scope:1": { status: "excluded" as const, reason: "Reviewed boundary", updatedAt: "2026-01-01", updatedBy: "u1" } };

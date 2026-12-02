@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardFooter } from "@/components/ui/card";
 import { BarChart3, Shield, FileCheck, Droplets, ArrowRight, TrendingDown, Globe, Database, CheckCircle, Check, Briefcase, Building2, Leaf, Users, Award, Zap, Star, ClipboardList, Users2 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { Medallion, toneForIndex } from "@/components/ui/medallion";
 import { PLAN_TIERS, PLAN_NAMES } from "@shared/plan-tiers";
 import { FACTOR_LIBRARY_LABEL, FACTOR_COUNT_LABEL, FACTOR_SOURCES, FACTOR_SOURCES_SHORT } from "@shared/factor-library-info";
 
@@ -43,9 +44,7 @@ type BillingPeriod = "monthly" | "annual";
 function DataChecklistCallout() {
   return (
     <div className="rounded-xl border bg-muted/40 px-4 py-3 flex items-start gap-3">
-      <div className="h-8 w-8 rounded-lg bg-primary/10 flex items-center justify-center shrink-0 mt-0.5">
-        <ClipboardList className="h-4 w-4 text-primary" />
-      </div>
+      <Medallion icon={ClipboardList} tone="ochre" size="sm" className="mt-0.5" />
       <div>
         <p className="text-sm font-semibold mb-0.5">Not sure what data you'll need?</p>
         <p className="text-xs text-muted-foreground mb-1.5">
@@ -213,7 +212,24 @@ export default function Landing() {
         </Badge>
         <h1 className="font-display text-4xl md:text-6xl font-semibold tracking-tight leading-[1.1] mb-6">
           Carbon accounting<br />
-          without the spreadsheet headache
+          without the spreadsheet{" "}
+          <span className="relative inline-block whitespace-nowrap">
+            headache
+            <svg
+              aria-hidden="true"
+              className="absolute left-0 -bottom-1.5 md:-bottom-2.5 w-full h-[0.32em] overflow-visible text-chart-3"
+              viewBox="0 0 200 14"
+              preserveAspectRatio="none"
+              fill="none"
+            >
+              <path
+                d="M2 9.5C34 4 70 3.5 103 6.5c30 2.7 60 4.5 95 1"
+                stroke="currentColor"
+                strokeWidth="4"
+                strokeLinecap="round"
+              />
+            </svg>
+          </span>
         </h1>
         <p className="text-lg text-muted-foreground max-w-xl mx-auto mb-10 leading-relaxed">
           Headwaters gives sustainability consultants and growing businesses a calm, friendly place to measure, verify, and actually act on their emissions — accurate, audit-ready, and made for real people.
@@ -380,9 +396,7 @@ export default function Landing() {
         </div>
         <div className="grid md:grid-cols-2 gap-6">
           <div className="rounded-2xl border bg-card p-8 flex flex-col shadow-soft">
-            <div className="h-12 w-12 rounded-xl bg-primary/10 flex items-center justify-center mb-5">
-              <Briefcase className="h-6 w-6 text-primary" />
-            </div>
+            <Medallion icon={Briefcase} tone="forest" size="lg" className="mb-5" />
             <Badge variant="secondary" className="text-xs mb-3 w-fit">For sustainability consultants</Badge>
             <h2 className="text-xl font-bold mb-3">Manage every client from one platform</h2>
             <p className="text-sm text-muted-foreground leading-relaxed mb-5">
@@ -409,9 +423,7 @@ export default function Landing() {
           </div>
 
           <div className="rounded-2xl border bg-card p-8 flex flex-col shadow-soft">
-            <div className="h-12 w-12 rounded-xl bg-primary/10 flex items-center justify-center mb-5">
-              <Building2 className="h-6 w-6 text-primary" />
-            </div>
+            <Medallion icon={Building2} tone="clay" size="lg" className="mb-5" />
             <Badge variant="secondary" className="text-xs mb-3 w-fit">For businesses</Badge>
             <h2 className="text-xl font-bold mb-3">Own your footprint, meet your targets</h2>
             <p className="text-sm text-muted-foreground leading-relaxed mb-5">
@@ -475,11 +487,9 @@ export default function Landing() {
             { icon: Leaf, title: "Data Quality & Validation", desc: "Z-score anomaly detection, duplicate flagging, scope gap analysis, evidence tracking, and verification readiness scoring." },
             { icon: Users, title: "Multi-client Portfolio", desc: "Dashboard-level client overview with verification progress, scope coverage gaps, and data quality indicators across all engagements." },
             { icon: Award, title: "Verification Workflow", desc: "Four-stage verification: Unverified → Internal Review → Third-Party Verified → ISO 14064-3 Assured. Tracked per entry and per project." },
-          ].map((f) => (
+          ].map((f, i) => (
             <div key={f.title} className="rounded-xl border bg-card p-6 shadow-soft">
-              <div className="h-10 w-10 rounded-lg bg-primary/10 flex items-center justify-center mb-4">
-                <f.icon className="h-5 w-5 text-primary" />
-              </div>
+              <Medallion icon={f.icon} tone={toneForIndex(i)} className="mb-4" />
               <h3 className="font-semibold text-base mb-2">{f.title}</h3>
               <p className="text-sm text-muted-foreground leading-relaxed">{f.desc}</p>
             </div>
@@ -546,9 +556,7 @@ export default function Landing() {
           <Card className="flex flex-col shadow-soft" data-testid="card-plan-confluence">
             <CardHeader className="pb-4">
               <div className="flex items-center gap-3 mb-2">
-                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10">
-                  <Building2 className="h-5 w-5 text-primary" />
-                </div>
+                <Medallion icon={Building2} tone="primary" />
                 <div>
                   <p className="font-bold text-lg leading-tight">{PLAN_NAMES[PLAN_TIERS.CONFLUENCE]}</p>
                   <p className="text-xs text-muted-foreground">For businesses tracking their own footprint</p>
@@ -601,9 +609,7 @@ export default function Landing() {
           <Card className="flex flex-col shadow-soft" data-testid="card-plan-tributary">
             <CardHeader className="pb-4">
               <div className="flex items-center gap-3 mb-2">
-                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10">
-                  <Briefcase className="h-5 w-5 text-primary" />
-                </div>
+                <Medallion icon={Briefcase} tone="primary" />
                 <div>
                   <p className="font-bold text-lg leading-tight">{PLAN_NAMES[PLAN_TIERS.TRIBUTARY]}</p>
                   <p className="text-xs text-muted-foreground">Up to 5 client accounts/year</p>
@@ -659,9 +665,7 @@ export default function Landing() {
             </div>
             <CardHeader className="pb-4">
               <div className="flex items-center gap-3 mb-2">
-                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10">
-                  <Users2 className="h-5 w-5 text-primary" />
-                </div>
+                <Medallion icon={Users2} tone="primary" />
                 <div>
                   <p className="font-bold text-lg leading-tight">{PLAN_NAMES[PLAN_TIERS.MAINSTREAM]}</p>
                   <p className="text-xs text-muted-foreground">Unlimited client accounts</p>
