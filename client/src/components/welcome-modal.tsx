@@ -20,7 +20,7 @@ import {
   ArrowRight,
 } from "lucide-react";
 
-const steps = [
+const consultantSteps = [
   {
     icon: Building2,
     title: "Add your first client",
@@ -43,6 +43,29 @@ const steps = [
   },
 ];
 
+const businessSteps = [
+  {
+    icon: Building2,
+    title: "Your company is set up",
+    description: "We've created your company profile. Add details any time under My Company.",
+  },
+  {
+    icon: FolderKanban,
+    title: "Create a project",
+    description: "A project is one reporting period, like this year's carbon footprint.",
+  },
+  {
+    icon: BarChart3,
+    title: "Add your emissions data",
+    description: "Log your activity across Scopes 1, 2, and 3. Guided Setup walks you through it.",
+  },
+  {
+    icon: FileBarChart,
+    title: "Generate your first report",
+    description: "Download a GHG Protocol report to share or submit.",
+  },
+];
+
 export function WelcomeModal() {
   const { user } = useAuth();
   const [, setLocation] = useLocation();
@@ -56,9 +79,12 @@ export function WelcomeModal() {
 
   if (!user || user.hasSeenWelcome) return null;
 
+  const isBusiness = user.userType === "business";
+  const steps = isBusiness ? businessSteps : consultantSteps;
+
   const handleGetStarted = async () => {
     await dismissMutation.mutateAsync();
-    setLocation("/clients");
+    setLocation(isBusiness ? "/projects" : "/clients");
   };
 
   const handleOpenChange = async (open: boolean) => {
@@ -78,9 +104,9 @@ export function WelcomeModal() {
             Welcome to Headwaters
           </DialogTitle>
           <DialogDescription className="text-center" data-testid="text-welcome-description">
-            Headwaters helps sustainability consultants and businesses track and report
-            greenhouse gas emissions with confidence. Here's how to set up your first
-            GHG inventory in four quick steps.
+            {isBusiness
+              ? "Headwaters helps you track and report your company's greenhouse gas emissions with confidence. Here's how to build your first GHG inventory in four quick steps."
+              : "Headwaters helps sustainability consultants and businesses track and report greenhouse gas emissions with confidence. Here's how to set up your first GHG inventory in four quick steps."}
           </DialogDescription>
         </DialogHeader>
 
