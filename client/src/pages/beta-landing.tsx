@@ -1,18 +1,51 @@
 import { Link } from "wouter";
-import { ArrowRight, ClipboardList, Droplets, FileSpreadsheet, ShieldCheck, UsersRound, WalletCards } from "lucide-react";
+import { Check, Droplets, Layers, Link2, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent } from "@/components/ui/card";
 import { useAppConfig } from "@/hooks/use-app-config";
 import { useAuth } from "@/hooks/use-auth";
 import { queryClient } from "@/lib/queryClient";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+
+// A sample small-business inventory. Illustrative numbers only; a real
+// workspace starts empty. These match the demo "Greenfield Bakeries" figures
+// so the landing and the in-app demo tell the same story.
+const LEDGER = [
+  { activity: "Grid electricity", scope: 2, source: "Utility bills", kg: 55.5 },
+  { activity: "Natural gas, ovens", scope: 1, source: "Gas meter", kg: 30.1 },
+  { activity: "Delivery fleet diesel", scope: 1, source: "Fuel receipts", kg: 14.5 },
+  { activity: "Business flights", scope: 3, source: "Travel log", kg: 22.0 },
+  { activity: "Purchased ingredients", scope: 3, source: "Supplier spend", kg: 80.6 },
+];
+const TOTAL = 202.7;
+const SCOPE_VAR: Record<number, string> = { 1: "var(--chart-1)", 2: "var(--chart-2)", 3: "var(--chart-3)" };
+
+function useCountUp(target: number, ms = 900) {
+  const [value, setValue] = useState(target);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (reduce) { setValue(target); return; }
+    setValue(0);
+    const start = performance.now();
+    let raf = 0;
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - start) / ms);
+      const eased = 1 - Math.pow(1 - t, 3);
+      setValue(Number((target * eased).toFixed(1)));
+      if (t < 1) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [target, ms]);
+  return value;
+}
 
 export default function BetaLanding() {
   const { config } = useAppConfig();
   const { isAuthenticated } = useAuth();
   const [previewError, setPreviewError] = useState("");
   const [previewPending, setPreviewPending] = useState(false);
+  const total = useCountUp(TOTAL);
 
   async function enterPreview(path: "/api/auth/demo" | "/api/auth/demo-smb") {
     setPreviewPending(true);
@@ -38,14 +71,14 @@ export default function BetaLanding() {
 
   return (
     <main className="min-h-[100dvh] bg-background text-foreground">
-      <header className="sticky top-0 z-40 border-b bg-background/95 backdrop-blur">
-        <nav className="mx-auto flex h-16 max-w-6xl items-center justify-between px-5 md:px-8" aria-label="Main navigation">
+      <header className="sticky top-0 z-40 border-b border-border/70 bg-background/85 backdrop-blur">
+        <nav className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6 md:px-8" aria-label="Main navigation">
           <Link href="/" className="flex items-center gap-2.5">
-            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary"><Droplets className="h-5 w-5 text-primary-foreground" /></span>
-            <span className="font-semibold tracking-tight">Headwaters <span className="font-normal text-muted-foreground">Carbon Accounting</span></span>
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary"><Droplets className="h-[18px] w-[18px] text-primary-foreground" /></span>
+            <span className="font-serif text-xl font-medium tracking-tight">Headwaters</span>
           </Link>
-          <div className="flex items-center gap-2">
-            <Link href="/data-checklist" className="hidden items-center gap-2 rounded-md px-3 py-2 text-sm text-muted-foreground hover:text-foreground sm:flex"><ClipboardList className="h-4 w-4" /> Data checklist</Link>
+          <div className="flex items-center gap-1.5">
+            <Link href="/data-checklist" className="hidden rounded-md px-3 py-2 text-sm text-muted-foreground hover:text-foreground sm:inline-flex">Data checklist</Link>
             <Link href="/help" className="hidden rounded-md px-3 py-2 text-sm text-muted-foreground hover:text-foreground sm:inline-flex">Help</Link>
             <Button asChild variant="ghost"><Link href={isAuthenticated ? "/" : "/login"}>{isAuthenticated ? "Open workspace" : "Sign in"}</Link></Button>
             {!isAuthenticated && <Button asChild><Link href="/register">Create account</Link></Button>}
@@ -53,87 +86,172 @@ export default function BetaLanding() {
         </nav>
       </header>
 
-      <section className="mx-auto grid max-w-6xl items-center gap-12 px-5 py-16 md:grid-cols-[1.1fr_.9fr] md:px-8 md:py-24">
-        <div>
-          <Badge variant="outline" className="mb-6 rounded-full px-3 py-1 font-normal">Headwaters · closed beta</Badge>
-          <h1 className="max-w-2xl text-4xl font-semibold leading-[1.08] tracking-tight sm:text-5xl md:text-6xl">A clearer way to account for your carbon.</h1>
-          <p className="mt-6 max-w-xl text-lg leading-relaxed text-muted-foreground">A careful workspace for consultants and businesses to bring emissions data together, understand the choices behind a footprint, and keep the working record in one place.</p>
+      {/* Hero: the claim on the left, the worksheet it refers to on the right. */}
+      <section className="mx-auto grid max-w-6xl items-center gap-x-12 gap-y-12 px-4 py-14 sm:px-6 md:grid-cols-[0.92fr_1.08fr] md:px-8 md:py-24">
+        <div className="max-w-xl">
+          <span className="inline-flex items-center gap-2 rounded-full border border-primary/25 bg-primary/5 px-3 py-1 text-[13px] font-medium text-primary">
+            <span className="h-1.5 w-1.5 rounded-full bg-primary" /> Closed beta
+          </span>
+          <h1 className="mt-6 font-serif text-[2.6rem] font-medium leading-[1.04] tracking-[-0.015em] text-foreground sm:text-5xl md:text-[3.4rem]">
+            Know your footprint.<br />Show your work.
+          </h1>
+          <p className="mt-6 text-lg leading-relaxed text-muted-foreground">
+            Headwaters is a workspace for building a greenhouse-gas inventory you can defend. Every number ties back to the bill, meter, or receipt it came from, so anyone reviewing it can follow the trail. Built for small businesses and the consultants who guide them.
+          </p>
           <div className="mt-8 flex flex-wrap gap-3">
-            {!isAuthenticated && <Button asChild size="lg" className="gap-2"><Link href="/register">Join with an approved email <ArrowRight className="h-4 w-4" /></Link></Button>}
-            <Button asChild size="lg" variant="outline" className="gap-2"><Link href="/data-checklist"><ClipboardList className="h-4 w-4" /> Get the data checklist</Link></Button>
+            {!isAuthenticated && <Button asChild size="lg"><Link href="/register">Create your account</Link></Button>}
+            <Button asChild size="lg" variant="outline"><Link href="/data-checklist">Open the data checklist</Link></Button>
           </div>
-          <p className="mt-4 text-sm text-muted-foreground">Free during the closed beta. No card required and no automatic charge.</p>
+          <p className="mt-4 text-sm text-muted-foreground">Approved emails only during the closed beta. Free, and no card required.</p>
+
           {config.previewMode && !isAuthenticated && (
-            <div className="mt-6 rounded-xl border border-primary/20 bg-primary/5 p-4" data-testid="development-preview">
-              <h2 className="text-sm font-semibold">Development preview</h2>
-              <p className="mt-1 text-sm text-muted-foreground">Open a sample workspace without creating an account.</p>
+            <div className="mt-8 border-t border-border/70 pt-6" data-testid="development-preview">
+              <h2 className="font-serif text-lg font-medium">Look around first</h2>
+              <p className="mt-1 text-sm text-muted-foreground">Open a sample workspace with example data. No account needed.</p>
               <div className="mt-3 flex flex-wrap gap-2">
-                <Button disabled={previewPending} onClick={() => enterPreview("/api/auth/demo")}>
-                  {previewPending ? "Opening preview…" : "Preview consultant workspace"}
+                <Button disabled={previewPending} onClick={() => enterPreview("/api/auth/demo-smb")}>
+                  {previewPending ? "Opening…" : "Preview a business workspace"}
                 </Button>
-                <Button variant="outline" disabled={previewPending} onClick={() => enterPreview("/api/auth/demo-smb")}>
-                  Preview business workspace
+                <Button variant="outline" disabled={previewPending} onClick={() => enterPreview("/api/auth/demo")}>
+                  Preview a consultant workspace
                 </Button>
               </div>
               <a href="/" target="_blank" rel="noopener noreferrer" className="mt-3 inline-block text-sm text-primary underline underline-offset-4">
-                Open preview in a new tab
+                Open the preview in a new tab
               </a>
               {previewError && <p role="alert" className="mt-3 text-sm text-destructive">{previewError}</p>}
             </div>
           )}
         </div>
-        <div className="relative">
-          <div className="absolute -inset-5 -rotate-2 rounded-[2rem] bg-primary/5" />
-          <Card className="relative overflow-hidden rounded-2xl border-primary/15 shadow-lg shadow-primary/5">
-            <div className="flex items-center justify-between border-b px-5 py-4">
-              <div><p className="text-xs uppercase tracking-[.16em] text-muted-foreground">Illustrative workspace</p><p className="mt-1 font-semibold">A working picture, not a black box</p></div>
-              <span className="rounded-full bg-primary/10 px-3 py-1 text-xs font-medium text-primary">Beta workspace</span>
+
+        {/* The worksheet. A page from an inventory, not a product screenshot. */}
+        <figure className="relative">
+          <div className="pointer-events-none absolute -right-3 -top-3 hidden h-full w-full rounded-2xl border border-border/60 md:block" aria-hidden="true" />
+          <div className="relative overflow-hidden rounded-2xl border border-card-border bg-card shadow-soft-lg">
+            <div className="flex items-baseline justify-between gap-3 border-b border-border/70 px-5 py-4 sm:px-7">
+              <div>
+                <p className="font-serif text-lg font-medium leading-tight">Greenfield Bakeries</p>
+                <p className="mt-0.5 text-[13px] text-muted-foreground">2025 inventory, sample data</p>
+              </div>
+              <span className="whitespace-nowrap text-[13px] text-muted-foreground">tCO<sub>2</sub>e</span>
             </div>
-            <CardContent className="space-y-4 p-5">
-              <div className="grid grid-cols-3 gap-3">
-                {[["Scope 1", "Direct"], ["Scope 2", "Purchased energy"], ["Scope 3", "Value chain"]].map(([name, detail], index) => (
-                  <div key={name} className="rounded-xl bg-muted/60 p-3">
-                    <div className={`mb-5 h-1.5 rounded-full ${index === 0 ? "w-1/2 bg-primary/80" : index === 1 ? "w-3/4 bg-primary/50" : "w-2/3 bg-primary/30"}`} />
-                    <p className="text-sm font-semibold">{name}</p><p className="mt-1 text-[11px] leading-snug text-muted-foreground">{detail}</p>
+
+            <div className="px-2 py-1 sm:px-4">
+              {LEDGER.map((row) => (
+                <div key={row.activity} className="grid grid-cols-[1fr_auto] items-center gap-x-4 border-b border-border/55 px-3 py-3 sm:grid-cols-[1.4fr_auto_auto]">
+                  <div className="min-w-0">
+                    <p className="truncate text-[15px] font-medium text-foreground">{row.activity}</p>
+                    <p className="mt-0.5 flex items-center gap-1.5 text-[12.5px] text-muted-foreground">
+                      <span className="inline-block h-2 w-2 rounded-full" style={{ backgroundColor: `hsl(${SCOPE_VAR[row.scope]})` }} />
+                      Scope {row.scope}
+                    </p>
                   </div>
-                ))}
-              </div>
-              <div className="rounded-xl border p-4">
-                <div className="mb-4 flex items-center justify-between"><span className="text-sm font-medium">Recent activity</span><span className="text-xs text-muted-foreground">This workspace</span></div>
-                <div className="space-y-3">
-                  <div className="flex items-center gap-3"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary"><FileSpreadsheet className="h-4 w-4" /></span><span className="flex-1 text-sm">Electricity records added</span><span className="text-xs text-muted-foreground">Reviewed</span></div>
-                  <div className="flex items-center gap-3"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-muted text-muted-foreground"><ShieldCheck className="h-4 w-4" /></span><span className="flex-1 text-sm">Methodology notes saved</span><span className="text-xs text-muted-foreground">Today</span></div>
+                  <p className="hidden text-[13px] text-muted-foreground sm:block">{row.source}</p>
+                  <p className="text-right font-mono text-[15px] tabular-nums text-foreground">{row.kg.toFixed(1)}</p>
                 </div>
+              ))}
+            </div>
+
+            <div className="flex items-end justify-between gap-4 px-5 py-5 sm:px-7">
+              <div>
+                <p className="text-[13px] text-muted-foreground">Total footprint</p>
+                <p className="mt-1 text-[13px] text-muted-foreground">Scopes 1, 2, and 3</p>
               </div>
-              <p className="border-l-2 border-primary/30 pl-3 text-xs leading-relaxed text-muted-foreground">Review source data, factors, and assumptions before using any calculated result.</p>
-            </CardContent>
-          </Card>
-        </div>
+              <div
+                className="border-b-4 border-double pb-1 text-right"
+                style={{ borderColor: "hsl(var(--chart-2))" }}
+                aria-label={`Total footprint ${TOTAL.toFixed(1)} tonnes CO2 equivalent`}
+              >
+                <span className="font-serif text-[2.6rem] font-medium leading-none tracking-tight tabular-nums text-foreground">{total.toFixed(1)}</span>
+                <span className="ml-2 text-sm text-muted-foreground">tCO<sub>2</sub>e</span>
+              </div>
+            </div>
+          </div>
+          <figcaption className="mt-3 pl-1 text-[12.5px] text-muted-foreground">Illustrative. Your workspace starts empty, and every figure keeps a link to its source.</figcaption>
+        </figure>
       </section>
 
-      <section className="border-y bg-muted/25">
-        <div className="mx-auto grid max-w-6xl gap-10 px-5 py-12 md:grid-cols-[.7fr_1.3fr] md:px-8">
-          <div><p className="text-xs font-semibold uppercase tracking-[.18em] text-primary">An invitation to help shape it</p><h2 className="mt-3 text-2xl font-semibold tracking-tight">A small cohort. Real workflows.</h2></div>
-          <div className="grid gap-6 sm:grid-cols-3">
-            <div><UsersRound className="h-5 w-5 text-primary" /><h3 className="mt-3 font-medium">For consultants</h3><p className="mt-1 text-sm leading-relaxed text-muted-foreground">Organize multiple client workspaces and keep each engagement's data and notes together.</p></div>
-            <div><FileSpreadsheet className="h-5 w-5 text-primary" /><h3 className="mt-3 font-medium">For businesses</h3><p className="mt-1 text-sm leading-relaxed text-muted-foreground">Build a practical record of activity data across the emissions categories you track.</p></div>
-            <div><WalletCards className="h-5 w-5 text-primary" /><h3 className="mt-3 font-medium">Beta access is free</h3><p className="mt-1 text-sm leading-relaxed text-muted-foreground">No payment card is collected for beta access. There is no automatic enrollment or charge.</p></div>
+      {/* Three things that make the record trustworthy. Ruled columns, not cards. */}
+      <section className="border-y border-border/70 bg-card/40">
+        <div className="mx-auto max-w-6xl px-4 py-14 sm:px-6 md:px-8">
+          <h2 className="max-w-2xl font-serif text-[1.7rem] font-medium leading-tight tracking-tight">A record someone else can check.</h2>
+          <div className="mt-9 grid gap-px overflow-hidden rounded-xl border border-border/70 bg-border/70 sm:grid-cols-3">
+            {[
+              { icon: Link2, title: "Traceable by design", body: "Every figure links to the document it came from, so a reviewer can follow any number back to its source." },
+              { icon: Layers, title: "Scopes 1, 2, and 3 together", body: "One record for direct emissions, purchased energy, and the value chain, with the method behind each kept alongside it." },
+              { icon: ShieldCheck, title: "Free during the closed beta", body: "No card, no automatic charge. Approved testers get the full workspace while we shape it with them." },
+            ].map(({ icon: Icon, title, body }) => (
+              <div key={title} className="bg-background px-6 py-7">
+                <Icon className="h-[22px] w-[22px] text-primary" strokeWidth={1.75} />
+                <h3 className="mt-4 font-serif text-lg font-medium">{title}</h3>
+                <p className="mt-2 text-[15px] leading-relaxed text-muted-foreground">{body}</p>
+              </div>
+            ))}
           </div>
         </div>
       </section>
 
-      <section className="mx-auto grid max-w-6xl gap-10 px-5 py-16 md:grid-cols-2 md:px-8">
-        <div><Badge variant="secondary" className="mb-4">Start with the source material</Badge><h2 className="text-3xl font-semibold tracking-tight">Good accounting starts before the calculation.</h2><p className="mt-4 leading-relaxed text-muted-foreground">Gather bills, fuel records, travel information, and the context behind each number. The checklist helps you prepare at your own pace, whether you are setting up a company workspace or supporting clients.</p><Link href="/data-checklist" className="mt-5 inline-flex items-center gap-2 text-sm font-medium text-primary hover:underline">Open the data checklist <ArrowRight className="h-4 w-4" /></Link></div>
-        <Card className="bg-card/70"><CardContent className="p-6"><p className="text-sm font-medium">What you can explore</p><ul className="mt-4 space-y-3 text-sm text-muted-foreground">{["Scope-based activity tracking and emission-factor selection", "Data import and review workflows", "Reports with calculation context and methodology notes", "A record of changes to support your internal review"].map((item) => <li key={item} className="flex gap-3"><span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-primary" />{item}</li>)}</ul><p className="mt-5 border-t pt-4 text-xs leading-relaxed text-muted-foreground">Outputs are working materials. Review inputs, boundaries, factors, and assumptions for your use case.</p></CardContent></Card>
-      </section>
-
-      <section className="bg-primary text-primary-foreground">
-        <div className="mx-auto flex max-w-6xl flex-col gap-6 px-5 py-12 md:flex-row md:items-center md:justify-between md:px-8">
-          <div><p className="text-sm text-primary-foreground/70">Closed beta access</p><h2 className="mt-1 text-2xl font-semibold tracking-tight">Help make the workflow more useful.</h2><p className="mt-2 max-w-xl text-sm leading-relaxed text-primary-foreground/75">Sign up with an approved email address to join the tester cohort. For a hands-on overview, visit Help.</p></div>
-          <div className="flex flex-wrap gap-3">{!isAuthenticated && <Button asChild variant="secondary" size="lg"><Link href="/register">Create beta account <ArrowRight className="ml-2 h-4 w-4" /></Link></Button>}<Button asChild variant="outline" size="lg" className="border-primary-foreground/30 bg-transparent text-primary-foreground hover:bg-primary-foreground/10"><Link href="/help">Visit Help</Link></Button></div>
+      {/* Preparation section, paired with the actual checklist. */}
+      <section className="mx-auto grid max-w-6xl items-start gap-10 px-4 py-16 sm:px-6 md:grid-cols-2 md:px-8">
+        <div>
+          <h2 className="font-serif text-[1.9rem] font-medium leading-[1.12] tracking-tight">Good accounting starts before the calculation.</h2>
+          <p className="mt-4 text-[15px] leading-relaxed text-muted-foreground">
+            The hard part is rarely the math. It is gathering the bills, fuel records, travel, and supplier spend, and knowing which number belongs where. The checklist walks you through it at your own pace, whether you are setting up one company or supporting several clients.
+          </p>
+          <Link href="/data-checklist" className="mt-5 inline-flex text-[15px] font-medium text-primary underline-offset-4 hover:underline">Open the data checklist</Link>
+        </div>
+        <div className="rounded-xl border border-card-border bg-card p-6 sm:p-7">
+          <p className="font-serif text-[15px] font-medium">Before you start, gather</p>
+          <ul className="mt-4 space-y-3">
+            {["Utility bills for the last 12 months", "Fuel and fleet records", "Business travel and commuting", "Purchased goods and supplier spend", "Refrigerant top-ups and leaks"].map((item) => (
+              <li key={item} className="flex items-start gap-3 text-[15px] text-foreground">
+                <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-primary/30 bg-primary/5 text-primary"><Check className="h-3.5 w-3.5" strokeWidth={2.5} /></span>
+                {item}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-5 border-t border-border/60 pt-4 text-[13px] leading-relaxed text-muted-foreground">You will not have everything on day one. Start with what you have and fill the gaps as you go.</p>
         </div>
       </section>
-      <footer className="border-t px-5 py-6 text-xs text-muted-foreground"><div className="mx-auto flex max-w-6xl flex-wrap justify-between gap-3"><span>Headwaters Carbon Accounting · Closed beta</span><div className="flex gap-4"><Link href="/terms" className="hover:text-foreground">Terms</Link><Link href="/privacy" className="hover:text-foreground">Privacy</Link><Link href="/help" className="hover:text-foreground">Help</Link></div></div></footer>
+
+      {/* Who it is for. Two columns divided by a rule, not two cards. */}
+      <section className="border-t border-border/70">
+        <div className="mx-auto grid max-w-6xl gap-10 px-4 py-14 sm:px-6 md:grid-cols-2 md:gap-0 md:divide-x md:divide-border/70 md:px-8">
+          <div className="md:pr-12">
+            <h3 className="font-serif text-xl font-medium">For consultants</h3>
+            <p className="mt-3 text-[15px] leading-relaxed text-muted-foreground">Keep each engagement in its own workspace, with its data, factors, and notes together. Move between clients without losing the thread, and hand over a record that stands up to review.</p>
+          </div>
+          <div className="md:pl-12">
+            <h3 className="font-serif text-xl font-medium">For in-house teams</h3>
+            <p className="mt-3 text-[15px] leading-relaxed text-muted-foreground">Build one careful record of your company's activity across the categories you report. See where the footprint comes from, and keep the working notes that explain each figure.</p>
+          </div>
+        </div>
+      </section>
+
+      {/* Close. */}
+      <section className="bg-primary text-primary-foreground">
+        <div className="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-14 sm:px-6 md:flex-row md:items-center md:justify-between md:px-8">
+          <div>
+            <h2 className="font-serif text-[1.8rem] font-medium leading-tight tracking-tight">Join the closed beta.</h2>
+            <p className="mt-2 max-w-xl text-[15px] leading-relaxed text-primary-foreground/80">Sign up with an approved email to get the full workspace. For a hands-on tour, start with Help.</p>
+          </div>
+          <div className="flex flex-wrap gap-3">
+            {!isAuthenticated && <Button asChild variant="secondary" size="lg"><Link href="/register">Create beta account</Link></Button>}
+            <Button asChild variant="outline" size="lg" className="border-primary-foreground/30 bg-transparent text-primary-foreground hover:bg-primary-foreground/10 hover:text-primary-foreground"><Link href="/help">Visit Help</Link></Button>
+          </div>
+        </div>
+      </section>
+
+      <footer className="border-t border-border/70 px-4 py-7 text-[13px] text-muted-foreground sm:px-6">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
+          <span className="flex items-center gap-2"><Droplets className="h-4 w-4 text-primary" /> Headwaters Carbon Accounting</span>
+          <div className="flex gap-5">
+            <Link href="/terms" className="hover:text-foreground">Terms</Link>
+            <Link href="/privacy" className="hover:text-foreground">Privacy</Link>
+            <Link href="/help" className="hover:text-foreground">Help</Link>
+          </div>
+        </div>
+      </footer>
     </main>
   );
 }
