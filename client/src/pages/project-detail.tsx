@@ -1663,72 +1663,34 @@ export default function ProjectDetail() {
         </Card>
       </div>
 
-      {verification && verification.summary.total > 0 && (
-        <Card className="mb-6" data-testid="card-verification-summary">
-          <CardHeader className="pb-3">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <ShieldCheck className="h-4 w-4 text-primary" />
-                  Data double-check
-                </CardTitle>
-                <p className="text-xs text-muted-foreground mt-1">
-                  Automated review of every entry's data — math, completeness, evidence, and plausibility across all scopes.
-                </p>
-              </div>
-              <div className="text-right">
-                <p
-                  className={`text-2xl font-bold tabular-nums ${
-                    verification.summary.failed > 0
-                      ? "text-red-600 dark:text-red-400"
-                      : verification.summary.review > 0
-                      ? "text-amber-600 dark:text-amber-400"
-                      : "text-green-600 dark:text-green-400"
-                  }`}
-                  data-testid="text-verification-score"
-                >
-                  {verification.summary.score}%
-                </p>
-                <p className="text-xs text-muted-foreground">checks passed</p>
-              </div>
-            </div>
-          </CardHeader>
-          <CardContent>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              {verification.summary.byScope.map((s) => (
-                <div
-                  key={s.scope}
-                  className="rounded-lg border bg-muted/20 p-3"
-                  data-testid={`verification-scope-${s.scope}`}
-                >
-                  <div className="flex items-center gap-1.5 text-sm font-medium mb-2">
-                    {scopeIcon(s.scope)} Scope {s.scope}
-                  </div>
-                  {s.total === 0 ? (
-                    <p className="text-xs text-muted-foreground">No entries yet.</p>
-                  ) : (
-                    <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
-                      <span className="flex items-center gap-1 text-green-700 dark:text-green-400">
-                        <CheckCircle2 className="h-3.5 w-3.5" /> {s.verified} passed
-                      </span>
-                      {s.review > 0 && (
-                        <span className="flex items-center gap-1 text-amber-700 dark:text-amber-400">
-                          <AlertTriangle className="h-3.5 w-3.5" /> {s.review} review
-                        </span>
-                      )}
-                      {s.failed > 0 && (
-                        <span className="flex items-center gap-1 text-red-700 dark:text-red-400">
-                          <XCircle className="h-3.5 w-3.5" /> {s.failed} failed
-                        </span>
-                      )}
-                    </div>
-                  )}
+      {verification && verification.summary.total > 0 && (() => {
+        const { total, verified, review, failed } = verification.summary;
+        const tone = failed > 0 ? "text-red-600 dark:text-red-400" : review > 0 ? "text-amber-600 dark:text-amber-400" : "text-green-600 dark:text-green-400";
+        const StatusIcon = failed > 0 ? XCircle : review > 0 ? AlertTriangle : CheckCircle2;
+        const headline = failed > 0
+          ? `${failed} ${failed === 1 ? "entry" : "entries"} to fix`
+          : review > 0
+          ? `${review} ${review === 1 ? "entry" : "entries"} to check`
+          : "All entries passed";
+        return (
+          <Card className="mb-6" data-testid="card-verification-summary">
+            <CardContent className="flex flex-wrap items-center justify-between gap-4 p-5">
+              <div className="flex items-start gap-3">
+                <StatusIcon className={`mt-0.5 h-5 w-5 shrink-0 ${tone}`} />
+                <div>
+                  <p className={`font-serif text-lg font-medium ${tone}`} data-testid="text-verification-score">{headline}</p>
+                  <p className="mt-0.5 text-sm text-muted-foreground">
+                    We double-check every entry's math, completeness, and evidence. {verified} of {total} passed.
+                  </p>
                 </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      )}
+              </div>
+              <Button asChild variant="outline" size="sm">
+                <Link href={`/data-validation?project=${id}`}>Open data check <ChevronRight className="ml-1 h-3.5 w-3.5" /></Link>
+              </Button>
+            </CardContent>
+          </Card>
+        );
+      })()}
 
       <InventoryBoundaryPanel project={project} entries={entries ?? []} canWrite={canWrite || isAdmin} />
 

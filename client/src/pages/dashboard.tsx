@@ -293,7 +293,7 @@ function ConsultantDashboard({
         <Card>
           <CardContent className="p-5">
             <div className="flex items-center justify-between mb-3">
-              <span className="text-sm font-medium text-muted-foreground">Data Double-Check</span>
+              <span className="text-sm font-medium text-muted-foreground">Data check</span>
               <Medallion icon={ShieldCheck} tone="olive" size="sm" />
             </div>
             {isLoading || !doubleCheck.ready ? <Skeleton className="h-9 w-16" /> : (
@@ -771,7 +771,7 @@ export default function Dashboard() {
         <Card>
           <CardContent className="p-5">
             <div className="flex items-center justify-between mb-3">
-              <span className="text-sm font-medium text-muted-foreground">Data Double-Check</span>
+              <span className="text-sm font-medium text-muted-foreground">Data check</span>
               <Medallion icon={ShieldCheck} tone="olive" size="sm" />
             </div>
             {isLoading || !doubleCheck.ready ? <Skeleton className="h-9 w-16" /> : (

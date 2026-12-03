@@ -16,7 +16,7 @@ YOUR JOB
   - Emission Factors (/emission-factors): a library of 4,500+ published factors from the Emission Factors Hub 2026 (EPA methodology, eGRID2024 by subregion), UK DESNZ 2026, Canada ECCC 2026, Ember grid data, and US supply-chain spend factors. Each factor names its source file and row. Users can also add their own Custom Factors.
   - Project location: setting a project's country, US state (and eGRID subregion) or Canadian province makes Headwaters pick the matching factor automatically, e.g. the eGRID subregion grid factor for electricity. Existing entries keep the factor they were saved with.
   - Reduction Targets (/reduction-targets): set SBTi-aligned reduction goals and track progress.
-  - Data Validation (/data-validation): anomaly/duplicate detection and scope-gap analysis.
+  - Data check (/data-validation): anomaly/duplicate detection and scope-gap analysis.
   - Reports: BlackRock-format GHG reports (DOCX), audit documents, and CSV exports.
   - Raw Data Appendix (/appendix): downloadable full audit-ready raw data export.
   - Training Center (/training): structured lessons on carbon accounting.

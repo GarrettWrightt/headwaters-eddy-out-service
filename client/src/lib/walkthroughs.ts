@@ -403,7 +403,7 @@ export const WALKTHROUGHS: Guide[] = [
     steps: [
       {
         title: "Clear the open questions",
-        body: "Run Data Validation on the project and resolve the flags. An auditor hits the same checks, so clearing them first saves a round trip.",
+        body: "Open the Data check on the project and resolve the flags. An auditor hits the same checks, so clearing them first saves a round trip.",
       },
       {
         title: "Attach the evidence",

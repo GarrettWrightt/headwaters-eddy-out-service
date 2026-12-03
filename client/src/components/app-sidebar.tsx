@@ -50,7 +50,7 @@ import { useAppConfig } from "@/hooks/use-app-config";
 const dataItems = [
   { title: "Emission Factors", url: "/emission-factors", icon: Database },
   { title: "Import Data", url: "/import", icon: Upload },
-  { title: "Data Validation", url: "/data-validation", icon: ShieldCheck },
+  { title: "Data check", url: "/data-validation", icon: ShieldCheck },
   { title: "Reduction Targets", url: "/reduction-targets", icon: Target },
 ];
 
