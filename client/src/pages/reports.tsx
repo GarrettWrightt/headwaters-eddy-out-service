@@ -46,6 +46,14 @@ export default function Reports() {
     queryKey: ["/api/emission-entries"],
   });
 
+  // A business org usually has a single project; preselect it so the submit
+  // actions show straight away instead of the "pick a project" hint.
+  useEffect(() => {
+    if (projects && projects.length === 1 && !new URLSearchParams(search).get("project")) {
+      setSelectedProjectId(projects[0].id);
+    }
+  }, [projects]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const filteredEntries = selectedProjectId === "all"
     ? entries || []
     : entries?.filter((e) => e.projectId === selectedProjectId) || [];
@@ -97,6 +105,25 @@ export default function Reports() {
       toast({ title: "Downloaded successfully" });
     } catch {
       toast({ title: "Download failed", variant: "destructive" });
+    }
+  };
+
+  const downloadDocx = async (projectId: string) => {
+    try {
+      toast({ title: "Generating report…", description: "This may take a few seconds." });
+      const res = await fetch(`/api/projects/${projectId}/report/docx`);
+      if (!res.ok) throw new Error("failed");
+      const blob = await res.blob();
+      const proj = projects?.find((p) => p.id === projectId);
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = blobUrl;
+      a.download = `${proj?.name || "report"}_GHG_Report.docx`;
+      a.click();
+      URL.revokeObjectURL(blobUrl);
+      toast({ title: "Report downloaded", description: "Open in Microsoft Word or Google Docs." });
+    } catch {
+      toast({ title: "Error generating report", variant: "destructive" });
     }
   };
 
@@ -391,43 +418,105 @@ export default function Reports() {
       </Card>
 
       <Card>
-        <CardHeader className="flex flex-row items-center justify-between gap-2">
-          <CardTitle className="text-sm font-medium">Export Options</CardTitle>
+        <CardHeader>
+          <CardTitle className="text-sm font-medium">Download &amp; submit</CardTitle>
         </CardHeader>
-        <CardContent className="space-y-3">
-          <div className="flex items-center justify-between p-3 rounded-md border">
-            <div className="flex items-center gap-3">
-              <FileText className="h-5 w-5 text-primary" />
-              <div>
-                <p className="text-sm font-medium">Data export (CSV)</p>
-                <p className="text-xs text-muted-foreground">Every entry with its full calculation trace. For the formal report, open a project and use Download report (.docx).</p>
+        <CardContent className="space-y-6">
+          {/* Formal reports — the files you hand to a client, auditor, or regulator */}
+          <div className="space-y-3">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Formal reports</p>
+            {selectedProjectId === "all" ? (
+              <div className="rounded-md border border-dashed p-4 text-sm text-muted-foreground" data-testid="formal-reports-hint">
+                Pick a single project above to download its GHG report (.docx) and framework PDFs. These are the files you send to a client, auditor, or regulator.
               </div>
-            </div>
-            <Button
-              variant="outline"
-              disabled={isLoading}
-              onClick={() => downloadReport(selectedProjectId, "report")}
-              data-testid="button-export-inventory"
-            >
-              <Download className="h-4 w-4 mr-1" /> Download
-            </Button>
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => downloadDocx(selectedProjectId)}
+                  className="flex items-start gap-3 rounded-md border p-3 text-left hover-elevate"
+                  data-testid="button-reports-docx"
+                >
+                  <Download className="h-5 w-5 text-primary mt-0.5 shrink-0" />
+                  <div>
+                    <p className="text-sm font-medium">Download report (.docx)</p>
+                    <p className="text-xs text-muted-foreground">The formal GHG report you submit</p>
+                  </div>
+                </button>
+                <Link
+                  href={`/projects/${selectedProjectId}/ghg-report`}
+                  className="flex items-start gap-3 rounded-md border p-3 text-left hover-elevate"
+                  data-testid="link-reports-ghg"
+                >
+                  <FileText className="h-5 w-5 text-primary mt-0.5 shrink-0" />
+                  <div>
+                    <p className="text-sm font-medium">Preview GHG report</p>
+                    <p className="text-xs text-muted-foreground">Read the full report on screen first</p>
+                  </div>
+                </Link>
+                <Link
+                  href={`/projects/${selectedProjectId}/disclosures`}
+                  className="flex items-start gap-3 rounded-md border p-3 text-left hover-elevate"
+                  data-testid="link-reports-disclosures"
+                >
+                  <FileText className="h-5 w-5 text-primary mt-0.5 shrink-0" />
+                  <div>
+                    <p className="text-sm font-medium">Framework disclosures</p>
+                    <p className="text-xs text-muted-foreground">CDP, CSRD and VSME ready PDFs</p>
+                  </div>
+                </Link>
+                <Link
+                  href={`/projects/${selectedProjectId}/audit-document`}
+                  className="flex items-start gap-3 rounded-md border p-3 text-left hover-elevate"
+                  data-testid="link-reports-audit-doc"
+                >
+                  <FileText className="h-5 w-5 text-primary mt-0.5 shrink-0" />
+                  <div>
+                    <p className="text-sm font-medium">Audit trail document</p>
+                    <p className="text-xs text-muted-foreground">Chain of custody for your auditor</p>
+                  </div>
+                </Link>
+              </div>
+            )}
           </div>
-          <div className="flex items-center justify-between p-3 rounded-md border">
-            <div className="flex items-center gap-3">
-              <FileText className="h-5 w-5 text-chart-4" />
-              <div>
-                <p className="text-sm font-medium">Change log (CSV)</p>
-                <p className="text-xs text-muted-foreground">Every edit made inside Headwaters. A newly imported inventory may have none yet.</p>
+
+          {/* Data files — raw spreadsheets for your own records */}
+          <div className="space-y-3">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Data files</p>
+            <div className="flex items-center justify-between p-3 rounded-md border">
+              <div className="flex items-center gap-3">
+                <Download className="h-5 w-5 text-chart-4" />
+                <div>
+                  <p className="text-sm font-medium">Data export (CSV)</p>
+                  <p className="text-xs text-muted-foreground">Every entry with its full calculation trace</p>
+                </div>
               </div>
+              <Button
+                variant="outline"
+                disabled={isLoading}
+                onClick={() => downloadReport(selectedProjectId, "report")}
+                data-testid="button-export-inventory"
+              >
+                <Download className="h-4 w-4 mr-1" /> Download
+              </Button>
             </div>
-            <Button
-              variant="outline"
-              disabled={isLoading}
-              onClick={() => downloadReport(selectedProjectId, "audit-report")}
-              data-testid="button-export-audit"
-            >
-              <Download className="h-4 w-4 mr-1" /> Download
-            </Button>
+            <div className="flex items-center justify-between p-3 rounded-md border">
+              <div className="flex items-center gap-3">
+                <Download className="h-5 w-5 text-chart-4" />
+                <div>
+                  <p className="text-sm font-medium">Change log (CSV)</p>
+                  <p className="text-xs text-muted-foreground">Every edit made inside Headwaters. A newly imported inventory may have none yet.</p>
+                </div>
+              </div>
+              <Button
+                variant="outline"
+                disabled={isLoading}
+                onClick={() => downloadReport(selectedProjectId, "audit-report")}
+                data-testid="button-export-audit"
+              >
+                <Download className="h-4 w-4 mr-1" /> Download
+              </Button>
+            </div>
           </div>
         </CardContent>
       </Card>
