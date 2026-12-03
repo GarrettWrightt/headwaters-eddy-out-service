@@ -15,7 +15,7 @@ import { useEffect, useState } from "react";
 import { InventoryWorkspace, ProjectAccessNotice } from "@/components/inventory-workspace";
 import { projectSelectionState } from "@/lib/inventory-workflow";
 import { useToast } from "@/hooks/use-toast";
-import { formatEmissions, formatEmissionsShort } from "@/lib/utils";
+import { formatEmissionsSet, formatEmissionsShort } from "@/lib/utils";
 import {
   BarChart,
   Bar,
@@ -129,9 +129,8 @@ export default function Reports() {
 
   const isLoading = loadingProjects || loadingEntries;
 
-  const scope1Fmt = formatEmissions(scope1Total);
-  const scope2Fmt = formatEmissions(scope2Total);
-  const scope3Fmt = formatEmissions(scope3Total);
+  // Share one unit across the three scope cards so they stay comparable.
+  const [scope1Fmt, scope2Fmt, scope3Fmt] = formatEmissionsSet([scope1Total, scope2Total, scope3Total]);
   const selectionState = projectSelectionState(selectedProjectId, projects, projectsFailed ? "error" : loadingProjects ? "loading" : "success", true);
   if (projectsFailed || ["loading", "unavailable"].includes(selectionState)) return <div className="p-4 md:p-8"><ProjectAccessNotice state={projectsFailed ? "error" : selectionState as "loading" | "unavailable"} retry={() => void retryProjects()} /></div>;
   if (entriesFailed) return <div className="space-y-3 p-4 md:p-8"><p role="alert">Report data could not be loaded. No zero total is inferred.</p><Button onClick={() => void retryEntries()}>Retry report data</Button></div>;
@@ -287,7 +286,7 @@ export default function Reports() {
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={chartData} layout="vertical" margin={{ left: 20, right: 20 }}>
                   <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="hsl(var(--border))" />
-                  <XAxis type="number" fontSize={11} stroke="hsl(var(--muted-foreground))" tickFormatter={(v) => formatEmissionsShort(v)} />
+                  <XAxis type="number" fontSize={11} stroke="hsl(var(--muted-foreground))" tickFormatter={(v) => (v === 0 ? "0" : formatEmissionsShort(v))} />
                   <YAxis type="category" dataKey="category" width={160} fontSize={10} stroke="hsl(var(--muted-foreground))" />
                   <Tooltip
                     formatter={(value: number) => [formatEmissionsShort(value), "Emissions"]}
@@ -362,7 +361,7 @@ export default function Reports() {
                     <BarChart data={yoyChartData} margin={{ left: 10, right: 10 }}>
                       <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
                       <XAxis dataKey="name" fontSize={10} stroke="hsl(var(--muted-foreground))" />
-                      <YAxis fontSize={11} tickFormatter={(v) => formatEmissionsShort(v)} stroke="hsl(var(--muted-foreground))" />
+                      <YAxis fontSize={11} tickFormatter={(v) => (v === 0 ? "0" : formatEmissionsShort(v))} stroke="hsl(var(--muted-foreground))" />
                       <Tooltip
                         formatter={(value: number) => [formatEmissionsShort(value), ""]}
                         contentStyle={{
