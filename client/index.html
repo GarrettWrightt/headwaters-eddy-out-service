@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;0,9..144,700;1,9..144,500&family=Hanken+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+    <noscript><link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;0,9..144,700;1,9..144,500&family=Hanken+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"></noscript>
+  </head>
+  <body>
+    <div id="root">
+      <section id="startup-fallback" style="max-width:36rem;margin:12vh auto;padding:24px;font:16px/1.6 'Hanken Grotesk',system-ui,sans-serif;color:#1c3a30">
+        <h1 style="font-size:24px">Starting Headwaters</h1>
+        <p id="startup-message">Connecting to your workspace…</p>
+        <p><a href="/" target="_blank" rel="noopener noreferrer">Open app in a new tab</a></p>
+        <p><a href="/?reload=1" id="startup-reload">Reload the app</a></p>
+        <noscript>JavaScript is disabled in this browser. Enable it to load the workspace.</noscript>
+      </section>
+    </div>
+    <script>
+      (() => {
+        const explain = (message) => {
+          const fallback = document.getElementById("startup-fallback");
+          if (!fallback) return;
+          fallback.querySelector("h1").textContent = "Headwaters could not finish loading";
+          document.getElementById("startup-message").textContent = message;
+        };
+        window.addEventListener("error", (event) => {
+          if (event.target instanceof HTMLScriptElement) {
+            explain("An application script could not load. Your browser or network may be blocking it. Try the new-tab link or reload below.");
+          } else if (event.message) {
+            explain("The application could not start: " + event.message);
+          }
+        }, true);
+        window.setTimeout(() => explain("The page arrived, but the application has not started. Try opening it in a new tab. If this message remains, report that the startup screen is visible."), 15000);
+        document.getElementById("startup-reload").addEventListener("click", (event) => {
+          event.preventDefault();
+          const url = new URL(window.location.href);
+          url.searchParams.set("reload", String(Date.now()));
+          window.location.assign(url.href);
+        });
+      })();
+    </script>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

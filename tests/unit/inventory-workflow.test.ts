@@ -1,0 +1,141 @@
+import { describe, it, expect } from "vitest";
+import type { Project, EmissionEntry } from "@shared/schema";
+import { verifyEntry, type ProjectVerificationReport } from "@shared/verification";
+import { calculateWithCustomFactor } from "../../server/calculations";
+import { buildInventoryWorkflow, workflowLinks, findingHref, projectSelectionState } from "../../client/src/lib/inventory-workflow";
+
+const project = { id: "p1", name: "Inventory", country: "US", reportingPeriodStart: "2026-01-01", reportingPeriodEnd: "2026-12-31" } as Project;
+function entry(patch: Partial<EmissionEntry> = {}) {
+  const calc = calculateWithCustomFactor(10, "kWh", 2, "Supplier factor");
+  return { id: "e1", projectId: "p1", scope: 1, scopeCategory: "stationary_combustion", description: "Heating fuel",
+    activityData: 10, activityUnit: "kWh", customEmissionFactor: 2, customFactorSource: "Supplier factor",
+    totalCo2e: calc.co2e_kg, factorSnapshot: calc.factorSnapshot, calculationMethod: calc.calcMethod,
+    dataQuality: "measured", verificationStatus: "unverified", ...patch } as EmissionEntry;
+}
+function report(entries: EmissionEntry[], evidenceCount = 1): ProjectVerificationReport {
+  return { entries: entries.map(e => verifyEntry(e, { evidenceCount })), summary: {} } as ProjectVerificationReport;
+}
+function build(entries: EmissionEntry[] = [entry()], options: Partial<Parameters<typeof buildInventoryWorkflow>[0]> = {}) {
+  return buildInventoryWorkflow({ project, entries, report: report(entries.filter(e => e.projectId === project.id)),
+    entriesState: "success", checksState: "success", factorState: "success", factors: [], ...options });
+}
+describe("inventory workflow uses saved evidence, not page visits", () => {
+  it("shows four stages with project-specific destinations", () => {
+    const model = build();
+    expect(model.stages.map(s => s.key)).toEqual(["collect", "review", "plan", "report"]);
+    expect(model.stages[1].href).toBe("/data-validation?project=p1");
+    expect(model.stages[2].href).toBe("/reduction-targets?project=p1");
+    expect(model.stages[3].href).toBe("/reports?project=p1");
+    expect(model.stages.every(s => !/\bcomplete\b/i.test(s.status))).toBe(true);
+  });
+  it("does not call an empty inventory zero emissions or a failed calculation", () => {
+    const model = build([]);
+    expect(model.totalKg).toBeNull();
+    expect(model.stages[0].status).toBe("No entries yet");
+    expect(model.stages[3].status).toBe("Preparation needed");
+    expect(model.errors).toBe(0);
+  });
+  it("retains actual zero totals rather than treating them as missing", () => {
+    const model = build([entry({ activityData: 0, totalCo2e: 0 })]);
+    expect(model.totalKg).toBe(0);
+    expect(model.reviews).toBeGreaterThan(0);
+    expect(model.errors).toBe(0);
+  });
+  it.each([null, NaN, Infinity])("does not convert a missing or invalid total %s to zero", totalCo2e => {
+    const model = build([entry({ totalCo2e })]);
+    expect(model.totalKg).toBeNull();
+    expect(model.errors).toBeGreaterThan(0);
+  });
+  it("preserves negative adjustments in the recorded total", () => {
+    expect(build([entry({ totalCo2e: -10 })]).totalKg).toBe(-10);
+  });
+  it.each(["loading", "error"] as const)("does not reuse cached totals or certify checks while entries are %s", entriesState => {
+    const model = build([entry()], { entriesState });
+    expect(model.totalKg).toBeNull();
+    expect(model.entriesKnown).toBe(false);
+    expect(model.checksAvailable).toBe(false);
+    expect(model.actions).toEqual([]);
+  });
+  it.each(["loading", "error"] as const)("does not give an all-clear while checks are %s", checksState => {
+    const model = build([entry()], { checksState });
+    expect(model.checksAvailable).toBe(false);
+    expect(model.missingEvidence).toBeNull();
+    expect(model.stages[3].status).toBe("Preparation needed");
+  });
+  it.each(["loading", "error"] as const)("does not mistake %s factor requests for missing factors", factorState => {
+    const model = build([entry({ emissionFactorId: "unresolved", factorSnapshot: null, calculationMethod: null })], { factorState });
+    expect(model.checksAvailable).toBe(false);
+    expect(model.actions.some(f => f.id === "factor-e1")).toBe(false);
+  });
+  it("rejects a stale verification report after the entry list changes", () => {
+    const model = build([entry(), entry({ id: "e2" })], { report: report([entry()]) });
+    expect(model.checksAvailable).toBe(false);
+    expect(model.missingEvidence).toBeNull();
+  });
+  it("never includes records or findings from another project", () => {
+    const model = build([entry(), entry({ id: "foreign", projectId: "p2", totalCo2e: 999 })]);
+    expect(model.records.map(e => e.id)).toEqual(["e1"]);
+    expect(model.totalKg).toBe(20);
+    expect(model.actions.every(f => f.projectId === "p1" && !f.entryIds.includes("foreign"))).toBe(true);
+  });
+  it("orders errors before review, evidence and coverage", () => {
+    const records = [entry({ totalCo2e: 999 }), entry({ id: "e2", description: "Zero", activityData: 0, totalCo2e: 0 })];
+    const model = build(records, { report: report(records, 0) });
+    expect(model.actions[0].group).toBe("error");
+    const review = model.actions.findIndex(f => f.group === "review");
+    const evidence = model.actions.findIndex(f => f.id.startsWith("evidence-"));
+    const coverage = model.actions.findIndex(f => f.group === "coverage");
+    expect(review).toBeGreaterThan(0);
+    expect(evidence).toBeGreaterThan(review);
+    expect(coverage).toBeGreaterThan(evidence);
+  });
+  it("uses authoritative attached-document evidence instead of only a text reference", () => {
+    const model = build([entry({ evidenceReference: null })]);
+    expect(model.missingEvidence).toBe(0);
+    expect(model.actions.some(f => f.id.startsWith("evidence-"))).toBe(false);
+  });
+  it("does not treat estimates as hard failures", () => {
+    const model = build([entry({ dataQuality: "estimated" })]);
+    expect(model.errors).toBe(0);
+    expect(model.estimates).toBe(1);
+    expect(model.actions.some(f => /^estimates-/.test(f.id))).toBe(false);
+  });
+  it("documents exclusions without dropping recorded emissions", () => {
+    const inventoryBoundary = { "scope:1": { status: "excluded" as const, reason: "Reviewed boundary", updatedAt: "2026-01-01", updatedBy: "u1" } };
+    const model = build([entry()], { project: { ...project, inventoryBoundary } });
+    expect(model.totalKg).toBe(20);
+    expect(model.boundaryLines.join(" ")).toContain("Reviewed boundary");
+    expect(model.actions.find(f => f.id.startsWith("boundary-"))?.group).toBe("review");
+  });
+  it("uses the project's own country for existing feasibility guidance", () => {
+    const model = build([entry()], { fallbackCountry: "Australia" });
+    expect(model.assessment?.grid.label).toBe("United States");
+    expect(model.assessment?.recommendations.length).toBeGreaterThan(0);
+  });
+  it("never alters saved entries or original factors when inspected", () => {
+    const record = entry();
+    const before = JSON.stringify(record);
+    build([record]);
+    expect(JSON.stringify(record)).toBe(before);
+    expect(record.factorSnapshot?.source).toBe("Supplier factor");
+  });
+});
+describe("project context navigation", () => {
+  it("encodes project IDs in every workflow destination", () => {
+    expect(Object.values(workflowLinks("project/with space")).every(href => href.includes("project%2Fwith%20space"))).toBe(true);
+  });
+  it("opens exact saved entries, and anchors project-level findings", () => {
+    const finding = { id: "f", projectId: "p1", group: "review" as const, title: "", reason: "", action: "", entryIds: ["entry/1"] };
+    expect(findingHref(finding)).toBe("/projects/p1?entry=entry%2F1");
+    expect(findingHref({ ...finding, entryIds: [] })).toBe("/data-validation?project=p1#finding-f");
+  });
+  it("keeps failed or unavailable requested projects distinct from an unselected portfolio", () => {
+    expect(projectSelectionState("bad", [], "success")).toBe("unavailable");
+    expect(projectSelectionState("p1", [project], "error")).toBe("error");
+    expect(projectSelectionState("p1", [project], "loading")).toBe("loading");
+    expect(projectSelectionState("p1", [project], "success")).toBe("ready");
+    expect(projectSelectionState(null, [], "success")).toBe("none");
+    expect(projectSelectionState("all", [], "success")).toBe("unavailable");
+    expect(projectSelectionState("all", [], "success", true)).toBe("none");
+  });
+});
