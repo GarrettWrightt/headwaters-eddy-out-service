@@ -890,30 +890,61 @@ export default function ProjectDetail() {
                 <FileBarChart className="h-4 w-4 mr-1" /> Reports <ChevronDown className="h-3.5 w-3.5 ml-1" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => setTemplatesOpen(true)} data-testid="menu-templates">
-                <LayoutTemplate className="h-4 w-4 mr-2" /> Templates
+            <DropdownMenuContent align="end" className="w-72">
+              <DropdownMenuLabel>Reports to submit</DropdownMenuLabel>
+              <DropdownMenuItem onClick={downloadDocx} className="gap-2 items-start" data-testid="button-download-docx">
+                <Download className="h-4 w-4 mt-0.5 shrink-0" />
+                <div className="flex flex-col">
+                  <span className="text-sm font-medium">Download report (.docx)</span>
+                  <span className="text-xs text-muted-foreground">The formal GHG report you send to a client or regulator</span>
+                </div>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild className="gap-2 items-start">
+                <Link href={`/projects/${id}/ghg-report`} data-testid="link-view-ghg-report">
+                  <FileBarChart className="h-4 w-4 mt-0.5 shrink-0" />
+                  <div className="flex flex-col">
+                    <span className="text-sm font-medium">Preview GHG report</span>
+                    <span className="text-xs text-muted-foreground">Read the full report on screen first</span>
+                  </div>
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild className="gap-2 items-start">
+                <Link href={`/projects/${id}/disclosures`} data-testid="link-view-disclosures">
+                  <FileText className="h-4 w-4 mt-0.5 shrink-0" />
+                  <div className="flex flex-col">
+                    <span className="text-sm font-medium">Framework disclosures</span>
+                    <span className="text-xs text-muted-foreground">CDP, CSRD and VSME ready PDFs</span>
+                  </div>
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild className="gap-2 items-start">
+                <Link href={`/projects/${id}/audit-document`} data-testid="link-view-audit-document">
+                  <FileText className="h-4 w-4 mt-0.5 shrink-0" />
+                  <div className="flex flex-col">
+                    <span className="text-sm font-medium">Audit trail document</span>
+                    <span className="text-xs text-muted-foreground">Chain of custody for your auditor</span>
+                  </div>
+                </Link>
+              </DropdownMenuItem>
+
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel>Data &amp; sharing</DropdownMenuLabel>
+              <DropdownMenuItem onClick={downloadReport} className="gap-2 items-start" data-testid="button-download-report">
+                <Download className="h-4 w-4 mt-0.5 shrink-0" />
+                <div className="flex flex-col">
+                  <span className="text-sm font-medium">Data export (.csv)</span>
+                  <span className="text-xs text-muted-foreground">Every entry with its full calculation</span>
+                </div>
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => setShareOpen(true)} data-testid="menu-share-client">
                 <Link2 className="h-4 w-4 mr-2" /> Share with client
               </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setTemplatesOpen(true)} data-testid="menu-templates">
+                <LayoutTemplate className="h-4 w-4 mr-2" /> Templates
+              </DropdownMenuItem>
+
               <DropdownMenuSeparator />
-              <DropdownMenuLabel>View</DropdownMenuLabel>
-              <DropdownMenuItem asChild>
-                <Link href={`/projects/${id}/ghg-report`} data-testid="link-view-ghg-report">
-                  <FileBarChart className="h-4 w-4 mr-2" /> GHG Report
-                </Link>
-              </DropdownMenuItem>
-              <DropdownMenuItem asChild>
-                <Link href={`/projects/${id}/disclosures`} data-testid="link-view-disclosures">
-                  <FileText className="h-4 w-4 mr-2" /> Disclosure center
-                </Link>
-              </DropdownMenuItem>
-              <DropdownMenuItem asChild>
-                <Link href={`/projects/${id}/suppliers`} data-testid="link-view-suppliers">
-                  <Truck className="h-4 w-4 mr-2" /> Supplier data
-                </Link>
-              </DropdownMenuItem>
+              <DropdownMenuLabel>Prepare &amp; review tools</DropdownMenuLabel>
               <DropdownMenuItem asChild>
                 <Link href={`/projects/${id}/compare`} data-testid="link-view-compare">
                   <GitCompareArrows className="h-4 w-4 mr-2" /> Year-over-year
@@ -940,17 +971,9 @@ export default function ProjectDetail() {
                 </Link>
               </DropdownMenuItem>
               <DropdownMenuItem asChild>
-                <Link href={`/projects/${id}/audit-document`} data-testid="link-view-audit-document">
-                  <FileText className="h-4 w-4 mr-2" /> Audit Trail
+                <Link href={`/projects/${id}/suppliers`} data-testid="link-view-suppliers">
+                  <Truck className="h-4 w-4 mr-2" /> Supplier data
                 </Link>
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuLabel>Download</DropdownMenuLabel>
-              <DropdownMenuItem onClick={downloadDocx} data-testid="button-download-docx">
-                <Download className="h-4 w-4 mr-2" /> Report (.docx)
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={downloadReport} data-testid="button-download-report">
-                <Download className="h-4 w-4 mr-2" /> Data export (.csv)
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>

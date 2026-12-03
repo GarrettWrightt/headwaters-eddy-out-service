@@ -108,17 +108,25 @@ export default function AuditDocument() {
     return gaps;
   }, [entries]);
 
-  const downloadCsv = async () => {
+  const downloadChangeLog = async () => {
+    if (!logs || logs.length === 0) {
+      toast({
+        title: "No change log to export yet",
+        description: "The change log records edits made inside Headwaters. This inventory has none recorded yet. The full entry-by-entry record is in Section 2 below, and Print saves the whole document as a PDF.",
+      });
+      return;
+    }
     try {
       const res = await fetch(`/api/projects/${id}/audit-report`);
+      if (!res.ok) throw new Error("failed");
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `${project?.name || "audit"}_audit_trail.csv`;
+      a.download = `${project?.name || "audit"}_change_log.csv`;
       a.click();
       URL.revokeObjectURL(url);
-      toast({ title: "Audit trail CSV downloaded" });
+      toast({ title: "Change log CSV downloaded" });
     } catch {
       toast({ title: "Download failed", variant: "destructive" });
     }
@@ -165,8 +173,8 @@ export default function AuditDocument() {
           <Button variant="outline" onClick={() => window.print()} data-testid="button-print-audit">
             <Printer className="h-4 w-4 mr-1" /> Print
           </Button>
-          <Button variant="outline" onClick={downloadCsv} data-testid="button-export-audit-csv">
-            <Download className="h-4 w-4 mr-1" /> Export CSV
+          <Button variant="outline" onClick={downloadChangeLog} data-testid="button-export-audit-csv">
+            <Download className="h-4 w-4 mr-1" /> Export change log (CSV)
           </Button>
         </div>
       </div>
@@ -306,7 +314,7 @@ export default function AuditDocument() {
             <div className="rounded-md border p-4" data-testid="block-audit-double-check">
               <div className="flex items-center gap-2 mb-2">
                 <ShieldCheck className="h-4 w-4 text-primary" />
-                <p className="text-sm font-semibold">Automated Data Double-Check</p>
+                <p className="text-sm font-semibold">Automated Data Check</p>
                 <span className="ml-auto text-sm font-mono font-bold">
                   {Math.round((verification.summary.verified / verification.summary.total) * 100)}% of entries passed
                 </span>
@@ -446,7 +454,11 @@ export default function AuditDocument() {
           </div>
 
           {(!logs || logs.length === 0) ? (
-            <p className="text-sm text-muted-foreground py-6 text-center">No change history recorded for this project.</p>
+            <p className="text-sm text-muted-foreground py-6 text-center max-w-2xl mx-auto">
+              No change history recorded yet. The change log captures edits made inside Headwaters, so an inventory
+              that was imported or set up in one pass may have nothing here. The full entry-by-entry record, with the
+              source and calculation behind every number, is in Section 2 above.
+            </p>
           ) : (
             <div className="overflow-x-auto">
               <Table>

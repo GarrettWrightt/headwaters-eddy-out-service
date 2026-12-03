@@ -74,10 +74,24 @@ export default function Reports() {
       const res = await fetch(url);
       if (!res.ok) throw new Error("Report download failed");
       const blob = await res.blob();
+      // The change log only has rows once edits are made inside Headwaters. A
+      // freshly imported or seeded inventory produces a header-only file, which
+      // reads as broken, so explain it instead of a silent "success".
+      if (type === "audit-report") {
+        const text = await blob.text();
+        const rows = text.trim().split("\n").filter(Boolean);
+        if (rows.length <= 1) {
+          toast({
+            title: "No change log entries yet",
+            description: "The change log records edits made inside Headwaters. There are none to export yet. Open a project's Audit trail document for the full entry-by-entry record.",
+          });
+          return;
+        }
+      }
       const blobUrl = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = blobUrl;
-      a.download = `${type}_${new Date().toISOString().slice(0, 10)}.csv`;
+      a.download = `${type === "report" ? "data-export" : "change-log"}_${new Date().toISOString().slice(0, 10)}.csv`;
       a.click();
       URL.revokeObjectURL(blobUrl);
       toast({ title: "Downloaded successfully" });
@@ -100,9 +114,9 @@ export default function Reports() {
     <div className="p-4 md:p-8 space-y-6 max-w-7xl mx-auto">
       <div className="flex items-center justify-between flex-wrap gap-4">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight" data-testid="text-reports-title">Reports</h1>
+          <h1 className="font-serif text-3xl font-medium tracking-tight" data-testid="text-reports-title">Reports</h1>
           <p className="text-sm text-muted-foreground mt-1">
-            GHG inventory reports with full calculation transparency
+            Totals and data exports across your projects. The formal GHG report (.docx) and framework PDFs live on each project's page.
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
@@ -385,8 +399,8 @@ export default function Reports() {
             <div className="flex items-center gap-3">
               <FileText className="h-5 w-5 text-primary" />
               <div>
-                <p className="text-sm font-medium">GHG Inventory Report (CSV)</p>
-                <p className="text-xs text-muted-foreground">Full emissions data with calculation details</p>
+                <p className="text-sm font-medium">Data export (CSV)</p>
+                <p className="text-xs text-muted-foreground">Every entry with its full calculation trace. For the formal report, open a project and use Download report (.docx).</p>
               </div>
             </div>
             <Button
@@ -402,8 +416,8 @@ export default function Reports() {
             <div className="flex items-center gap-3">
               <FileText className="h-5 w-5 text-chart-4" />
               <div>
-                <p className="text-sm font-medium">Audit Trail Report (CSV)</p>
-                <p className="text-xs text-muted-foreground">Complete change log for compliance review</p>
+                <p className="text-sm font-medium">Change log (CSV)</p>
+                <p className="text-xs text-muted-foreground">Every edit made inside Headwaters. A newly imported inventory may have none yet.</p>
               </div>
             </div>
             <Button
