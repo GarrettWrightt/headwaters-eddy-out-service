@@ -24,7 +24,6 @@ import { useAuth } from "@/hooks/use-auth";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { openAssistant } from "@/components/assistant-widget";
 import { SCOPE_STEPS, FACTOR_SOURCE, COUNTRY_LIST } from "@/lib/guided-questions";
-import { VerificationGate } from "@/components/verification-gate";
 import {
   Compass,
   CheckCircle2,
@@ -164,10 +163,6 @@ export default function Guided() {
   // Matched factors: keyed by question scopeCategory
   const [matchedFactors, setMatchedFactors] = useState<Record<string, BestMatchResult>>({});
   const [loadingFactors, setLoadingFactors] = useState(false);
-
-  // Verification gate — shown before the final scope-3 save
-  const [showGate, setShowGate] = useState(false);
-  const [gateEntryCount, setGateEntryCount] = useState(0);
 
   const isBusiness = user?.userType === "business";
   const activeCountry = country || projects?.find(p => p.id === projectId)?.country || "";
@@ -376,7 +371,6 @@ export default function Guided() {
           setStep(4);
         }
       } else {
-        setShowGate(false);
         setStep(4);
       }
     } catch (err: any) {
@@ -386,27 +380,7 @@ export default function Guided() {
     }
   };
 
-  // For scope 3: count non-zero answers and show gate before saving
-  const handleScope3Finish = () => {
-    if (!currentScope) return;
-    const visibleQuestions = getVisibleQuestions(currentScope);
-    const count = visibleQuestions.filter((q) => {
-      const v = answers[q.key];
-      return v !== undefined && v !== "" && Number(v) > 0;
-    }).length;
-    if (count === 0) {
-      setStep(4);
-      return;
-    }
-    setGateEntryCount(count);
-    setShowGate(true);
-  };
-
   const goBack = () => {
-    if (showGate) {
-      setShowGate(false);
-      return;
-    }
     setStep((s) => {
       if (s <= 1) return 0;
       // Skip back over any scopes that have no visible questions
@@ -552,8 +526,8 @@ export default function Guided() {
         </Card>
       )}
 
-      {/* Steps 1–3: Scopes — replaced by gate on scope 3 when showGate */}
-      {currentScope && !showGate && (
+      {/* Steps 1–3: Scopes */}
+      {currentScope && (
         <div className="space-y-4" data-testid={`step-scope-${currentScope.scope}`}>
           {/* Planner prefill banner — shown when questions are pre-filtered from Data Collection Planner */}
           {plannerBanner && (
@@ -729,7 +703,7 @@ export default function Guided() {
                     <HelpCircle className="h-4 w-4 mr-1" /> Need help?
                   </Button>
                   <Button
-                    onClick={currentScope.scope < 3 ? saveScopeAndContinue : handleScope3Finish}
+                    onClick={saveScopeAndContinue}
                     disabled={savingScope}
                     data-testid="button-scope-continue"
                   >
@@ -739,11 +713,11 @@ export default function Guided() {
                       </>
                     ) : currentScope.scope < 3 ? (
                       <>
-                        Save & next <ArrowRight className="h-4 w-4 ml-1" />
+                        Save &amp; next <ArrowRight className="h-4 w-4 ml-1" />
                       </>
                     ) : (
                       <>
-                        Review & finish <ArrowRight className="h-4 w-4 ml-1" />
+                        Save &amp; finish <CheckCircle2 className="h-4 w-4 ml-1" />
                       </>
                     )}
                   </Button>
@@ -752,16 +726,6 @@ export default function Guided() {
             </CardContent>
           </Card>
         </div>
-      )}
-
-      {/* Verification gate — shown after scope 3 is answered, before saving */}
-      {currentScope && showGate && (
-        <VerificationGate
-          entryCount={gateEntryCount}
-          isPending={savingScope}
-          onBack={() => setShowGate(false)}
-          onVerified={saveScopeAndContinue}
-        />
       )}
 
       {/* Step 4: Done */}
@@ -799,7 +763,6 @@ export default function Guided() {
                   setNewName("");
                   setCountry("");
                   setSubLocation({});
-                  setShowGate(false);
                   setMatchedFactors({});
                   setHintOpen({});
                 }}

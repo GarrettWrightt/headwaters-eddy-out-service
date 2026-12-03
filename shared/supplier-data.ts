@@ -25,6 +25,9 @@ export const supplierResponseSchema = z.object({
   verifier: z.string().trim().max(200).optional().default(""),
   hasReductionTarget: z.coerce.boolean().default(false),
   notes: z.string().trim().max(2000).optional().default(""),
+  // Consent to share these company-level figures with other Headwaters customers who buy from this supplier.
+  shareWithNetwork: z.coerce.boolean().default(false),
+  companyDomain: z.string().trim().max(200).optional().default(""),
 }).refine((r) => r.allocatedTco2e != null || (r.scope1Tco2e != null && (r.scope2MarketTco2e != null || r.scope2LocationTco2e != null) && r.revenue != null), {
   message: "Give either the emissions allocated to this customer, or Scope 1, Scope 2 and revenue.",
 });
@@ -94,6 +97,15 @@ export type SupplierRequestStatus = (typeof supplierRequestStatuses)[number];
  * Normalize a supplier name so the same company matches across projects:
  * lowercase, drop punctuation and common legal suffixes (inc, ltd, llc...).
  */
+/** Normalize a company domain for matching: lowercase, strip scheme, www and path. */
+export function normalizeDomain(input: string): string {
+  const t = (input || "").toLowerCase().trim().replace(/^https?:\/\//, "").replace(/^www\./, "");
+  const host = t.split(/[\/?#]/)[0];
+  // Accept a bare domain or derive one from an email address.
+  const fromEmail = host.includes("@") ? host.split("@")[1] : host;
+  return /^[a-z0-9.-]+\.[a-z]{2,}$/.test(fromEmail) ? fromEmail : "";
+}
+
 export function normalizeSupplierName(name: string): string {
   return (name || "")
     .toLowerCase()

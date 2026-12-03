@@ -24,6 +24,7 @@ import {
   HelpCircle,
   UserCircle,
   ClipboardList,
+  BookOpen,
 } from "lucide-react";
 import { useLocation, Link } from "wouter";
 import { useQuery } from "@tanstack/react-query";
@@ -53,11 +54,19 @@ const dataItems = [
   { title: "Reduction Targets", url: "/reduction-targets", icon: Target },
 ];
 
+// Consultants (power users) keep the full learning + tooling list.
 const learnItems = [
+  { title: "Guides", url: "/guides", icon: BookOpen },
   { title: "Data Collection Planner", url: "/data-planner", icon: ClipboardList },
   { title: "Guided Setup", url: "/guided", icon: Compass },
   { title: "Training Center", url: "/training", icon: GraduationCap },
   { title: "Raw Data Appendix", url: "/appendix", icon: FileArchive },
+  { title: "Help & FAQ", url: "/help", icon: HelpCircle },
+];
+
+// Business users get a short help list; everything else reaches them through Guides.
+const businessHelpItems = [
+  { title: "Training Center", url: "/training", icon: GraduationCap },
   { title: "Help & FAQ", url: "/help", icon: HelpCircle },
 ];
 
@@ -82,6 +91,11 @@ export function AppSidebar() {
   const isActive = (url: string) =>
     location === url || (url !== "/" && location.startsWith(url));
 
+  // Business users get a slim help list (Guides lives in the workspace group and
+  // launches the power tools); consultants keep the full learning + tooling menu.
+  const helpItems = isBusiness ? businessHelpItems : learnItems;
+  const helpLabel = isBusiness ? "Help" : "Help & Learning";
+
   const handleNavClick = () => {
     if (isMobile) setOpenMobile(false);
   };
@@ -92,15 +106,15 @@ export function AppSidebar() {
   const mainItems = isBusiness
     ? [
         { title: "Dashboard", url: "/", icon: LayoutDashboard },
-        { title: "Inbox", url: "/inbox", icon: Inbox },
-        { title: "Compliance", url: "/compliance", icon: CalendarClock },
-        { title: "Why Headwaters", url: "/why", icon: Sparkles },
+        { title: "Guides", url: "/guides", icon: BookOpen },
+        { title: "Projects", url: "/projects", icon: FolderKanban },
         {
           title: "My Company",
           url: user?.companyClientId ? `/clients/${user.companyClientId}` : "/clients",
           icon: Building2,
         },
-        { title: "Projects", url: "/projects", icon: FolderKanban },
+        { title: "Inbox", url: "/inbox", icon: Inbox },
+        { title: "Compliance", url: "/compliance", icon: CalendarClock },
       ]
     : [
         { title: "Dashboard", url: "/", icon: LayoutDashboard },
@@ -164,41 +178,43 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
 
-        <SidebarGroup>
-          <SidebarGroupLabel className="text-[10px] uppercase tracking-widest font-semibold text-muted-foreground/70 px-3 mb-1">
-            Data & Reports
-          </SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              {dataItems.map((item) => (
-                <SidebarMenuItem key={item.title}>
-                  <SidebarMenuButton
-                    asChild
-                    data-active={isActive(item.url)}
-                    className="data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium rounded-lg h-11 transition-colors"
-                  >
-                    <Link
-                      href={item.url}
-                      onClick={handleNavClick}
-                      data-testid={`link-nav-${item.title.toLowerCase().replace(/\s/g, "-")}`}
+        {!isBusiness && (
+          <SidebarGroup>
+            <SidebarGroupLabel className="text-[10px] uppercase tracking-widest font-semibold text-muted-foreground/70 px-3 mb-1">
+              Data & Reports
+            </SidebarGroupLabel>
+            <SidebarGroupContent>
+              <SidebarMenu>
+                {dataItems.map((item) => (
+                  <SidebarMenuItem key={item.title}>
+                    <SidebarMenuButton
+                      asChild
+                      data-active={isActive(item.url)}
+                      className="data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium rounded-lg h-11 transition-colors"
                     >
-                      <item.icon className="h-4 w-4 shrink-0" />
-                      <span className="text-[13px]">{item.title}</span>
-                    </Link>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              ))}
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
+                      <Link
+                        href={item.url}
+                        onClick={handleNavClick}
+                        data-testid={`link-nav-${item.title.toLowerCase().replace(/\s/g, "-")}`}
+                      >
+                        <item.icon className="h-4 w-4 shrink-0" />
+                        <span className="text-[13px]">{item.title}</span>
+                      </Link>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                ))}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        )}
 
         <SidebarGroup>
           <SidebarGroupLabel className="text-[10px] uppercase tracking-widest font-semibold text-muted-foreground/70 px-3 mb-1">
-            Help & Learning
+            {helpLabel}
           </SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
-              {learnItems.map((item) => (
+              {helpItems.map((item) => (
                 <SidebarMenuItem key={item.title}>
                   <SidebarMenuButton
                     asChild

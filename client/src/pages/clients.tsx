@@ -3,6 +3,7 @@ import { useQuery, useMutation } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Medallion } from "@/components/ui/medallion";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -225,7 +226,7 @@ export default function Clients() {
       ) : !filtered?.length ? (
         <Card>
           <CardContent className="flex flex-col items-center justify-center py-16">
-            <Users className="h-12 w-12 text-muted-foreground mb-4" />
+            <Medallion icon={Users} tone="forest" size="lg" className="mb-4 scale-125" />
             <h3 className="text-lg font-medium mb-1">
               {search ? "No clients found" : "No clients yet"}
             </h3>

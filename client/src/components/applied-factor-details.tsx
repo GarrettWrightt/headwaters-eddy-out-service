@@ -30,7 +30,7 @@ export function AppliedFactorDetails({ entry, factor, factorState = "success" }:
         {number(entry.activityData)} {entry.activityUnit} → {number(applied.activityQuantity)} {applied.activityUnit} × {number(applied.value)} kgCO2e/{applied.activityUnit}{applied.split < 1 ? ` × ${number(applied.split * 100)}% allocation` : ""} = {number(applied.expectedKg!)} kgCO2e{applied.basis === "linked-library" ? " (comparison using the current linked record, not proof of the original calculation)" : " (recalculated from saved basis)"}
       </p>}
     {applied.kind === "direct" && applied.expectedKg != null && <p className="text-xs text-muted-foreground">Supplied total converted to kgCO2e{applied.split < 1 ? ` and allocated at ${number(applied.split * 100)}%` : ""}: {number(applied.expectedKg)} kgCO2e. No new factor was applied.</p>}
-    <p className="text-xs text-muted-foreground">Data quality: {entry.dataQuality || "not recorded"} · Manual sign-off: {(entry.verificationStatus || "unverified").replace(/_/g, " ")}. An estimate or pending manual sign-off is not automatically a calculation error.</p>
+    <p className="text-xs text-muted-foreground">Data quality: {entry.dataQuality || "not recorded"}. An estimate is not automatically a calculation error.</p>
     {entry.calculationMethod && <details className="text-xs"><summary className="cursor-pointer font-medium">Original saved calculation record</summary><p className="mt-2 whitespace-pre-wrap [overflow-wrap:anywhere] text-muted-foreground">{entry.calculationMethod}</p></details>}
   </section>;
 }

@@ -3,6 +3,7 @@ import { useQuery, useQueries } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Medallion, toneForIndex } from "@/components/ui/medallion";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Progress } from "@/components/ui/progress";
@@ -12,9 +13,10 @@ import {
   TrendingUp,
   ArrowRight,
   ShieldCheck,
-  CheckCircle2,
   Clock,
   Activity,
+  Lock,
+  Send,
   Leaf,
   BarChart3,
   Building2,
@@ -38,7 +40,38 @@ import { Target } from "lucide-react";
 import { formatEmissions, formatEmissionsShort } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
 import { OnboardingChecklist, useOnboardingDismissed } from "@/components/onboarding-checklist";
+import { featuredGuides } from "@/lib/walkthroughs";
 import { FACTOR_LIBRARY_LABEL, FACTOR_COUNT_LABEL, FACTOR_SOURCES, FACTOR_SOURCES_SHORT } from "@shared/factor-library-info";
+
+// A compact "what would you like to do?" strip of the top guides, shown on the
+// business dashboard so the next useful action is always one click away.
+function GuideShortcuts({ userType }: { userType: string | undefined }) {
+  const guides = featuredGuides(userType);
+  if (guides.length === 0) return null;
+  return (
+    <section className="space-y-3" data-testid="section-guide-shortcuts">
+      <div className="flex items-center justify-between">
+        <h2 className="text-base font-semibold tracking-tight">What would you like to do?</h2>
+        <Link href="/guides" className="inline-flex items-center gap-1 text-sm text-primary hover:underline" data-testid="link-see-all-guides">
+          See all guides <ArrowRight className="h-3.5 w-3.5" />
+        </Link>
+      </div>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        {guides.map((g, i) => (
+          <Link key={g.id} href={`/guides/${g.id}`}>
+            <Card className="hover-elevate cursor-pointer h-full" data-testid={`card-shortcut-${g.id}`}>
+              <CardContent className="p-4 flex flex-col gap-2 h-full">
+                <Medallion icon={g.icon} tone={toneForIndex(i)} />
+                <p className="text-sm font-semibold leading-snug">{g.title}</p>
+                <p className="text-xs text-muted-foreground mt-auto">{g.time}</p>
+              </CardContent>
+            </Card>
+          </Link>
+        ))}
+      </div>
+    </section>
+  );
+}
 
 // ─── Consultant Portfolio Dashboard ──────────────────────────────────────────
 
@@ -97,11 +130,11 @@ function ConsultantDashboard({
   const projectStats = useMemo(() => {
     const map = new Map<string, {
       total: number; s1: number; s2: number; s3: number;
-      count: number; verified: number; scopes: Set<number>;
+      count: number; scopes: Set<number>;
     }>();
     for (const e of entries || []) {
       const cur = map.get(e.projectId) ?? {
-        total: 0, s1: 0, s2: 0, s3: 0, count: 0, verified: 0, scopes: new Set<number>(),
+        total: 0, s1: 0, s2: 0, s3: 0, count: 0, scopes: new Set<number>(),
       };
       cur.total += e.totalCo2e || 0;
       if (e.scope === 1) cur.s1 += e.totalCo2e || 0;
@@ -109,7 +142,6 @@ function ConsultantDashboard({
       if (e.scope === 3) cur.s3 += e.totalCo2e || 0;
       cur.count++;
       cur.scopes.add(e.scope);
-      if (e.verificationStatus === "third_party_verified" || e.verificationStatus === "assured") cur.verified++;
       map.set(e.projectId, cur);
     }
     return map;
@@ -215,9 +247,7 @@ function ConsultantDashboard({
           <CardContent className="p-5">
             <div className="flex items-center justify-between mb-3">
               <span className="text-sm font-medium text-muted-foreground">Clients</span>
-              <div className="h-8 w-8 rounded-lg bg-primary/10 flex items-center justify-center">
-                <Users className="h-4 w-4 text-primary" />
-              </div>
+              <Medallion icon={Users} tone="forest" size="sm" />
             </div>
             {isLoading ? <Skeleton className="h-9 w-12" /> : (
               <div className="text-3xl font-bold tracking-tight" data-testid="text-total-clients">
@@ -233,9 +263,7 @@ function ConsultantDashboard({
               <span className="text-sm font-medium text-muted-foreground">
                 {selectedClientId ? "Projects" : "Total Projects"}
               </span>
-              <div className="h-8 w-8 rounded-lg bg-primary/10 flex items-center justify-center">
-                <FolderKanban className="h-4 w-4 text-primary" />
-              </div>
+              <Medallion icon={FolderKanban} tone="slate" size="sm" />
             </div>
             {isLoading ? <Skeleton className="h-9 w-12" /> : (
               <div className="text-3xl font-bold tracking-tight" data-testid="text-total-projects">
@@ -249,9 +277,7 @@ function ConsultantDashboard({
           <CardContent className="p-5">
             <div className="flex items-center justify-between mb-3">
               <span className="text-sm font-medium text-muted-foreground">Portfolio Emissions</span>
-              <div className="h-8 w-8 rounded-lg bg-orange-500/10 flex items-center justify-center">
-                <TrendingUp className="h-4 w-4 text-orange-500" />
-              </div>
+              <Medallion icon={TrendingUp} tone="clay" size="sm" />
             </div>
             {isLoading ? <Skeleton className="h-9 w-24" /> : (
               <div>
@@ -268,9 +294,7 @@ function ConsultantDashboard({
           <CardContent className="p-5">
             <div className="flex items-center justify-between mb-3">
               <span className="text-sm font-medium text-muted-foreground">Data Double-Check</span>
-              <div className="h-8 w-8 rounded-lg bg-green-500/10 flex items-center justify-center">
-                <ShieldCheck className="h-4 w-4 text-green-500" />
-              </div>
+              <Medallion icon={ShieldCheck} tone="olive" size="sm" />
             </div>
             {isLoading || !doubleCheck.ready ? <Skeleton className="h-9 w-16" /> : (
               <div>
@@ -392,10 +416,15 @@ function ConsultantDashboard({
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                     {clientProjects.map((project) => {
                       const stats = projectStats.get(project.id) ?? {
-                        total: 0, s1: 0, s2: 0, s3: 0, count: 0, verified: 0, scopes: new Set<number>(),
+                        total: 0, s1: 0, s2: 0, s3: 0, count: 0, scopes: new Set<number>(),
                       };
                       const fmt = formatEmissions(stats.total);
-                      const verPct = stats.count > 0 ? Math.round((stats.verified / stats.count) * 100) : 0;
+                      const signoff = project.lockedAt
+                        ? { label: "Signed off", cls: "text-green-700 dark:text-green-400", icon: Lock }
+                        : project.submittedAt
+                        ? { label: "Awaiting approval", cls: "text-amber-700 dark:text-amber-400", icon: Send }
+                        : { label: "Draft", cls: "text-muted-foreground", icon: Clock };
+                      const SignoffIcon = signoff.icon;
                       const periodStart = project.reportingPeriodStart?.slice(0, 4);
                       const periodEnd = project.reportingPeriodEnd?.slice(0, 4);
                       const period = periodStart === periodEnd ? periodStart : `${periodStart}–${periodEnd}`;
@@ -466,10 +495,8 @@ function ConsultantDashboard({
                               <div className="flex items-center justify-between mt-auto pt-2 border-t text-xs text-muted-foreground">
                                 <span>{stats.count} {stats.count === 1 ? "entry" : "entries"}</span>
                                 <div className="flex items-center gap-1.5">
-                                  <div className="w-12 h-1 bg-muted rounded-full overflow-hidden">
-                                    <div className="h-full bg-green-500 rounded-full" style={{ width: `${verPct}%` }} />
-                                  </div>
-                                  <span>{verPct}% verified</span>
+                                  <SignoffIcon className={`h-3 w-3 ${signoff.cls}`} />
+                                  <span className={signoff.cls}>{signoff.label}</span>
                                   <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/40 group-hover:text-primary transition-colors" />
                                 </div>
                               </div>
@@ -483,19 +510,22 @@ function ConsultantDashboard({
                     <Link href={`/clients/${client.id}`}>
                       <Card className="cursor-pointer border-dashed hover:bg-muted/30 transition-colors h-full" data-testid={`button-add-project-${client.id}`}>
                         <CardContent className="p-5 flex flex-col items-center justify-center h-full min-h-[160px] text-muted-foreground gap-2">
-                          <div className="h-9 w-9 rounded-lg border-2 border-dashed border-muted-foreground/30 flex items-center justify-center">
-                            <Plus className="h-4 w-4" />
-                          </div>
-                          <p className="text-sm font-medium">New project</p>
+                          <span
+                            className="inline-flex h-11 w-11 items-center justify-center border-2 border-dashed border-primary/35 text-primary/80"
+                            style={{ borderRadius: "42% 46% 43% 47% / 47% 43% 46% 42%" }}
+                          >
+                            <Plus className="h-5 w-5" />
+                          </span>
+                          <p className="text-sm font-medium text-foreground/80">New project</p>
                         </CardContent>
                       </Card>
                     </Link>
                   </div>
                 ) : !search ? (
                   /* Client exists but has no projects yet */
-                  <div className="rounded-xl border border-dashed p-8 flex flex-col items-center text-center text-muted-foreground gap-2">
-                    <FolderKanban className="h-8 w-8 opacity-30" />
-                    <p className="text-sm font-medium">No projects yet for {client.name}</p>
+                  <div className="rounded-xl border border-dashed p-8 flex flex-col items-center text-center text-muted-foreground gap-2.5">
+                    <Medallion icon={FolderKanban} tone="forest" size="lg" />
+                    <p className="text-sm font-medium text-foreground/80">Nothing here yet for {client.name}</p>
                     <Link href={`/clients/${client.id}`}>
                       <Button variant="outline" size="sm" className="mt-1 gap-1">
                         <Plus className="h-3.5 w-3.5" /> Create Project
@@ -591,15 +621,14 @@ export default function Dashboard() {
   ].filter((d) => d.value > 0);
 
   const totalEntries = clientEntries.length;
-  const verificationCounts = {
-    unverified: clientEntries.filter((e) => (e.verificationStatus || "unverified") === "unverified").length,
-    internal_review: clientEntries.filter((e) => e.verificationStatus === "internal_review").length,
-    third_party_verified: clientEntries.filter((e) => e.verificationStatus === "third_party_verified").length,
-    assured: clientEntries.filter((e) => e.verificationStatus === "assured").length,
+  // Sign-off is tracked per inventory (project), not per entry.
+  const signoffStateOf = (p: Project) => (p.lockedAt ? "approved" : p.submittedAt ? "submitted" : "draft");
+  const totalInventories = clientProjects.length;
+  const signoffCounts = {
+    approved: clientProjects.filter((p) => signoffStateOf(p) === "approved").length,
+    submitted: clientProjects.filter((p) => signoffStateOf(p) === "submitted").length,
+    draft: clientProjects.filter((p) => signoffStateOf(p) === "draft").length,
   };
-  const verifiedPct = totalEntries > 0
-    ? Math.round(((verificationCounts.third_party_verified + verificationCounts.assured) / totalEntries) * 100)
-    : 0;
 
   const dataQualityCounts = {
     measured: clientEntries.filter((e) => (e.dataQuality || "measured") === "measured").length,
@@ -635,6 +664,11 @@ export default function Dashboard() {
           <p className="text-muted-foreground mt-2 max-w-lg mx-auto">
             Set up your company's carbon accounting in minutes. Follow the steps below to start tracking emissions.
           </p>
+          <div className="mt-4">
+            <Link href="/guides" className="inline-flex items-center gap-1.5 text-sm font-medium text-primary hover:underline" data-testid="link-welcome-guides">
+              Not sure where to begin? Browse the step-by-step guides <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
         </div>
         <OnboardingChecklist status={onboardingStatus} />
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
@@ -685,15 +719,15 @@ export default function Dashboard() {
         <OnboardingChecklist status={onboardingStatus} compact />
       )}
 
+      <GuideShortcuts userType={user?.userType} />
+
       {/* Summary Metric Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <Card>
           <CardContent className="p-5">
             <div className="flex items-center justify-between mb-3">
               <span className="text-sm font-medium text-muted-foreground">Active Reports</span>
-              <div className="h-8 w-8 rounded-lg bg-primary/10 flex items-center justify-center">
-                <FolderKanban className="h-4 w-4 text-primary" />
-              </div>
+              <Medallion icon={FolderKanban} tone="slate" size="sm" />
             </div>
             {isLoading ? <Skeleton className="h-9 w-12" /> : (
               <div className="text-3xl font-bold tracking-tight" data-testid="text-total-projects">
@@ -707,9 +741,7 @@ export default function Dashboard() {
           <CardContent className="p-5">
             <div className="flex items-center justify-between mb-3">
               <span className="text-sm font-medium text-muted-foreground">Data Entries</span>
-              <div className="h-8 w-8 rounded-lg bg-blue-500/10 flex items-center justify-center">
-                <BarChart3 className="h-4 w-4 text-blue-500" />
-              </div>
+              <Medallion icon={BarChart3} tone="forest" size="sm" />
             </div>
             {isLoading ? <Skeleton className="h-9 w-12" /> : (
               <div className="text-3xl font-bold tracking-tight" data-testid="text-total-entries">
@@ -723,9 +755,7 @@ export default function Dashboard() {
           <CardContent className="p-5">
             <div className="flex items-center justify-between mb-3">
               <span className="text-sm font-medium text-muted-foreground">Total Emissions</span>
-              <div className="h-8 w-8 rounded-lg bg-orange-500/10 flex items-center justify-center">
-                <TrendingUp className="h-4 w-4 text-orange-500" />
-              </div>
+              <Medallion icon={TrendingUp} tone="clay" size="sm" />
             </div>
             {isLoading ? <Skeleton className="h-9 w-24" /> : (
               <div>
@@ -742,9 +772,7 @@ export default function Dashboard() {
           <CardContent className="p-5">
             <div className="flex items-center justify-between mb-3">
               <span className="text-sm font-medium text-muted-foreground">Data Double-Check</span>
-              <div className="h-8 w-8 rounded-lg bg-green-500/10 flex items-center justify-center">
-                <ShieldCheck className="h-4 w-4 text-green-500" />
-              </div>
+              <Medallion icon={ShieldCheck} tone="olive" size="sm" />
             </div>
             {isLoading || !doubleCheck.ready ? <Skeleton className="h-9 w-16" /> : (
               <div>
@@ -867,26 +895,28 @@ export default function Dashboard() {
           </CardContent>
         </Card>
 
-        {/* Verification Progress */}
+        {/* Inventory sign-off */}
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-base font-semibold">Verification Progress</CardTitle>
+            <CardTitle className="text-base font-semibold">Sign-off status</CardTitle>
           </CardHeader>
           <CardContent>
             {isLoading ? (
               <Skeleton className="h-52 w-full" />
-            ) : totalEntries === 0 ? (
+            ) : totalInventories === 0 ? (
               <div className="flex flex-col items-center justify-center h-52 text-muted-foreground">
                 <ShieldCheck className="h-10 w-10 mb-3 opacity-40" />
-                <p className="text-sm font-medium">No entries to verify</p>
+                <p className="text-sm font-medium">No inventories yet</p>
               </div>
             ) : (
               <div className="space-y-4 pt-1">
+                <p className="text-xs text-muted-foreground -mt-1">
+                  One person confirms each inventory is correct, then an admin approves and locks it. You don't sign off entries one by one.
+                </p>
                 {[
-                  { label: "Unverified", count: verificationCounts.unverified, icon: Clock, color: "text-muted-foreground", bg: "bg-muted" },
-                  { label: "Internal Review", count: verificationCounts.internal_review, icon: Activity, color: "text-yellow-500", bg: "bg-yellow-500/10" },
-                  { label: "Third-Party Verified", count: verificationCounts.third_party_verified, icon: CheckCircle2, color: "text-primary", bg: "bg-primary/10" },
-                  { label: "Assured (ISO 14064-3)", count: verificationCounts.assured, icon: ShieldCheck, color: "text-green-600", bg: "bg-green-500/10" },
+                  { label: "Signed off & locked", count: signoffCounts.approved, icon: Lock, color: "text-green-600", bg: "bg-green-500/10" },
+                  { label: "Awaiting approval", count: signoffCounts.submitted, icon: Send, color: "text-amber-600", bg: "bg-amber-500/10" },
+                  { label: "Draft", count: signoffCounts.draft, icon: Clock, color: "text-muted-foreground", bg: "bg-muted" },
                 ].map((item) => (
                   <div key={item.label} className="flex items-center gap-3">
                     <div className={`h-8 w-8 rounded-lg ${item.bg} flex items-center justify-center shrink-0`}>
@@ -900,26 +930,27 @@ export default function Dashboard() {
                       <div className="h-1 bg-muted rounded-full overflow-hidden mt-1">
                         <div
                           className="h-full rounded-full bg-primary"
-                          style={{ width: `${totalEntries > 0 ? (item.count / totalEntries) * 100 : 0}%` }}
+                          style={{ width: `${totalInventories > 0 ? (item.count / totalInventories) * 100 : 0}%` }}
                         />
                       </div>
                     </div>
                   </div>
                 ))}
+                {totalEntries > 0 && (
                 <div className="pt-3 mt-1 border-t">
                   <p className="text-xs font-medium text-muted-foreground mb-2">Data Quality Mix</p>
                   <div className="flex gap-0.5 h-3 rounded-full overflow-hidden">
-                    {dataQualityCounts.measured > 0 && <div className="bg-green-500" style={{ flex: dataQualityCounts.measured }} />}
-                    {dataQualityCounts.calculated > 0 && <div className="bg-blue-500" style={{ flex: dataQualityCounts.calculated }} />}
-                    {dataQualityCounts.estimated > 0 && <div className="bg-yellow-500" style={{ flex: dataQualityCounts.estimated }} />}
-                    {dataQualityCounts.extrapolated > 0 && <div className="bg-red-400" style={{ flex: dataQualityCounts.extrapolated }} />}
+                    {dataQualityCounts.measured > 0 && <div className="bg-chart-1" style={{ flex: dataQualityCounts.measured }} />}
+                    {dataQualityCounts.calculated > 0 && <div className="bg-chart-5" style={{ flex: dataQualityCounts.calculated }} />}
+                    {dataQualityCounts.estimated > 0 && <div className="bg-chart-2" style={{ flex: dataQualityCounts.estimated }} />}
+                    {dataQualityCounts.extrapolated > 0 && <div className="bg-chart-3" style={{ flex: dataQualityCounts.extrapolated }} />}
                   </div>
                   <div className="flex flex-wrap gap-x-4 gap-y-1 mt-2">
                     {[
-                      { label: "Measured", count: dataQualityCounts.measured, color: "bg-green-500" },
-                      { label: "Calculated", count: dataQualityCounts.calculated, color: "bg-blue-500" },
-                      { label: "Estimated", count: dataQualityCounts.estimated, color: "bg-yellow-500" },
-                      { label: "Extrapolated", count: dataQualityCounts.extrapolated, color: "bg-red-400" },
+                      { label: "Measured", count: dataQualityCounts.measured, color: "bg-chart-1" },
+                      { label: "Calculated", count: dataQualityCounts.calculated, color: "bg-chart-5" },
+                      { label: "Estimated", count: dataQualityCounts.estimated, color: "bg-chart-2" },
+                      { label: "Extrapolated", count: dataQualityCounts.extrapolated, color: "bg-chart-3" },
                     ].filter((d) => d.count > 0).map((d) => (
                       <span key={d.label} className="text-[11px] text-muted-foreground flex items-center gap-1.5">
                         <span className={`h-2 w-2 rounded-full ${d.color} inline-block`} />
@@ -928,6 +959,7 @@ export default function Dashboard() {
                     ))}
                   </div>
                 </div>
+                )}
               </div>
             )}
           </CardContent>
@@ -1042,10 +1074,12 @@ export default function Dashboard() {
               {clientProjects.map((project) => {
                 const pEntries = entries?.filter((e) => e.projectId === project.id) || [];
                 const pTotal = pEntries.reduce((s, e) => s + (e.totalCo2e || 0), 0);
-                const pVerified = pEntries.filter(
-                  (e) => e.verificationStatus === "third_party_verified" || e.verificationStatus === "assured"
-                ).length;
-                const pVerPct = pEntries.length > 0 ? Math.round((pVerified / pEntries.length) * 100) : 0;
+                const pSignoff = project.lockedAt
+                  ? { label: "Signed off", cls: "text-green-700 dark:text-green-400", icon: Lock }
+                  : project.submittedAt
+                  ? { label: "Awaiting approval", cls: "text-amber-700 dark:text-amber-400", icon: Send }
+                  : { label: "Draft", cls: "text-muted-foreground", icon: Clock };
+                const PSignoffIcon = pSignoff.icon;
                 const coveredScopes = new Set(pEntries.map((e) => e.scope));
                 const pFmt = formatEmissions(pTotal);
 
@@ -1097,14 +1131,10 @@ export default function Dashboard() {
                         <div className="font-mono text-sm font-semibold">
                           {pTotal > 0 ? `${pFmt.value} ${pFmt.unit}` : "—"}
                         </div>
-                        {pEntries.length > 0 && (
-                          <div className="flex items-center gap-1.5 mt-1 justify-end">
-                            <div className="w-14 h-1 bg-muted rounded-full overflow-hidden">
-                              <div className="h-full bg-primary rounded-full" style={{ width: `${pVerPct}%` }} />
-                            </div>
-                            <span className="text-[10px] text-muted-foreground">{pVerPct}%</span>
-                          </div>
-                        )}
+                        <div className="flex items-center gap-1 mt-1 justify-end">
+                          <PSignoffIcon className={`h-3 w-3 ${pSignoff.cls}`} />
+                          <span className={`text-[10px] ${pSignoff.cls}`}>{pSignoff.label}</span>
+                        </div>
                       </div>
                       <ChevronRight className="h-4 w-4 text-muted-foreground/40 shrink-0 group-hover:text-primary transition-colors" />
                     </div>

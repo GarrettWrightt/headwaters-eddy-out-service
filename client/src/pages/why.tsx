@@ -1,6 +1,7 @@
 import { Link } from "wouter";
 import { ArrowRight, BadgeCheck, CalendarClock, FileCheck2, Network, Plug, ShieldCheck, Sparkles, Trophy, Users } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
+import { Medallion, toneForIndex } from "@/components/ui/medallion";
 
 interface Diff {
   icon: typeof Network;
@@ -17,9 +18,9 @@ const GROUPS: Array<{ heading: string; blurb: string; items: Diff[] }> = [
     blurb: "These compound. Every client, supplier answer and signed-off year makes the next one faster and makes a rival's empty tool look thin.",
     items: [
       {
-        icon: Network, title: "Supplier emissions network", tag: "Gets better with scale",
-        what: "When a supplier answers a data request once, their figures are saved to your network and reusable on every other client who buys from them, without asking again.",
-        teeth: "Scope 3 is where consultants burn the most hours. Your network of supplier answers grows every year and cannot be copied by a competitor starting from an empty list. The more clients you run, the cheaper and more accurate every new Scope 3 becomes.",
+        icon: Network, title: "Two-sided supplier network", tag: "Consent-based data moat",
+        what: "A supplier answers one data request and, if they opt in, their company figures join a shared network. Any Headwaters firm that buys from that supplier searches by name, confirms it is theirs, and reuses the figures allocated to their own spend. The supplier manages or withdraws their sharing from one link, and no buyer ever sees another buyer's spend.",
+        teeth: "Scope 3 is where consultants burn the most hours, and the same supplier answers the same questions for every firm that buys from them. Here they answer once for everyone. The network spans firms, so each supplier a rival would have to chase is already in yours, and every opted-in answer makes the next firm's Scope 3 cheaper and the whole network harder to leave.",
         cta: { label: "See your supplier network", href: "/clients" },
       },
       {
@@ -95,10 +96,10 @@ export default function Why() {
             <p className="text-sm text-muted-foreground mt-1 max-w-2xl">{g.blurb}</p>
           </div>
           <div className="grid gap-4">
-            {g.items.map((d) => (
+            {g.items.map((d, i) => (
               <Card key={d.title}>
                 <CardContent className="py-5 flex gap-4">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10"><d.icon className="h-5 w-5 text-primary" /></div>
+                  <Medallion icon={d.icon} tone={toneForIndex(i)} className="mt-0.5" />
                   <div className="space-y-1.5 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="font-semibold">{d.title}</h3>

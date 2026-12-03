@@ -53,12 +53,13 @@ export default function SupplierResponse() {
   const submit = useMutation({
     mutationFn: () => {
       const keep = mode === "allocated" ? ["allocatedTco2e"] : ["scope1Tco2e", "scope2LocationTco2e", "scope2MarketTco2e", "scope3Tco2e", "revenue", "revenueCurrency"];
-      const shared = ["companyName", "contactName", "reportingYear", "methodology", "thirdPartyVerified", "verifier", "hasReductionTarget", "notes"];
+      const shared = ["companyName", "contactName", "reportingYear", "methodology", "thirdPartyVerified", "verifier", "hasReductionTarget", "notes", "shareWithNetwork", "companyDomain"];
       const body = Object.fromEntries(Object.entries(form).filter(([k, v]) => (keep.includes(k) || shared.includes(k)) && v !== ""));
       return call("POST", url, body);
     },
-    onSuccess: () => setSubmitted(true),
+    onSuccess: (r: { sharedWithNetwork?: boolean; networkManageUrl?: string | null }) => { setManage(r?.sharedWithNetwork ? r.networkManageUrl ?? null : null); setSubmitted(true); },
   });
+  const [manage, setManage] = useState<string | null>(null);
 
   const shell = (children: React.ReactNode) => (
     <div className="min-h-screen bg-background">
@@ -78,6 +79,13 @@ export default function SupplierResponse() {
           <CheckCircle2 className="h-10 w-10 text-primary mx-auto" />
           <p className="text-lg font-medium">{data.locked ? "Your customer has already used your response." : "Thank you. Your figures were sent to " + data.requester + "."}</p>
           <p className="text-sm text-muted-foreground">{data.locked ? `Contact ${data.requester} if something needs to change.` : "You can reopen this link to correct them until your customer uses them."}</p>
+          {manage && (
+            <div className="rounded-md bg-primary/5 border border-primary/20 p-3 text-sm text-left">
+              <p className="font-medium">Your figures are shared with the Headwaters network.</p>
+              <p className="text-muted-foreground mt-1">Other Headwaters customers who buy from you can now reuse them. Manage or withdraw any time:</p>
+              <a href={manage} className="text-primary underline break-all text-xs" data-testid="link-network-manage">{manage}</a>
+            </div>
+          )}
         </CardContent>
       </Card>,
     );
@@ -155,6 +163,12 @@ export default function SupplierResponse() {
             {form.thirdPartyVerified && <div className="space-y-1 sm:max-w-sm"><Label htmlFor="verifier">Verifier</Label><Input id="verifier" value={String(form.verifier ?? "")} onChange={(e) => set("verifier", e.target.value)} /></div>}
             <label className="flex items-center gap-2 text-sm"><Checkbox checked={!!form.hasReductionTarget} onCheckedChange={(v) => set("hasReductionTarget", !!v)} /> We have a public emissions reduction target</label>
             <div className="space-y-1"><Label htmlFor="notes">Anything your customer should know</Label><Textarea id="notes" rows={3} value={String(form.notes ?? "")} onChange={(e) => set("notes", e.target.value)} /></div>
+            <div className="rounded-md border border-primary/30 bg-primary/5 p-3 space-y-2">
+              <label className="flex items-start gap-2 text-sm cursor-pointer"><Checkbox checked={!!form.shareWithNetwork} onCheckedChange={(v) => set("shareWithNetwork", !!v)} data-testid="checkbox-share-network" className="mt-0.5" />
+                <span><span className="font-medium">Answer once for all your customers.</span> Share these company-level figures with other Headwaters customers who buy from you, so you do not get asked again. Only these totals are shared, never any customer's details or what they buy. You can withdraw any time with a link we email you.</span>
+              </label>
+              {form.shareWithNetwork && <div className="space-y-1 sm:max-w-sm"><Label htmlFor="companyDomain">Your website (helps customers find you)</Label><Input id="companyDomain" value={String(form.companyDomain ?? "")} onChange={(e) => set("companyDomain", e.target.value)} placeholder="acme.com" /></div>}
+            </div>
           </CardContent>
         </Card>
 

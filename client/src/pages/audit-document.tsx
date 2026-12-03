@@ -23,20 +23,6 @@ import { cn } from "@/lib/utils";
 import { historicalReportFactor, resolveAppliedFactor } from "@shared/applied-factor";
 import { HistoricalCalculations } from "@/components/historical-calculations";
 
-const VERIFICATION_LABELS: Record<string, string> = {
-  unverified: "Unverified",
-  internal_review: "Internal Review",
-  third_party_verified: "Third-Party Verified",
-  assured: "Assured (ISO 14064-3)",
-};
-
-const VERIFICATION_COLORS: Record<string, string> = {
-  unverified: "bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-400",
-  internal_review: "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400",
-  third_party_verified: "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400",
-  assured: "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400",
-};
-
 const DATA_QUALITY_LABELS: Record<string, string> = {
   measured: "Measured",
   calculated: "Calculated",
@@ -91,15 +77,6 @@ export default function AuditDocument() {
   const scope2Total = scope2Entries.reduce((s, e) => s + (e.totalCo2e || 0), 0);
   const scope3Total = scope3Entries.reduce((s, e) => s + (e.totalCo2e || 0), 0);
   const grandTotal = scope1Total + scope2Total + scope3Total;
-
-  const verificationCounts = useMemo(() => {
-    const counts: Record<string, number> = { unverified: 0, internal_review: 0, third_party_verified: 0, assured: 0 };
-    entries?.forEach(e => {
-      const s = e.verificationStatus || "unverified";
-      counts[s] = (counts[s] || 0) + 1;
-    });
-    return counts;
-  }, [entries]);
 
   const qualityCounts = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -300,17 +277,17 @@ export default function AuditDocument() {
 
           <div className="grid grid-cols-2 gap-6">
             <div>
-              <h4 className="text-sm font-semibold mb-3">Verification Status</h4>
-              <div className="space-y-2">
-                {Object.entries(verificationCounts).map(([status, count]) => (
-                  <div key={status} className="flex items-center justify-between">
-                    <span className={cn("text-xs px-2 py-0.5 rounded-full font-medium", VERIFICATION_COLORS[status])}>
-                      {VERIFICATION_LABELS[status]}
-                    </span>
-                    <span className="text-sm font-mono">{count} {count === 1 ? "entry" : "entries"}</span>
-                  </div>
-                ))}
-              </div>
+              <h4 className="text-sm font-semibold mb-3">Sign-off status</h4>
+              <p className="text-xs text-muted-foreground leading-relaxed">
+                {project.lockedAt
+                  ? "Signed off and locked. The person responsible confirmed the figures are correct and complete, and the inventory is closed to further edits."
+                  : project.submittedAt
+                  ? "Submitted for sign-off and awaiting final approval. The figures are a draft pending confirmation."
+                  : "Draft. The inventory has not yet been signed off, so the figures may change before they are confirmed."}
+              </p>
+              {project.signoffNote && (
+                <p className="text-xs text-muted-foreground mt-2">Preparer's note: {project.signoffNote}</p>
+              )}
             </div>
             <div>
               <h4 className="text-sm font-semibold mb-3">Data Quality Mix</h4>
@@ -403,7 +380,6 @@ export default function AuditDocument() {
                     <TableHead className="w-[8%] text-right">tCO₂e</TableHead>
                     <TableHead className="w-[8%]">Quality</TableHead>
                     <TableHead className="w-[12%]">Evidence Ref.</TableHead>
-                    <TableHead className="w-[12%]">Verification</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -444,11 +420,6 @@ export default function AuditDocument() {
                         </TableCell>
                         <TableCell className="pt-3 text-muted-foreground leading-relaxed">
                           {entry.evidenceReference || <span className="italic text-orange-500">No reference</span>}
-                        </TableCell>
-                        <TableCell className="pt-3">
-                          <span className={cn("text-xs px-1.5 py-0.5 rounded font-medium", VERIFICATION_COLORS[entry.verificationStatus || "unverified"])}>
-                            {VERIFICATION_LABELS[entry.verificationStatus || "unverified"]}
-                          </span>
                         </TableCell>
                       </TableRow>
                     );

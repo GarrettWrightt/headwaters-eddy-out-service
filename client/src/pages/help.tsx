@@ -17,6 +17,8 @@ import {
   Compass,
   HelpCircle,
   LifeBuoy,
+  BookOpen,
+  ArrowRight,
 } from "lucide-react";
 import { FACTOR_LIBRARY_LABEL, FACTOR_COUNT_LABEL, FACTOR_SOURCES, FACTOR_SOURCES_SHORT } from "@shared/factor-library-info";
 
@@ -30,7 +32,7 @@ const FAQS: FaqItem[] = [
   {
     category: "Getting Started",
     q: "I'm brand new — where do I start?",
-    a: "Head to Guided Setup. It asks a few simple questions about your business or project, then walks you through Scope 1, 2, and 3 one question at a time. It's the fastest way to build your first emissions inventory without needing to know the jargon.",
+    a: "Open Guides. It lays out everything you can make here, from your first footprint to a disclosure, each with its own plain-English walkthrough. For a first inventory, pick 'Measure your carbon footprint' and it walks you through Scope 1, 2, and 3 one question at a time, no jargon needed.",
   },
   {
     category: "Getting Started",
@@ -124,10 +126,31 @@ export default function Help() {
         </p>
       </div>
 
-      <Card className="bg-primary/5 border-primary/20">
+      <Link href="/guides">
+        <Card className="hover-elevate cursor-pointer bg-primary/5 border-primary/20" data-testid="card-help-guides-hero">
+          <CardContent className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-5">
+            <div className="flex items-start gap-3">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground">
+                <BookOpen className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="font-semibold">Step-by-step guides</h3>
+                <p className="text-sm text-muted-foreground">
+                  Everything you can make here, each with its own plain-English walkthrough. The best place to start.
+                </p>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-1 text-sm font-medium text-primary shrink-0">
+              Browse guides <ArrowRight className="h-4 w-4" />
+            </span>
+          </CardContent>
+        </Card>
+      </Link>
+
+      <Card>
         <CardContent className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-5">
           <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-muted text-primary">
               <MessageCircle className="h-5 w-5" />
             </div>
             <div>

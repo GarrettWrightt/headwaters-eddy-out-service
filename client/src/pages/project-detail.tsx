@@ -110,7 +110,7 @@ import { AssuranceCard } from "@/components/assurance-card";
 import { BenchmarkCard } from "@/components/benchmark-card";
 import { FactorRecommendationPanel } from "@/components/factor-recommendation-panel";
 import { SignoffPanel } from "@/components/signoff-panel";
-import { scopeCategories, dataQualityOptions, verificationStatusOptions } from "@shared/schema";
+import { scopeCategories, dataQualityOptions } from "@shared/schema";
 import { boundaryStatuses, effectiveBoundary } from "@shared/inventory-boundary";
 import type { Client, Project, EmissionEntry, EmissionFactor } from "@shared/schema";
 import {
@@ -353,26 +353,6 @@ export default function ProjectDetail() {
     },
   });
 
-  const verifyMutation = useMutation({
-    mutationFn: async ({ entryId, verificationStatus }: { entryId: string; verificationStatus: string }) => {
-      const res = await apiRequest("PATCH", `/api/emission-entries/${entryId}/verify`, { verificationStatus });
-      return res.json();
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/projects", id, "entries"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/projects", id, "verification"] }); queryClient.invalidateQueries({ queryKey: ["/api/projects", id, "data-quality"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/emission-entries"] });
-      toast({ title: "Verification status updated" });
-    },
-    onError: (err: Error) => {
-      toast({
-        title: "Can't verify this entry",
-        description: err.message || "It must pass the data double-check first.",
-        variant: "destructive",
-      });
-    },
-  });
-
   const resetFactorSelection = () => {
     setSelectedFactorCategory("");
     setSelectedFactorSubcategory("");
@@ -412,7 +392,7 @@ export default function ProjectDetail() {
       cost: cost || undefined,
       costCurrency: fd.get("costCurrency") as string || "USD",
       dataQuality: fd.get("dataQuality") as string || "measured",
-      verificationStatus: fd.get("verificationStatus") as string || "unverified",
+      verificationStatus: "unverified",
       evidenceReference: fd.get("evidenceReference") as string || undefined,
       notes: fd.get("notes") as string || undefined,
       uncertaintyPct: (fd.get("uncertaintyPct") as string || "").trim() || undefined,
@@ -1087,7 +1067,7 @@ export default function ProjectDetail() {
                     </div>
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-medium">Enter the details manually</p>
-                      <p className="text-xs text-muted-foreground">Full control over factors, units, and verification.</p>
+                      <p className="text-xs text-muted-foreground">Full control over factors, units, and details.</p>
                     </div>
                     <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0" />
                   </button>
@@ -1555,14 +1535,14 @@ export default function ProjectDetail() {
                   )}
                 </div>
 
-                {/* Optional fields section */}
+                {/* A couple of fields worth filling now */}
                 <div className="rounded-md border bg-muted/20 px-3 py-2 mt-2 mb-1">
-                  <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Optional fields <span className="font-normal normal-case">(add what you have — you can fill these in later)</span></p>
+                  <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">A couple more <span className="font-normal normal-case">(optional, but worth it)</span></p>
                 </div>
 
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-1.5">
-                    <Label htmlFor="entry-quality">Data Quality</Label>
+                    <Label htmlFor="entry-quality">Data quality</Label>
                     <Select name="dataQuality" defaultValue="measured">
                       <SelectTrigger data-testid="select-data-quality">
                         <SelectValue />
@@ -1573,66 +1553,68 @@ export default function ProjectDetail() {
                         ))}
                       </SelectContent>
                     </Select>
-                    <p className="text-xs text-muted-foreground">Measured = meter/invoice. Estimated = approximate. Affects report confidence ratings.</p>
+                    <p className="text-xs text-muted-foreground">Measured = meter or invoice. Estimated = approximate. Shown as a confidence rating on reports.</p>
                   </div>
                   <div className="space-y-1.5">
-                    <Label>Verification Status</Label>
-                    <Select name="verificationStatus" defaultValue="unverified">
-                      <SelectTrigger data-testid="select-verification-status">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {verificationStatusOptions.map((opt) => (
-                          <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <p className="text-xs text-muted-foreground">Leave as Unverified until reviewed; a third-party verifier can set Assured.</p>
+                    <Label htmlFor="entry-evidence">Evidence reference</Label>
+                    <Input id="entry-evidence" name="evidenceReference" placeholder="e.g. Invoice #INV-2024-0831, meter reading 4521" data-testid="input-entry-evidence" />
+                    <p className="text-xs text-muted-foreground">The document or reference number behind this entry. Makes sign-off and audits easier.</p>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="entry-split">% Split</Label>
-                    <Input id="entry-split" name="percentageSplit" type="number" step="any" min="0" max="100" placeholder="100" data-testid="input-entry-split" />
-                    <p className="text-xs text-muted-foreground">Only if emissions are shared across entities (e.g. 60% allocated to this site).</p>
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="entry-split-notes">Split Notes</Label>
-                    <Input id="entry-split-notes" name="splitNotes" placeholder="e.g. 60% allocated to this tenant" data-testid="input-entry-split-notes" />
-                    <p className="text-xs text-muted-foreground">Explain the allocation basis for the audit trail.</p>
-                  </div>
-                </div>
+                {/* Advanced options stay collapsed so the form reads short */}
+                <Collapsible defaultOpen={false}>
+                  <CollapsibleTrigger asChild>
+                    <button
+                      type="button"
+                      className="w-full flex items-center justify-between gap-2 rounded-md border bg-muted/20 px-3 py-2 text-xs font-medium hover:bg-muted/40 transition-colors"
+                      data-testid="button-toggle-advanced-entry"
+                    >
+                      <span className="text-muted-foreground uppercase tracking-wide">Advanced options</span>
+                      <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
+                    </button>
+                  </CollapsibleTrigger>
+                  <CollapsibleContent>
+                    <div className="space-y-4 pt-3">
+                      <div className="grid grid-cols-2 gap-4">
+                        <div className="space-y-1.5">
+                          <Label htmlFor="entry-split">% Split</Label>
+                          <Input id="entry-split" name="percentageSplit" type="number" step="any" min="0" max="100" placeholder="100" data-testid="input-entry-split" />
+                          <p className="text-xs text-muted-foreground">Only if emissions are shared across entities (e.g. 60% to this site).</p>
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label htmlFor="entry-split-notes">Split notes</Label>
+                          <Input id="entry-split-notes" name="splitNotes" placeholder="e.g. 60% allocated to this tenant" data-testid="input-entry-split-notes" />
+                          <p className="text-xs text-muted-foreground">Explain the allocation basis for the audit trail.</p>
+                        </div>
+                      </div>
 
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="entry-cost">Cost</Label>
-                    <Input id="entry-cost" name="cost" type="number" step="any" data-testid="input-entry-cost" />
-                    <p className="text-xs text-muted-foreground">Optional — useful for cost-per-tonne analysis in reports.</p>
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="entry-currency">Currency</Label>
-                    <Input id="entry-currency" name="costCurrency" defaultValue="USD" data-testid="input-entry-currency" />
-                  </div>
-                </div>
+                      <div className="grid grid-cols-2 gap-4">
+                        <div className="space-y-1.5">
+                          <Label htmlFor="entry-cost">Cost</Label>
+                          <Input id="entry-cost" name="cost" type="number" step="any" data-testid="input-entry-cost" />
+                          <p className="text-xs text-muted-foreground">Optional — enables cost-per-tonne analysis in reports.</p>
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label htmlFor="entry-currency">Currency</Label>
+                          <Input id="entry-currency" name="costCurrency" defaultValue="USD" data-testid="input-entry-currency" />
+                        </div>
+                      </div>
 
-                <div className="space-y-1.5">
-                  <Label htmlFor="entry-evidence">Evidence Reference</Label>
-                  <Input id="entry-evidence" name="evidenceReference" placeholder="e.g. Invoice #INV-2024-0831, Meter reading 4521" data-testid="input-entry-evidence" />
-                  <p className="text-xs text-muted-foreground">A document or reference number backing up this entry — makes third-party verification much easier.</p>
-                </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="entry-uncertainty">Uncertainty (± %, optional)</Label>
+                        <Input id="entry-uncertainty" name="uncertaintyPct" inputMode="decimal" className="max-w-[10rem]" placeholder="e.g. 5" data-testid="input-entry-uncertainty" />
+                        <p className="text-xs text-muted-foreground">How far off this number could be, at 95% confidence. A utility meter is about ±2%, a spend estimate ±50%. Leave blank to use a default from its data quality.</p>
+                      </div>
 
-                <div className="space-y-1.5">
-                  <Label htmlFor="entry-uncertainty">Uncertainty (± %, optional)</Label>
-                  <Input id="entry-uncertainty" name="uncertaintyPct" inputMode="decimal" className="max-w-[10rem]" placeholder="e.g. 5" data-testid="input-entry-uncertainty" />
-                  <p className="text-xs text-muted-foreground">How far off this number could be, at 95% confidence (a utility meter is about ±2%, a spend estimate ±50%). Leave blank to use a default from its data quality.</p>
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label htmlFor="entry-notes">Notes</Label>
-                  <Textarea id="entry-notes" name="notes" placeholder="Anything useful to remember — seasonal adjustments, data gaps, caveats…" data-testid="input-entry-notes" />
-                  <p className="text-xs text-muted-foreground">Free-text notes visible to your team. Not shown in formal reports.</p>
-                </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="entry-notes">Notes</Label>
+                        <Textarea id="entry-notes" name="notes" placeholder="Anything useful to remember — seasonal adjustments, data gaps, caveats…" data-testid="input-entry-notes" />
+                        <p className="text-xs text-muted-foreground">Visible to your team. Not shown in formal reports.</p>
+                      </div>
+                    </div>
+                  </CollapsibleContent>
+                </Collapsible>
 
                 <Button type="submit" className="w-full" disabled={createEntryMutation.isPending} data-testid="button-submit-entry">
                   {createEntryMutation.isPending ? "Adding..." : "Add Entry"}
@@ -1907,39 +1889,13 @@ export default function ProjectDetail() {
                   </ul>
                   <AppliedFactorDetails entry={entry} factor={factors?.find(f => f.id === entry.emissionFactorId)} factorState={factorRequestState} />
 
-                  {canWrite && (
-                    <div className="border-t pt-4">
-                      <Label className="text-xs">Verification sign-off</Label>
-                      {result.failed > 0 && (
-                        <p className="text-xs text-red-600 dark:text-red-400 mt-1 mb-2 flex items-center gap-1">
-                          <ShieldAlert className="h-3.5 w-3.5" />
-                          Resolve the failing checks before this entry can be verified.
-                        </p>
-                      )}
-                      <Select
-                        value={entry.verificationStatus || "unverified"}
-                        onValueChange={(value) =>
-                          verifyMutation.mutate({ entryId: entry.id, verificationStatus: value })
-                        }
-                        disabled={verifyMutation.isPending}
-                      >
-                        <SelectTrigger className="mt-1" data-testid="select-verification-status">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {verificationStatusOptions.map((opt) => (
-                            <SelectItem
-                              key={opt.value}
-                              value={opt.value}
-                              disabled={result.failed > 0 && opt.value !== "unverified"}
-                            >
-                              {opt.label}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  )}
+                  <div className="border-t pt-3 flex gap-2 text-xs text-muted-foreground">
+                    <ShieldCheck className="h-3.5 w-3.5 shrink-0 mt-0.5 text-muted-foreground" />
+                    <p>
+                      This is an automated check, not a sign-off. When the whole inventory is ready,
+                      confirm it once with <span className="font-medium text-foreground">Sign-off</span> on the project page.
+                    </p>
+                  </div>
                 </div>
               </>
             );

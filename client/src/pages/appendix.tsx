@@ -207,13 +207,12 @@ export default function Appendix() {
                       <TableHead className="hidden sm:table-cell">Unit</TableHead>
                       <TableHead className="text-right">kgCO2e</TableHead>
                       <TableHead className="hidden md:table-cell">Quality</TableHead>
-                      <TableHead className="hidden md:table-cell">Status</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {paged.length === 0 ? (
                       <TableRow>
-                        <TableCell colSpan={8} className="text-center py-8 text-muted-foreground">
+                        <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
                           No entries found
                         </TableCell>
                       </TableRow>
@@ -240,11 +239,6 @@ export default function Appendix() {
                           </TableCell>
                           <TableCell className="hidden md:table-cell text-sm text-muted-foreground capitalize">
                             {e.dataQuality}
-                          </TableCell>
-                          <TableCell className="hidden md:table-cell">
-                            <Badge variant="outline" className="text-xs capitalize">
-                              {e.verificationStatus}
-                            </Badge>
                           </TableCell>
                         </TableRow>
                       ))

@@ -26,7 +26,7 @@ import { reminderDue, reminderSchedule } from "@shared/reminders";
 import { buildMacc, costPerTonne, suggestActions, targetGap } from "@shared/macc";
 import { assessRecalculation, isBaseYearInventory, snapshotOf } from "@shared/recalculation";
 import { benchmarkRows, portfolioTotals, type PortfolioRow } from "@shared/portfolio";
-import { allocateSupplierEmissions, supplierResponseSchema, normalizeSupplierName } from "@shared/supplier-data";
+import { allocateSupplierEmissions, supplierResponseSchema, normalizeSupplierName, normalizeDomain } from "@shared/supplier-data";
 import { assessInstrument, buildDisclosures, consolidationApproaches, disclosuresToCsv, summarizeInventory } from "@shared/disclosure";
 import { z } from "zod";
 import passport from "passport";
@@ -2757,6 +2757,7 @@ export async function registerRoutes(
         timesApplied: pf.timesApplied, updatedAt: pf.updatedAt,
       })),
       totalReuses: profiles.reduce((n, pf) => n + pf.timesApplied, 0),
+      networkTotal: await storage.countNetworkSuppliers(),
     });
   });
 
@@ -2808,6 +2809,94 @@ export async function registerRoutes(
     res.json({ entryId: entry.id, replacedEntryId: replaced, tco2e: allocation.tco2e });
   });
 
+  // Search the two-sided network (across all organizations) for a supplier by name.
+  app.get("/api/supplier-network/search", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const name = String((req.query.name as string) || "").trim();
+    if (name.length < 2) return res.json({ matches: [] });
+    const domain = normalizeDomain(String(req.query.domain || ""));
+    const found = await storage.findNetworkSuppliersByName(normalizeSupplierName(name));
+    const matches = found
+      .sort((a, b) => (domain && b.domain === domain ? 1 : 0) - (domain && a.domain === domain ? 1 : 0) || b.timesApplied - a.timesApplied)
+      .map(n => {
+        const r = supplierResponseSchema.safeParse(n.response);
+        return { id: n.id, name: n.displayName, domain: n.domain, reportingYear: n.reportingYear, thirdPartyVerified: n.thirdPartyVerified, timesApplied: n.timesApplied, hasScope3: r.success && r.data.scope3Tco2e != null, isOwn: n.contributedByOrg === orgId };
+      });
+    res.json({ matches });
+  });
+
+  // Apply a network supplier's shared figures to a project, allocated by this project's spend.
+  app.post("/api/projects/:id/network-supplier/:networkId/apply", requireEditor, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const project = await storage.getProject(p(req.params.id), orgId);
+    if (!project) return res.status(403).json({ message: "Access denied" });
+    if (project.lockedAt) return res.status(409).json({ message: LOCKED_MESSAGE });
+    const net = await storage.getNetworkSupplier(p(req.params.networkId));
+    if (!net || net.revokedAt) return res.status(404).json({ message: "This supplier is no longer in the network." });
+    const body = z.object({
+      spend: z.coerce.number().positive().max(1e12).optional().or(z.literal("")).transform(v => (v === "" ? undefined : v)),
+      spendCurrency: z.string().trim().length(3).toUpperCase().default("USD"),
+      scopeCategory: z.string().regex(/^cat\d{1,2}_[a-z_]+$/).default("cat1_purchased_goods"),
+      replacesEntryId: z.string().max(64).optional().or(z.literal("")).transform(v => v || undefined),
+    }).safeParse(req.body);
+    if (!body.success) return res.status(400).json(formatZodError(body.error));
+    const response = supplierResponseSchema.safeParse(net.response);
+    if (!response.success) return res.status(400).json({ message: "The shared supplier data is incomplete." });
+    const allocation = allocateSupplierEmissions(response.data, body.data.spend, body.data.spendCurrency);
+    if (allocation.tco2e == null) return res.status(400).json({ message: allocation.explanation });
+    const userId = (req.user as any)?.id;
+    const r = response.data;
+    const calc = calculateDirectCo2e(allocation.tco2e, "tCO2e", `Headwaters supplier network: ${r.companyName} (${r.reportingYear})`);
+    const entry = await storage.createEmissionEntry({
+      projectId: project.id, scope: 3, scopeCategory: body.data.scopeCategory,
+      description: `${net.displayName} (supplier-specific)`, activityData: allocation.tco2e, activityUnit: "tCO2e",
+      customFactorSource: `Headwaters supplier network: ${r.companyName} ${r.reportingYear}${r.thirdPartyVerified ? ", third-party verified" : ""}`,
+      co2Emissions: calc.co2_kg, ch4Emissions: calc.ch4_kg, n2oEmissions: calc.n2o_kg, totalCo2e: calc.co2e_kg,
+      dataQuality: r.thirdPartyVerified ? "measured" : "calculated",
+      evidenceReference: `Supplier network ${net.id}`,
+      notes: `${allocation.explanation}${allocation.warnings.length ? ` Notes: ${allocation.warnings.join(" ")}` : ""} Shared by the supplier through the Headwaters network.`,
+      calculationMethod: `Supplier-specific method: ${allocation.method === "supplier_allocated" ? "allocation provided by the supplier" : "supplier emissions allocated by revenue share"}`,
+      verificationStatus: "unverified", methodologyReference: "GHG Protocol Scope 3 Standard, supplier-specific method", gwpSource: calc.gwpUsed,
+    } as any);
+    let replaced: string | null = null;
+    if (body.data.replacesEntryId) {
+      const existing = await storage.getEmissionEntry(body.data.replacesEntryId, orgId);
+      if (existing && existing.projectId === project.id) {
+        await storage.deleteEmissionEntry(existing.id); replaced = existing.id;
+        await storage.createAuditLog({ organizationId: orgId, projectId: project.id, action: "delete_emission_entry", entityType: "emission_entry", entityId: existing.id, previousValue: existing, userId, notes: `Replaced estimate with network supplier data from ${net.displayName}` });
+      }
+    }
+    await storage.incrementNetworkSupplierApplied(net.id);
+    await storage.createAuditLog({ organizationId: orgId, projectId: project.id, action: "apply_network_supplier", entityType: "emission_entry", entityId: entry.id, newValue: entry, userId, notes: `Applied Headwaters network data for ${net.displayName}: ${allocation.explanation}` });
+    res.json({ entryId: entry.id, replacedEntryId: replaced, tco2e: allocation.tco2e });
+  });
+
+  // Public: a supplier manages or withdraws what they shared with the network.
+  app.get("/api/public/network-supplier/:token", supplierPublicLimit, async (req, res) => {
+    const net = await storage.getNetworkSupplierByToken(p(req.params.token));
+    if (!net) return res.status(404).json({ message: "This link is not valid." });
+    const r = supplierResponseSchema.safeParse(net.response);
+    res.json({ displayName: net.displayName, domain: net.domain, reportingYear: net.reportingYear, thirdPartyVerified: net.thirdPartyVerified, timesApplied: net.timesApplied, revoked: !!net.revokedAt, response: r.success ? r.data : null });
+  });
+
+  app.post("/api/public/network-supplier/:token/revoke", supplierPublicLimit, async (req, res) => {
+    const net = await storage.getNetworkSupplierByToken(p(req.params.token));
+    if (!net) return res.status(404).json({ message: "This link is not valid." });
+    await storage.updateNetworkSupplier(net.id, { revokedAt: new Date() });
+    res.json({ revoked: true });
+  });
+
+  app.post("/api/public/network-supplier/:token", supplierPublicLimit, async (req, res) => {
+    const net = await storage.getNetworkSupplierByToken(p(req.params.token));
+    if (!net) return res.status(404).json({ message: "This link is not valid." });
+    const parsed = supplierResponseSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json(formatZodError(parsed.error));
+    const updated = await storage.updateNetworkSupplier(net.id, { response: parsed.data as Record<string, unknown>, reportingYear: parsed.data.reportingYear, thirdPartyVerified: !!parsed.data.thirdPartyVerified, displayName: parsed.data.companyName || net.displayName, revokedAt: null });
+    res.json({ updated: true, displayName: updated!.displayName });
+  });
+
   // Public: the supplier's form. The 64-character token is the only credential.
   app.get("/api/public/supplier-requests/:token", supplierPublicLimit, async (req, res) => {
     const row = await storage.getSupplierRequestByToken(p(req.params.token));
@@ -2835,11 +2924,23 @@ export async function registerRoutes(
       reportingYear: parsed.data.reportingYear, response: parsed.data as Record<string, unknown>,
       thirdPartyVerified: !!parsed.data.thirdPartyVerified, sourceRequestId: row.id,
     });
+    let networkManageUrl: string | null = null;
+    if (parsed.data.shareWithNetwork) {
+      // Only the supplier's own company-level figures are shared, never any buyer's spend or allocation.
+      const domain = normalizeDomain(parsed.data.companyDomain || "") || normalizeDomain(row.supplierEmail || "");
+      const existing = (await storage.findNetworkSuppliersByName(normalizeSupplierName(parsed.data.companyName || row.supplierName))).find(x => (x.domain && domain) ? x.domain === domain : true);
+      const net = await storage.upsertNetworkSupplier({
+        normalizedName: normalizeSupplierName(parsed.data.companyName || row.supplierName), displayName: parsed.data.companyName || row.supplierName,
+        domain: domain || null, matchDomain: domain || null, response: parsed.data as Record<string, unknown>, reportingYear: parsed.data.reportingYear,
+        thirdPartyVerified: !!parsed.data.thirdPartyVerified, shareToken: existing?.shareToken || randomBytes(32).toString("hex"), contributedByOrg: row.organizationId,
+      });
+      networkManageUrl = `${getAppUrl(req)}/supplier-network/${net.shareToken}`;
+    }
     await storage.createAuditLog({
       organizationId: row.organizationId, projectId: row.projectId, action: "supplier_response", entityType: "supplier_request",
-      entityId: row.id, newValue: parsed.data, notes: `${parsed.data.companyName} responded to the data request`,
+      entityId: row.id, newValue: parsed.data, notes: `${parsed.data.companyName} responded to the data request${parsed.data.shareWithNetwork ? " and shared with the Headwaters network" : ""}`,
     });
-    res.json(publicSupplierView(updated!));
+    res.json({ ...publicSupplierView(updated!), sharedWithNetwork: !!parsed.data.shareWithNetwork, networkManageUrl });
   });
 
   // List ALL emission entries for the current org (used by the dashboard overview).

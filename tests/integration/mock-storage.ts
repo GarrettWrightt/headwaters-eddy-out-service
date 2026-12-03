@@ -6,7 +6,7 @@ import type { IStorage } from "../../server/storage";
 import type {
   User, InsertUser, Client, InsertClient, Project, InsertProject,
   EmissionFactor, InsertEmissionFactor, EmissionEntry, InsertEmissionEntry,
-  AuditLog, InsertAuditLog, Document, InsertDocument, ReductionTarget, InsertReductionTarget, Scope2Instrument, SupplierRequest, SupplierProfile, ComplianceObligation, BenchmarkSample, IngestionSource, ProjectShare, ReductionAction, DataTask, ProjectTemplate,
+  AuditLog, InsertAuditLog, Document, InsertDocument, ReductionTarget, InsertReductionTarget, Scope2Instrument, SupplierRequest, SupplierProfile, NetworkSupplier, ComplianceObligation, BenchmarkSample, IngestionSource, ProjectShare, ReductionAction, DataTask, ProjectTemplate,
   Organization, InsertOrganization, Invitation, InsertInvitation, PasswordResetToken,
   TelemetryMeterReading, InsertTelemetryMeterReading,
 } from "../../shared/schema";
@@ -29,6 +29,7 @@ export function createMockStorage(): IStorage {
   const scope2Instruments = new Map<string, Scope2Instrument>();
   const supplierRequests = new Map<string, SupplierRequest>();
   const supplierProfiles = new Map<string, SupplierProfile>();
+  const networkSuppliers = new Map<string, NetworkSupplier>();
   const complianceObligations = new Map<string, ComplianceObligation>();
   const benchmarkSamples = new Map<string, BenchmarkSample>();
   const ingestionSources = new Map<string, IngestionSource>();
@@ -488,6 +489,20 @@ export function createMockStorage(): IStorage {
     async createComplianceObligation(o) { const created = { id: nextId(), createdAt: new Date(), dueDate: null, status: "tracking", filedAt: null, notes: null, createdBy: null, ...o } as ComplianceObligation; complianceObligations.set(created.id, created); return created; },
     async updateComplianceObligation(id, fields) { const o = complianceObligations.get(id); if (!o) return undefined; const u = { ...o, ...fields }; complianceObligations.set(id, u); return u; },
     async deleteComplianceObligation(id, organizationId) { const o = complianceObligations.get(id); if (!o || o.organizationId !== organizationId) return false; complianceObligations.delete(id); return true; },
+
+    async findNetworkSuppliersByName(normalizedName) { return [...networkSuppliers.values()].filter(x => x.normalizedName === normalizedName && !x.revokedAt); },
+    async getNetworkSupplier(id) { return networkSuppliers.get(id); },
+    async getNetworkSupplierByToken(token) { return [...networkSuppliers.values()].find(x => x.shareToken === token); },
+    async upsertNetworkSupplier(sp) {
+      const cands = [...networkSuppliers.values()].filter(x => x.normalizedName === sp.normalizedName);
+      const existing = cands.find(c => (c.domain && sp.matchDomain) ? c.domain === sp.matchDomain : (!c.domain || !sp.matchDomain) && c.revokedAt == null);
+      if (existing) { const u = { ...existing, displayName: sp.displayName, domain: sp.domain ?? existing.domain, response: sp.response, reportingYear: sp.reportingYear, thirdPartyVerified: sp.thirdPartyVerified, revokedAt: null, updatedAt: new Date() } as NetworkSupplier; networkSuppliers.set(existing.id, u); return u; }
+      const created = { id: nextId(), createdAt: new Date(), updatedAt: new Date(), consentedAt: new Date(), revokedAt: null, domain: null, reportingYear: null, thirdPartyVerified: false, contributedByOrg: null, timesApplied: 0, ...sp } as NetworkSupplier;
+      networkSuppliers.set(created.id, created); return created;
+    },
+    async updateNetworkSupplier(id, fields) { const x = networkSuppliers.get(id); if (!x) return undefined; const u = { ...x, ...fields, updatedAt: new Date() }; networkSuppliers.set(id, u); return u; },
+    async incrementNetworkSupplierApplied(id) { const x = networkSuppliers.get(id); if (x) networkSuppliers.set(id, { ...x, timesApplied: x.timesApplied + 1 }); },
+    async countNetworkSuppliers() { return [...networkSuppliers.values()].filter(x => !x.revokedAt).length; },
 
     async getSupplierProfiles(organizationId) { return [...supplierProfiles.values()].filter(x => x.organizationId === organizationId); },
     async getSupplierProfile(id, organizationId) { const x = supplierProfiles.get(id); return x && x.organizationId === organizationId ? x : undefined; },

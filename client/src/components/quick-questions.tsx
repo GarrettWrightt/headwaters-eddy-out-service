@@ -14,7 +14,6 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { openAssistant } from "@/components/assistant-widget";
 import { trackEvent } from "@/lib/analytics";
 import { SCOPE_STEPS, FACTOR_SOURCE } from "@/lib/guided-questions";
-import { VerificationGate } from "@/components/verification-gate";
 import {
   CheckCircle2,
   ArrowRight,
@@ -64,10 +63,6 @@ export function QuickQuestions({ projectId, projectCountry, onDone }: QuickQuest
   const [matchedFactors, setMatchedFactors] = useState<Record<string, BestMatchResult>>({});
   const [loadingFactors, setLoadingFactors] = useState(false);
   const [answerCountry, setAnswerCountry] = useState(projectCountry);
-
-  // Verification gate — shown before saving the final scope
-  const [showGate, setShowGate] = useState(false);
-  const [gateEntryCount, setGateEntryCount] = useState(0);
 
   const [prefillBanner, setPrefillBanner] = useState(false);
 
@@ -190,7 +185,6 @@ export function QuickQuestions({ projectId, projectCountry, onDone }: QuickQuest
         queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId, "entries"] });
         trackEvent("emission_entry_created", { project_id: projectId, source: "quick_questions" });
       }
-      setShowGate(false);
       const nextIdx = stepIndex + 1;
       setStepIndex(nextIdx);
       setNeedsOpen(true);
@@ -199,21 +193,6 @@ export function QuickQuestions({ projectId, projectCountry, onDone }: QuickQuest
     } finally {
       setSaving(false);
     }
-  };
-
-  // For the final scope: count non-zero answers and show the gate before saving
-  const handleLastScopeFinish = () => {
-    if (!currentScope) return;
-    const count = currentScope.questions.filter((q) => {
-      const v = answers[q.key];
-      return v !== undefined && v !== "" && Number(v) > 0;
-    }).length;
-    if (count === 0) {
-      setStepIndex(stepIndex + 1);
-      return;
-    }
-    setGateEntryCount(count);
-    setShowGate(true);
   };
 
   // Done screen
@@ -235,19 +214,6 @@ export function QuickQuestions({ projectId, projectCountry, onDone }: QuickQuest
           Done <CheckCircle2 className="h-4 w-4 ml-1" />
         </Button>
       </div>
-    );
-  }
-
-  // Verification gate — shown after the last scope's questions
-  if (showGate) {
-    return (
-      <VerificationGate
-        entryCount={gateEntryCount}
-        isPending={saving}
-        onBack={() => setShowGate(false)}
-        onVerified={saveScopeAndContinue}
-        data-testid="quick-questions-gate"
-      />
     );
   }
 
@@ -410,16 +376,16 @@ export function QuickQuestions({ projectId, projectCountry, onDone }: QuickQuest
             <HelpCircle className="h-4 w-4 mr-1" /> Need help?
           </Button>
           <Button
-            onClick={isLastScope ? handleLastScopeFinish : saveScopeAndContinue}
+            onClick={saveScopeAndContinue}
             disabled={saving || loadingFactors}
             data-testid="button-qq-continue"
           >
             {saving ? (
               <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Saving…</>
             ) : isLastScope ? (
-              <>Review & finish <ArrowRight className="h-4 w-4 ml-1" /></>
+              <>Save &amp; finish <CheckCircle2 className="h-4 w-4 ml-1" /></>
             ) : (
-              <>Save & next <ArrowRight className="h-4 w-4 ml-1" /></>
+              <>Save &amp; next <ArrowRight className="h-4 w-4 ml-1" /></>
             )}
           </Button>
         </div>

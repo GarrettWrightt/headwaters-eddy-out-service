@@ -73,7 +73,6 @@ export function buildInventoryWorkflow({
     errors, reviews, missingEvidence, assessment,
     coverage: count("coverage"),
     estimates: records.filter(e => ["estimated", "extrapolated"].includes(e.dataQuality || "")).length,
-    unsigned: records.filter(e => !e.verificationStatus || e.verificationStatus === "unverified").length,
     boundaryLines: boundaryReportLines(project.inventoryBoundary),
     stages: [
       { key: "collect", title: "Collect data", status: !entriesKnown ? stageStatus : records.length ? `${records.length} saved entries` : "No entries yet",
