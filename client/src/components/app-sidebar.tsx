@@ -115,6 +115,7 @@ export function AppSidebar() {
         },
         { title: "Inbox", url: "/inbox", icon: Inbox },
         { title: "Compliance", url: "/compliance", icon: CalendarClock },
+        { title: "Why Headwaters", url: "/why", icon: Sparkles },
       ]
     : [
         { title: "Dashboard", url: "/", icon: LayoutDashboard },

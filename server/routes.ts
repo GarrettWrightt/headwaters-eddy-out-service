@@ -55,7 +55,7 @@ import { sendVerificationEmail, sendPasswordResetEmail, sendVerificationStatusEm
 import { getUncachableStripeClient, getStripePublishableKey } from "./stripeClient";
 import { db } from "./db";
 import { sql } from "drizzle-orm";
-import { effectivePlanTier, isApprovedBetaEmail, isBetaMode, isDemoUsername, isProduction } from "./beta";
+import { betaAllowedEmails, effectivePlanTier, isApprovedBetaEmail, isBetaMode, isDemoUsername, isProduction } from "./beta";
 import { createRateLimiter, protectBrowserWrites } from "./request-protection";
 import { activityUnitsCompatible, convertActivity, isUSCountry } from "@shared/activity-units";
 import { registerLogoRoutes } from "./logo-routes";
@@ -306,7 +306,7 @@ export async function registerRoutes(
   app.get("/api/health", (_req, res) => {
     // Lists remaining setup steps without revealing any values.
     const emailReady = Boolean(process.env.SENDGRID_API_KEY || (process.env.SMTP_USER && process.env.SMTP_PASS));
-    const allowListed = (process.env.BETA_ALLOWED_EMAILS || "").split(",").filter(e => e.trim()).length;
+    const allowListed = betaAllowedEmails().length;
     const todo: string[] = [];
     if (isProduction() && !emailReady) todo.push("Add SMTP_USER and SMTP_PASS (or SENDGRID_API_KEY) so sign-up verification emails can be sent.");
     if (isProduction() && !allowListed) todo.push("Add BETA_ALLOWED_EMAILS with the email addresses allowed to sign up.");
