@@ -16,7 +16,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 
-type Props = { project: Project; entries: EmissionEntry[]; canWrite: boolean };
+type Props = { project: Project; entries: EmissionEntry[]; canWrite: boolean; defaultExpanded?: boolean };
 type Draft = { status: BoundaryDecision["status"] | ""; reason: string };
 
 const statusTone: Record<BoundaryDecision["status"], string> = {
@@ -26,9 +26,18 @@ const statusTone: Record<BoundaryDecision["status"], string> = {
   awaiting_assessment: "border-sky-300 bg-sky-50 text-sky-800 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-300",
 };
 
-export default function InventoryBoundaryPanel({ project, entries, canWrite }: Props) {
+// Summary dot colour per status, drawn from the app's chart palette.
+const statusDot: Record<BoundaryDecision["status"], string> = {
+  applicable: "hsl(var(--chart-1))",
+  excluded: "hsl(var(--chart-2))",
+  not_relevant: "hsl(var(--muted-foreground))",
+  awaiting_assessment: "hsl(var(--chart-5))",
+};
+
+export default function InventoryBoundaryPanel({ project, entries, canWrite, defaultExpanded = false }: Props) {
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [openTarget, setOpenTarget] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(defaultExpanded);
   const [feedback, setFeedback] = useState<{ target: string; message: string; error?: boolean } | null>(null);
 
   const groupedTargets = useMemo(
@@ -38,6 +47,17 @@ export default function InventoryBoundaryPanel({ project, entries, canWrite }: P
       categories: scopeCategories[scope as 1 | 2 | 3],
     })),
     [],
+  );
+
+  // One calm line per scope for the default view.
+  const scopeSummary = useMemo(
+    () => [1, 2, 3].map((scope) => {
+      const overall = effectiveBoundary(project.inventoryBoundary, scope);
+      const categories = scopeCategories[scope as 1 | 2 | 3];
+      const adjusted = categories.filter((c) => project.inventoryBoundary?.[`category:${scope}:${c.key}`]).length;
+      return { scope, status: overall?.status as BoundaryDecision["status"] | undefined, adjusted };
+    }),
+    [project.inventoryBoundary],
   );
 
   const saveMutation = useMutation({
@@ -193,46 +213,78 @@ export default function InventoryBoundaryPanel({ project, entries, canWrite }: P
 
   return (
     <Card className="overflow-hidden">
-      <CardHeader className="border-b bg-muted/20 px-4 py-4 sm:px-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <CardTitle className="text-lg">Inventory boundary</CardTitle>
-            <p className="mt-1 max-w-3xl text-xs leading-relaxed text-muted-foreground">
-              Document which emissions are considered and why. Unrecorded areas are unknown—not presumed in or out.
-            </p>
-          </div>
-          <span className="rounded-md border bg-background px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
-            Evidence-led record
-          </span>
-        </div>
+      <CardHeader className="px-4 py-4 sm:px-5">
+        <CardTitle className="font-serif text-lg font-medium">Inventory boundary</CardTitle>
+        <p className="mt-1 max-w-2xl text-sm leading-relaxed text-muted-foreground">
+          What you are counting, and anything you have chosen to leave out. This is a record for reviewers; it does not change your totals.
+        </p>
       </CardHeader>
       <CardContent className="p-0">
-        {conflicts > 0 && (
-          <div role="note" className="flex gap-2 border-b border-amber-300/70 bg-amber-50/70 px-4 py-2.5 text-xs leading-relaxed text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/20 dark:text-amber-200">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>{conflicts} {conflicts === 1 ? "entry is" : "entries are"} in an area marked excluded or not relevant. Entries remain counted in totals; this decision does not remove or adjust them.</span>
-          </div>
-        )}
+        {/* Default view: one calm line per scope. */}
         <div className="divide-y">
-          {groupedTargets.map(({ scope, targets, categories }) => (
-            <section key={scope} aria-labelledby={`boundary-scope-${scope}`}>
-              <div className="flex items-center justify-between bg-muted/10 px-3 py-2 sm:px-4">
-                <h3 id={`boundary-scope-${scope}`} className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Scope {scope}</h3>
-                <span className="text-[11px] text-muted-foreground">
-                  {targets.slice(1).filter((target) => effectiveBoundary(project.inventoryBoundary, scope, target.category)).length}/{categories.length} categories have an effective decision
-                </span>
-              </div>
-              {renderTarget(targets[0])}
-              {targets.slice(1).map((target) => {
-                const category = categories.find((item) => item.key === target.category);
-                return renderTarget(target, category?.label ?? target.category);
-              })}
-            </section>
+          {scopeSummary.map((s) => (
+            <div key={s.scope} className="flex items-center gap-3 px-4 py-3 sm:px-5">
+              <span
+                className="h-2.5 w-2.5 shrink-0 rounded-full"
+                style={{ backgroundColor: s.status ? statusDot[s.status] : "hsl(var(--muted-foreground) / 0.35)" }}
+              />
+              <span className="text-sm font-medium">Scope {s.scope}</span>
+              <span className="text-sm text-muted-foreground">
+                {s.status ? boundaryStatuses[s.status] : "Not set yet"}
+              </span>
+              {s.adjusted > 0 && (
+                <span className="ml-auto text-xs text-muted-foreground">{s.adjusted} {s.adjusted === 1 ? "category" : "categories"} adjusted</span>
+              )}
+            </div>
           ))}
         </div>
-        <div className="border-t bg-muted/15 px-4 py-3 text-xs leading-relaxed text-muted-foreground">
-          {boundaryDisclaimer}
+
+        {conflicts > 0 && (
+          <div role="note" className="flex gap-2 border-t border-amber-300/70 bg-amber-50/70 px-4 py-2.5 text-xs leading-relaxed text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/20 dark:text-amber-200 sm:px-5">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{conflicts} {conflicts === 1 ? "entry sits" : "entries sit"} in an area marked excluded or not relevant. They stay counted in your totals; this record does not remove them.</span>
+          </div>
+        )}
+
+        <div className="border-t px-4 py-2.5 sm:px-5">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-8 gap-1.5 px-2 text-sm"
+            aria-expanded={expanded}
+            aria-controls="boundary-detail"
+            onClick={() => setExpanded((value) => !value)}
+          >
+            {expanded ? "Hide details" : canWrite ? "Review boundary decisions" : "View boundary decisions"}
+            <ChevronDown className={`h-3.5 w-3.5 transition-transform duration-200 ${expanded ? "rotate-180" : ""}`} />
+          </Button>
         </div>
+
+        {expanded && (
+          <div id="boundary-detail" className="border-t">
+            <div className="divide-y">
+              {groupedTargets.map(({ scope, targets, categories }) => (
+                <section key={scope} aria-labelledby={`boundary-scope-${scope}`}>
+                  <div className="flex items-center justify-between bg-muted/10 px-3 py-2 sm:px-4">
+                    <h3 id={`boundary-scope-${scope}`} className="text-xs font-semibold text-muted-foreground">Scope {scope}</h3>
+                    <span className="text-[11px] text-muted-foreground">
+                      {targets.slice(1).filter((target) => effectiveBoundary(project.inventoryBoundary, scope, target.category)).length}/{categories.length} categories decided
+                    </span>
+                  </div>
+                  {renderTarget(targets[0])}
+                  {targets.slice(1).map((target) => {
+                    const category = categories.find((item) => item.key === target.category);
+                    return renderTarget(target, category?.label ?? target.category);
+                  })}
+                </section>
+              ))}
+            </div>
+            <div className="border-t bg-muted/15 px-4 py-3 text-xs leading-relaxed text-muted-foreground sm:px-5">
+              {boundaryDisclaimer}
+            </div>
+          </div>
+        )}
       </CardContent>
     </Card>
   );

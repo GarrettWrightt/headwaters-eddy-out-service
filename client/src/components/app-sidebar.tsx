@@ -4,6 +4,7 @@ import {
   CalendarClock,
   Sparkles,
   BarChart3,
+  FileBarChart,
   Users,
   FolderKanban,
   Database,
@@ -48,9 +49,10 @@ import { useAuth } from "@/hooks/use-auth";
 import { useAppConfig } from "@/hooks/use-app-config";
 
 const dataItems = [
+  { title: "Reports", url: "/reports", icon: FileBarChart },
   { title: "Emission Factors", url: "/emission-factors", icon: Database },
   { title: "Import Data", url: "/import", icon: Upload },
-  { title: "Data Validation", url: "/data-validation", icon: ShieldCheck },
+  { title: "Data check", url: "/data-validation", icon: ShieldCheck },
   { title: "Reduction Targets", url: "/reduction-targets", icon: Target },
 ];
 
@@ -108,6 +110,7 @@ export function AppSidebar() {
         { title: "Dashboard", url: "/", icon: LayoutDashboard },
         { title: "Guides", url: "/guides", icon: BookOpen },
         { title: "Projects", url: "/projects", icon: FolderKanban },
+        { title: "Reports", url: "/reports", icon: FileBarChart },
         {
           title: "My Company",
           url: user?.companyClientId ? `/clients/${user.companyClientId}` : "/clients",
@@ -115,6 +118,7 @@ export function AppSidebar() {
         },
         { title: "Inbox", url: "/inbox", icon: Inbox },
         { title: "Compliance", url: "/compliance", icon: CalendarClock },
+        { title: "Why Headwaters", url: "/why", icon: Sparkles },
       ]
     : [
         { title: "Dashboard", url: "/", icon: LayoutDashboard },

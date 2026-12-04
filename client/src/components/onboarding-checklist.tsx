@@ -62,21 +62,39 @@ export function useOnboardingDismissed() {
   return { dismissed, dismiss: () => mutation.mutate() };
 }
 
-function buildSteps(status: OnboardingStatus, reportDone: boolean): Step[] {
+function buildSteps(
+  status: OnboardingStatus,
+  reportDone: boolean,
+  opts: { isBusiness: boolean; companyHref: string },
+): Step[] {
+  const firstStep: Step = opts.isBusiness
+    ? {
+        id: "client",
+        title: "Your company profile",
+        description: "Your company is set up as the subject of your GHG inventory.",
+        icon: Building2,
+        href: opts.companyHref,
+        cta: "View company",
+        done: status.hasClient,
+      }
+    : {
+        id: "client",
+        title: "Add your first client",
+        description: "Create a client record to organise all their GHG inventory data.",
+        icon: Building2,
+        href: "/clients",
+        cta: "Go to Clients",
+        done: status.hasClient,
+      };
+
   return [
-    {
-      id: "client",
-      title: "Add your first client",
-      description: "Create a client record to organise all their GHG inventory data.",
-      icon: Building2,
-      href: "/clients",
-      cta: "Go to Clients",
-      done: status.hasClient,
-    },
+    firstStep,
     {
       id: "project",
       title: "Create a project",
-      description: "A project represents a single GHG inventory reporting period.",
+      description: opts.isBusiness
+        ? "A project is one reporting period, like this year's carbon footprint."
+        : "A project represents a single GHG inventory reporting period.",
       icon: FolderKanban,
       href: "/projects",
       cta: "Go to Projects",
@@ -84,8 +102,10 @@ function buildSteps(status: OnboardingStatus, reportDone: boolean): Step[] {
     },
     {
       id: "entry",
-      title: "Add emission entries",
-      description: "Log activity data and apply emission factors across Scopes 1, 2, and 3.",
+      title: opts.isBusiness ? "Add your emissions data" : "Add emission entries",
+      description: opts.isBusiness
+        ? "Log your activity across Scopes 1, 2, and 3. Guided Setup walks you through it."
+        : "Log activity data and apply emission factors across Scopes 1, 2, and 3.",
       icon: BarChart3,
       href: "/projects",
       cta: "Open a Project",
@@ -94,7 +114,9 @@ function buildSteps(status: OnboardingStatus, reportDone: boolean): Step[] {
     {
       id: "report",
       title: "Generate your first report",
-      description: "Download a GHG Protocol–compliant CSV or DOCX report from a project.",
+      description: opts.isBusiness
+        ? "Download a GHG Protocol report to share or submit."
+        : "Download a GHG Protocol–compliant CSV or DOCX report from a project.",
       icon: FileBarChart,
       href: "/projects",
       cta: "Open a Project",
@@ -104,10 +126,13 @@ function buildSteps(status: OnboardingStatus, reportDone: boolean): Step[] {
 }
 
 export function OnboardingChecklist({ status, compact = false }: OnboardingChecklistProps) {
+  const { user } = useAuth();
   const { dismissed, dismiss } = useOnboardingDismissed();
   const { reportDone } = useReportDone();
 
-  const steps = buildSteps(status, reportDone);
+  const isBusiness = user?.userType === "business";
+  const companyHref = user?.companyClientId ? `/clients/${user.companyClientId}` : "/clients";
+  const steps = buildSteps(status, reportDone, { isBusiness, companyHref });
   const completedCount = steps.filter((s) => s.done).length;
   const allDone = completedCount === steps.length;
   const pct = (completedCount / steps.length) * 100;

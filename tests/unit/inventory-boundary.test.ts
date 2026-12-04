@@ -75,11 +75,22 @@ describe("Inventory boundary decisions", () => {
     expect(html).toContain("All recorded entries remain");
     expect(boundaryReportLines({})[0]).toContain("No explicit reporting-boundary decisions");
   });
-  it("renders all categories and full reasons in read-only mode without editing controls", () => {
+  it("keeps the default view calm: a per-scope summary with details behind a toggle", () => {
     const reason = "A detailed rationale ".repeat(60);
     const project = { id: "p", inventoryBoundary: { "scope:3": decision("not_relevant", reason) } } as Project;
     const html = renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() },
       createElement(InventoryBoundaryPanel, { project, entries: [], canWrite: false })));
+    // Summary line per scope, but the long rationale and category matrix stay hidden until asked for.
+    expect(html).toContain("Not relevant");
+    expect(html).toContain("View boundary decisions");
+    expect(html).not.toContain(reason);
+    expect(html).not.toContain("Investments");
+  });
+  it("renders all categories and full reasons in read-only mode without editing controls", () => {
+    const reason = "A detailed rationale ".repeat(60);
+    const project = { id: "p", inventoryBoundary: { "scope:3": decision("not_relevant", reason) } } as Project;
+    const html = renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() },
+      createElement(InventoryBoundaryPanel, { project, entries: [], canWrite: false, defaultExpanded: true })));
     expect(html).toContain(reason);
     expect(html).toContain("Investments");
     expect(html).toContain("inherited");

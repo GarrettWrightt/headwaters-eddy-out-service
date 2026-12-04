@@ -376,7 +376,7 @@ export default function GHGReport() {
                 </p>
                 {verification && verification.summary.total > 0 && (
                   <p className="text-muted-foreground mt-2" data-testid="text-report-double-check">
-                    An automated data double-check independently re-validated each entry's underlying data
+                    An automated data check independently re-validated each entry's underlying data
                     (calculation, completeness, evidence, and plausibility):{" "}
                     <strong>
                       {Math.round((verification.summary.verified / verification.summary.total) * 100)}% of entries
@@ -835,7 +835,7 @@ export default function GHGReport() {
           <p className="mt-3">
             <Link href={`/projects/${id}/audit-document`}>
               <span className="text-primary hover:underline cursor-pointer">
-                View full Audit Trail Document →
+                View full Audit Trail Document
               </span>
             </Link>
           </p>

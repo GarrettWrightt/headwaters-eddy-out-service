@@ -15,7 +15,7 @@ import { useEffect, useState } from "react";
 import { InventoryWorkspace, ProjectAccessNotice } from "@/components/inventory-workspace";
 import { projectSelectionState } from "@/lib/inventory-workflow";
 import { useToast } from "@/hooks/use-toast";
-import { formatEmissions, formatEmissionsShort } from "@/lib/utils";
+import { formatEmissionsSet, formatEmissionsShort } from "@/lib/utils";
 import {
   BarChart,
   Bar,
@@ -46,6 +46,14 @@ export default function Reports() {
     queryKey: ["/api/emission-entries"],
   });
 
+  // A business org usually has a single project; preselect it so the submit
+  // actions show straight away instead of the "pick a project" hint.
+  useEffect(() => {
+    if (projects && projects.length === 1 && !new URLSearchParams(search).get("project")) {
+      setSelectedProjectId(projects[0].id);
+    }
+  }, [projects]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const filteredEntries = selectedProjectId === "all"
     ? entries || []
     : entries?.filter((e) => e.projectId === selectedProjectId) || [];
@@ -74,10 +82,24 @@ export default function Reports() {
       const res = await fetch(url);
       if (!res.ok) throw new Error("Report download failed");
       const blob = await res.blob();
+      // The change log only has rows once edits are made inside Headwaters. A
+      // freshly imported or seeded inventory produces a header-only file, which
+      // reads as broken, so explain it instead of a silent "success".
+      if (type === "audit-report") {
+        const text = await blob.text();
+        const rows = text.trim().split("\n").filter(Boolean);
+        if (rows.length <= 1) {
+          toast({
+            title: "No change log entries yet",
+            description: "The change log records edits made inside Headwaters. There are none to export yet. Open a project's Audit trail document for the full entry-by-entry record.",
+          });
+          return;
+        }
+      }
       const blobUrl = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = blobUrl;
-      a.download = `${type}_${new Date().toISOString().slice(0, 10)}.csv`;
+      a.download = `${type === "report" ? "data-export" : "change-log"}_${new Date().toISOString().slice(0, 10)}.csv`;
       a.click();
       URL.revokeObjectURL(blobUrl);
       toast({ title: "Downloaded successfully" });
@@ -86,11 +108,29 @@ export default function Reports() {
     }
   };
 
+  const downloadDocx = async (projectId: string) => {
+    try {
+      toast({ title: "Generating report…", description: "This may take a few seconds." });
+      const res = await fetch(`/api/projects/${projectId}/report/docx`);
+      if (!res.ok) throw new Error("failed");
+      const blob = await res.blob();
+      const proj = projects?.find((p) => p.id === projectId);
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = blobUrl;
+      a.download = `${proj?.name || "report"}_GHG_Report.docx`;
+      a.click();
+      URL.revokeObjectURL(blobUrl);
+      toast({ title: "Report downloaded", description: "Open in Microsoft Word or Google Docs." });
+    } catch {
+      toast({ title: "Error generating report", variant: "destructive" });
+    }
+  };
+
   const isLoading = loadingProjects || loadingEntries;
 
-  const scope1Fmt = formatEmissions(scope1Total);
-  const scope2Fmt = formatEmissions(scope2Total);
-  const scope3Fmt = formatEmissions(scope3Total);
+  // Share one unit across the three scope cards so they stay comparable.
+  const [scope1Fmt, scope2Fmt, scope3Fmt] = formatEmissionsSet([scope1Total, scope2Total, scope3Total]);
   const selectionState = projectSelectionState(selectedProjectId, projects, projectsFailed ? "error" : loadingProjects ? "loading" : "success", true);
   if (projectsFailed || ["loading", "unavailable"].includes(selectionState)) return <div className="p-4 md:p-8"><ProjectAccessNotice state={projectsFailed ? "error" : selectionState as "loading" | "unavailable"} retry={() => void retryProjects()} /></div>;
   if (entriesFailed) return <div className="space-y-3 p-4 md:p-8"><p role="alert">Report data could not be loaded. No zero total is inferred.</p><Button onClick={() => void retryEntries()}>Retry report data</Button></div>;
@@ -100,9 +140,9 @@ export default function Reports() {
     <div className="p-4 md:p-8 space-y-6 max-w-7xl mx-auto">
       <div className="flex items-center justify-between flex-wrap gap-4">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight" data-testid="text-reports-title">Reports</h1>
+          <h1 className="font-serif text-3xl font-medium tracking-tight" data-testid="text-reports-title">Reports</h1>
           <p className="text-sm text-muted-foreground mt-1">
-            GHG inventory reports with full calculation transparency
+            Totals and data exports across your projects. The formal GHG report (.docx) and framework PDFs live on each project's page.
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
@@ -246,7 +286,7 @@ export default function Reports() {
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={chartData} layout="vertical" margin={{ left: 20, right: 20 }}>
                   <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="hsl(var(--border))" />
-                  <XAxis type="number" fontSize={11} stroke="hsl(var(--muted-foreground))" tickFormatter={(v) => formatEmissionsShort(v)} />
+                  <XAxis type="number" fontSize={11} stroke="hsl(var(--muted-foreground))" tickFormatter={(v) => (v === 0 ? "0" : formatEmissionsShort(v))} />
                   <YAxis type="category" dataKey="category" width={160} fontSize={10} stroke="hsl(var(--muted-foreground))" />
                   <Tooltip
                     formatter={(value: number) => [formatEmissionsShort(value), "Emissions"]}
@@ -321,7 +361,7 @@ export default function Reports() {
                     <BarChart data={yoyChartData} margin={{ left: 10, right: 10 }}>
                       <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
                       <XAxis dataKey="name" fontSize={10} stroke="hsl(var(--muted-foreground))" />
-                      <YAxis fontSize={11} tickFormatter={(v) => formatEmissionsShort(v)} stroke="hsl(var(--muted-foreground))" />
+                      <YAxis fontSize={11} tickFormatter={(v) => (v === 0 ? "0" : formatEmissionsShort(v))} stroke="hsl(var(--muted-foreground))" />
                       <Tooltip
                         formatter={(value: number) => [formatEmissionsShort(value), ""]}
                         contentStyle={{
@@ -377,43 +417,105 @@ export default function Reports() {
       </Card>
 
       <Card>
-        <CardHeader className="flex flex-row items-center justify-between gap-2">
-          <CardTitle className="text-sm font-medium">Export Options</CardTitle>
+        <CardHeader>
+          <CardTitle className="text-sm font-medium">Download &amp; submit</CardTitle>
         </CardHeader>
-        <CardContent className="space-y-3">
-          <div className="flex items-center justify-between p-3 rounded-md border">
-            <div className="flex items-center gap-3">
-              <FileText className="h-5 w-5 text-primary" />
-              <div>
-                <p className="text-sm font-medium">GHG Inventory Report (CSV)</p>
-                <p className="text-xs text-muted-foreground">Full emissions data with calculation details</p>
+        <CardContent className="space-y-6">
+          {/* Formal reports — the files you hand to a client, auditor, or regulator */}
+          <div className="space-y-3">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Formal reports</p>
+            {selectedProjectId === "all" ? (
+              <div className="rounded-md border border-dashed p-4 text-sm text-muted-foreground" data-testid="formal-reports-hint">
+                Pick a single project above to download its GHG report (.docx) and framework PDFs. These are the files you send to a client, auditor, or regulator.
               </div>
-            </div>
-            <Button
-              variant="outline"
-              disabled={isLoading}
-              onClick={() => downloadReport(selectedProjectId, "report")}
-              data-testid="button-export-inventory"
-            >
-              <Download className="h-4 w-4 mr-1" /> Download
-            </Button>
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => downloadDocx(selectedProjectId)}
+                  className="flex items-start gap-3 rounded-md border p-3 text-left hover-elevate"
+                  data-testid="button-reports-docx"
+                >
+                  <Download className="h-5 w-5 text-primary mt-0.5 shrink-0" />
+                  <div>
+                    <p className="text-sm font-medium">Download report (.docx)</p>
+                    <p className="text-xs text-muted-foreground">The formal GHG report you submit</p>
+                  </div>
+                </button>
+                <Link
+                  href={`/projects/${selectedProjectId}/ghg-report`}
+                  className="flex items-start gap-3 rounded-md border p-3 text-left hover-elevate"
+                  data-testid="link-reports-ghg"
+                >
+                  <FileText className="h-5 w-5 text-primary mt-0.5 shrink-0" />
+                  <div>
+                    <p className="text-sm font-medium">Preview GHG report</p>
+                    <p className="text-xs text-muted-foreground">Read the full report on screen first</p>
+                  </div>
+                </Link>
+                <Link
+                  href={`/projects/${selectedProjectId}/disclosures`}
+                  className="flex items-start gap-3 rounded-md border p-3 text-left hover-elevate"
+                  data-testid="link-reports-disclosures"
+                >
+                  <FileText className="h-5 w-5 text-primary mt-0.5 shrink-0" />
+                  <div>
+                    <p className="text-sm font-medium">Framework disclosures</p>
+                    <p className="text-xs text-muted-foreground">CDP, CSRD and VSME ready PDFs</p>
+                  </div>
+                </Link>
+                <Link
+                  href={`/projects/${selectedProjectId}/audit-document`}
+                  className="flex items-start gap-3 rounded-md border p-3 text-left hover-elevate"
+                  data-testid="link-reports-audit-doc"
+                >
+                  <FileText className="h-5 w-5 text-primary mt-0.5 shrink-0" />
+                  <div>
+                    <p className="text-sm font-medium">Audit trail document</p>
+                    <p className="text-xs text-muted-foreground">Chain of custody for your auditor</p>
+                  </div>
+                </Link>
+              </div>
+            )}
           </div>
-          <div className="flex items-center justify-between p-3 rounded-md border">
-            <div className="flex items-center gap-3">
-              <FileText className="h-5 w-5 text-chart-4" />
-              <div>
-                <p className="text-sm font-medium">Audit Trail Report (CSV)</p>
-                <p className="text-xs text-muted-foreground">Complete change log for compliance review</p>
+
+          {/* Data files — raw spreadsheets for your own records */}
+          <div className="space-y-3">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Data files</p>
+            <div className="flex items-center justify-between p-3 rounded-md border">
+              <div className="flex items-center gap-3">
+                <Download className="h-5 w-5 text-chart-4" />
+                <div>
+                  <p className="text-sm font-medium">Data export (CSV)</p>
+                  <p className="text-xs text-muted-foreground">Every entry with its full calculation trace</p>
+                </div>
               </div>
+              <Button
+                variant="outline"
+                disabled={isLoading}
+                onClick={() => downloadReport(selectedProjectId, "report")}
+                data-testid="button-export-inventory"
+              >
+                <Download className="h-4 w-4 mr-1" /> Download
+              </Button>
             </div>
-            <Button
-              variant="outline"
-              disabled={isLoading}
-              onClick={() => downloadReport(selectedProjectId, "audit-report")}
-              data-testid="button-export-audit"
-            >
-              <Download className="h-4 w-4 mr-1" /> Download
-            </Button>
+            <div className="flex items-center justify-between p-3 rounded-md border">
+              <div className="flex items-center gap-3">
+                <Download className="h-5 w-5 text-chart-4" />
+                <div>
+                  <p className="text-sm font-medium">Change log (CSV)</p>
+                  <p className="text-xs text-muted-foreground">Every edit made inside Headwaters. A newly imported inventory may have none yet.</p>
+                </div>
+              </div>
+              <Button
+                variant="outline"
+                disabled={isLoading}
+                onClick={() => downloadReport(selectedProjectId, "audit-report")}
+                data-testid="button-export-audit"
+              >
+                <Download className="h-4 w-4 mr-1" /> Download
+              </Button>
+            </div>
           </div>
         </CardContent>
       </Card>

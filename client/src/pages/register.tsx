@@ -125,46 +125,50 @@ export default function Register() {
 
   const leftPanelContent = {
     consultant: {
-      quote: "Manage every client's carbon footprint from a single platform.",
-      sub: "Trusted by sustainability consultants worldwide.",
+      title: "Every client's inventory, in one place.",
+      sub: "Keep each engagement's data, factors, and notes together, and hand over a record that stands up to review.",
     },
     business: {
-      quote: "Know your footprint. Own your path to net zero.",
-      sub: "Built for businesses serious about sustainability.",
+      title: "Know your footprint. Show your work.",
+      sub: "Build one careful record of your company's emissions, with every number tied to its source.",
     },
   };
 
-  const panel = userType ? leftPanelContent[userType] : { quote: "Chart your path to a more sustainable stream.", sub: "For consultants and businesses alike." };
+  const panel = userType ? leftPanelContent[userType] : {
+    title: "Know your footprint. Show your work.",
+    sub: "A workspace for consultants and businesses to build a greenhouse-gas inventory they can defend.",
+  };
 
   return (
-    <div className="min-h-screen flex">
-      {/* Left panel */}
-      <div className="hidden lg:flex lg:w-1/2 bg-primary flex-col justify-between p-12">
-        <div className="flex items-center gap-2.5">
-          <div className="h-8 w-8 rounded-lg bg-primary-foreground/20 flex items-center justify-center">
-            <Droplets className="h-4 w-4 text-primary-foreground" />
-          </div>
-          <span className="font-bold text-primary-foreground tracking-tight">Headwaters</span>
+    <div className="flex min-h-screen bg-background text-foreground">
+      {/* Brand panel */}
+      <div className="hidden flex-col justify-between bg-primary p-12 text-primary-foreground lg:flex lg:w-1/2">
+        <Link href="/" className="flex items-center gap-2.5">
+          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary-foreground/15"><Droplets className="h-[18px] w-[18px]" /></span>
+          <span className="font-serif text-xl font-medium">Headwaters</span>
+        </Link>
+        <div className="max-w-md">
+          <h2 className="font-serif text-[2.4rem] font-medium leading-[1.08] tracking-tight">{panel.title}</h2>
+          <p className="mt-5 text-[15px] leading-relaxed text-primary-foreground/75">{panel.sub}</p>
+          <ul className="mt-8 space-y-2.5 border-t border-primary-foreground/15 pt-6 text-sm text-primary-foreground/80">
+            {["Traceable, reviewable records", "Scopes 1, 2, and 3 together", "Free during the closed beta"].map((item) => (
+              <li key={item} className="flex items-center gap-2.5"><span className="h-1.5 w-1.5 rounded-full bg-primary-foreground/50" />{item}</li>
+            ))}
+          </ul>
         </div>
-        <div>
-          <blockquote className="text-primary-foreground/90 text-xl font-medium leading-relaxed mb-3">
-            "{panel.quote}"
-          </blockquote>
-          <p className="text-primary-foreground/60 text-sm">{panel.sub}</p>
-        </div>
-        <p className="text-primary-foreground/40 text-xs">By Eddy Out Sustainability Consulting</p>
+        <p className="text-xs text-primary-foreground/50">By Eddy Out Sustainability Consulting</p>
       </div>
 
       {/* Right panel */}
       <div className="flex-1 flex items-center justify-center px-6 py-8">
         <div className="w-full max-w-md">
           {/* Mobile logo */}
-          <div className="flex items-center gap-2 mb-8 lg:hidden">
+          <Link href="/" className="flex items-center gap-2 mb-8 lg:hidden">
             <div className="h-8 w-8 rounded-lg bg-primary flex items-center justify-center">
               <Droplets className="h-4 w-4 text-primary-foreground" />
             </div>
-            <span className="font-bold tracking-tight">Headwaters</span>
-          </div>
+            <span className="font-serif text-lg font-medium tracking-tight">Headwaters</span>
+          </Link>
 
           {/* Step indicator */}
           <div className="flex items-center gap-2 mb-6">
@@ -176,7 +180,7 @@ export default function Register() {
           {/* Step 1: User type selection */}
           {step === 1 && (
             <>
-              <h1 className="text-2xl font-bold tracking-tight mb-1">How will you use Headwaters?</h1>
+              <h1 className="font-serif text-3xl font-medium tracking-tight mb-1">How will you use Headwaters?</h1>
               <p className="text-muted-foreground text-sm mb-6">This helps us tailor the experience for you.</p>
               <div className="space-y-3 mb-6">
                 {userTypes.map((ut) => (
@@ -254,7 +258,7 @@ export default function Register() {
                 </div>
               )}
 
-              <h1 className="text-2xl font-bold tracking-tight mb-1">
+              <h1 className="font-serif text-3xl font-medium tracking-tight mb-1">
                 {inviteToken ? "Create your account" : config.betaMode ? "Create your beta account" : userType === "business" ? "Set up your account" : "Create your account"}
               </h1>
               <p className="text-muted-foreground text-sm mb-6">

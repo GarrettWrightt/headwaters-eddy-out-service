@@ -53,3 +53,28 @@ export function formatEmissions(valueKg: number): { value: string; unit: string;
 export function formatEmissionsShort(valueKg: number): string {
   return formatEmissions(valueKg).full;
 }
+
+// Format a group of emission figures (e.g. Scope 1/2/3) in ONE shared unit and
+// precision, chosen from the largest value in the set. Formatting each value on
+// its own lets a 5,340 kg figure render as "5.34 tCO2e" next to a 340 kg figure
+// as "340.8 kgCO2e", which reads as if the smaller number were larger. Sharing
+// the unit keeps the figures directly comparable.
+export function formatEmissionsSet(
+  valuesKg: number[],
+): { value: string; unit: string; full: string }[] {
+  const max = valuesKg.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+  const unit: "kgCO2e" | "tCO2e" | "ktCO2e" =
+    max < 1_000 ? "kgCO2e" : max < 1_000_000 ? "tCO2e" : "ktCO2e";
+  const div = unit === "kgCO2e" ? 1 : unit === "tCO2e" ? 1_000 : 1_000_000;
+  const maxScaled = max / div;
+  const digits = maxScaled === 0 ? 0 : maxScaled < 10 ? 2 : maxScaled < 1_000 ? 1 : 0;
+  return valuesKg.map((vKg) => {
+    const sign = vKg < 0 ? "-" : "";
+    const scaled = Math.abs(vKg) / div;
+    const v = `${sign}${scaled.toLocaleString(undefined, {
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+    })}`;
+    return { value: v, unit, full: `${v} ${unit}` };
+  });
+}
