@@ -1051,10 +1051,10 @@ export default function ProjectDetail() {
                       <FileText className="h-5 w-5" />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium flex items-center gap-1.5">
+                      <div className="text-sm font-medium flex items-center gap-1.5">
                         Scan a document (PDF)
                         <Badge variant="secondary" className="text-[10px] px-1.5">Auto</Badge>
-                      </p>
+                      </div>
                       <p className="text-xs text-muted-foreground">Pull data straight from utility bills, receipts, or invoices.</p>
                     </div>
                     <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0" />
@@ -1070,10 +1070,10 @@ export default function ProjectDetail() {
                       <Link2 className="h-5 w-5" />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium flex items-center gap-1.5">
+                      <div className="text-sm font-medium flex items-center gap-1.5">
                         Enter Scope 3 data
                         <Badge variant="secondary" className="text-[10px] px-1.5">15 categories</Badge>
-                      </p>
+                      </div>
                       <p className="text-xs text-muted-foreground">Pick a GHG Protocol category — pre-fills units and factors.</p>
                     </div>
                     <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0" />
