@@ -20,6 +20,7 @@ export function effectivePlanTier(stored?: string | null): PlanTier {
 // rest so the list can change without a deploy.
 const BUILT_IN_BETA_EMAILS = [
   "garrett@eddyoutsustainability.com",
+  "ryan@timehaven.ai",
 ];
 
 /** Lower-cased beta allow-list: the built-in emails plus BETA_ALLOWED_EMAILS. */
