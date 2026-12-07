@@ -187,6 +187,40 @@ describe("Auth Routes", () => {
       expect(res.status).toBe(400);
       expect(res.body.message).toContain("Terms of Service");
     });
+
+    it("leaves a sign-up unverified when the beta is off", async () => {
+      // Default test env: beta is off, so the normal email-verification flow applies.
+      const res = await request(app).post("/api/auth/register").send({
+        username: "alice",
+        password: "password123",
+        userType: "business",
+        companyName: "Blue Harbor Coffee",
+        email: "alice@example.com",
+        agreedToTerms: true,
+      });
+      expect(res.status).toBe(201);
+      expect(res.body.emailVerified).toBe(false);
+    });
+
+    it("auto-verifies beta sign-ups so testers aren't locked out by the verification gate", async () => {
+      // The closed beta has no outbound email; without auto-verify, the production
+      // /api gate would 403 every data route for a new tester with no way to clear it.
+      vi.stubEnv("BETA_MODE", "true");
+      try {
+        const res = await request(app).post("/api/auth/register").send({
+          username: "betabob",
+          password: "password123",
+          userType: "business",
+          companyName: "Blue Harbor Coffee",
+          email: "bob@example.com",
+          agreedToTerms: true,
+        });
+        expect(res.status).toBe(201);
+        expect(res.body.emailVerified).toBe(true);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
   });
 
   describe("POST /api/auth/login", () => {

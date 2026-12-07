@@ -439,6 +439,12 @@ export async function registerRoutes(
       }
 
       const verificationToken = randomBytes(32).toString("hex");
+      // The closed beta is gated by an email allow-list and has no outbound email,
+      // so confirming an address by clicking a link is impossible. Treat allow-listed
+      // beta sign-ups as already verified; otherwise the production verification gate
+      // (see the /api middleware above) would 403 every data route for a new tester
+      // with no way to clear it. Outside the beta, users verify by email as normal.
+      const autoVerify = isBetaMode();
 
       let user = await storage.createUser({
         username: parsed.username,
@@ -450,6 +456,7 @@ export async function registerRoutes(
         role,
         portalClientId,
         verificationToken,
+        emailVerified: autoVerify,
         termsAcceptedAt: new Date(),
         termsVersion: CURRENT_TERMS_VERSION,
       } as any);
@@ -469,11 +476,14 @@ export async function registerRoutes(
         user = await storage.updateUser(user.id, { companyClientId: companyClient.id });
       }
 
-      // Send verification email to the user's email address (falls back to username)
-      try {
-      await sendVerificationEmail(email || parsed.username, verificationToken, getAppUrl(req));
-      } catch (emailErr) {
-        console.error("[Register] Failed to send verification email:", emailErr);
+      // Send a verification email so the user can confirm ownership. Skipped in the
+      // beta, where sign-ups are auto-verified and no email transport is configured.
+      if (!autoVerify) {
+        try {
+          await sendVerificationEmail(email || parsed.username, verificationToken, getAppUrl(req));
+        } catch (emailErr) {
+          console.error("[Register] Failed to send verification email:", emailErr);
+        }
       }
 
       req.login(user, (err) => {

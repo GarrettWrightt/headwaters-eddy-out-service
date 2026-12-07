@@ -109,7 +109,7 @@ export function createMockStorage(): IStorage {
         companyClientId: null,
         organizationId: user.organizationId ?? null,
         role: user.role ?? "admin",
-        emailVerified: false,
+        emailVerified: (user as any).emailVerified ?? false,
         verificationToken: user.verificationToken ?? null,
         portalClientId: (user as any).portalClientId ?? null,
       } as User;
