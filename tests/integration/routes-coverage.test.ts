@@ -1510,7 +1510,7 @@ describe("Free closed beta", () => {
     expect((await request(app).post("/api/auth/login").send({ username: "demo", password: "anything" })).status).toBe(401);
   });
 
-  it("persists approved email and requires email verification before beta data access", async () => {
+  it("persists approved email and auto-verifies the beta sign-up for immediate data access", async () => {
     vi.stubEnv("NODE_ENV", "production");
     vi.stubEnv("BETA_MODE", "true");
     vi.stubEnv("BETA_ALLOWED_EMAILS", "approved@example.test");
@@ -1522,11 +1522,12 @@ describe("Free closed beta", () => {
     });
     expect(registration.status).toBe(201);
     expect(registration.body.email).toBe("approved@example.test");
+    // The closed beta has no outbound email, so an approved sign-up is auto-verified.
+    // The production verification gate must not lock a tester out of their own data.
+    expect(registration.body.emailVerified).toBe(true);
     const user = await mockStorage.getUser(registration.body.id);
     expect(user?.email).toBe("approved@example.test");
-    expect((await agent.get("/api/clients")).body.code).toBe("EMAIL_VERIFICATION_REQUIRED");
-    expect((await agent.post("/api/auth/resend-verification")).status).toBe(200);
-    expect((await agent.get(`/api/auth/verify-email?token=${user!.verificationToken}`)).status).toBe(200);
+    expect(user?.emailVerified).toBe(true);
     expect((await agent.get("/api/clients")).status).toBe(200);
   });
 
