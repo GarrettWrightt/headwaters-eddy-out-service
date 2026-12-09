@@ -222,7 +222,9 @@ function aoaToRows(aoa: any[][]): { headers: string[]; rows: CSVRow[] } {
 
 function autoMapColumns(csvHeaders: string[]): Record<string, string> {
   const mapping: Record<string, string> = {};
-  const normalized = csvHeaders.map(h => h.toLowerCase().replace(/[^a-z0-9]/g, ""));
+  // Drop a trailing unit annotation in parentheses before matching, so the
+  // template's own "Total CO2e (kgCO2e)" normalizes to "totalco2e" and maps.
+  const normalized = csvHeaders.map(h => h.toLowerCase().replace(/\([^)]*\)/g, "").replace(/[^a-z0-9]/g, ""));
   const autoMap: Record<string, string[]> = {
     description: ["description", "desc", "activity", "activitydescription", "source", "emissionsource", "name"],
     scope: ["scope", "ghgscope", "emissionscope"],
@@ -282,7 +284,11 @@ function validateRows(rows: CSVRow[], mapping: Record<string, string>, defaults:
     if (!unit) issues.push({ row: rowNum, field: "activityUnit", message: "Missing unit", severity: "error" });
     const co2e = getField(row, "totalCo2e", mapping, defaults);
     const ef = getField(row, "customEmissionFactor", mapping, defaults);
-    if (!co2e && !ef) issues.push({ row: rowNum, field: "totalCo2e", message: "No emissions value or factor — consider adding a CO2e total or emission factor column", severity: "warning" });
+    // A CSV row has no library factor to fall back on, so without either a
+    // pre-calculated total or a custom factor the server cannot compute
+    // emissions and skips it. Flag it as a skipped row here so the count the
+    // user sees up front matches what actually imports.
+    if (!co2e && !ef) issues.push({ row: rowNum, field: "totalCo2e", message: "No emissions total or factor — add a value in “Total CO2e (kgCO2e)” or “Custom Emission Factor” to import this row", severity: "error" });
   });
   return issues;
 }
