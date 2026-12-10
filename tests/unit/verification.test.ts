@@ -184,9 +184,13 @@ describe("verifyEntry — data provenance", () => {
 });
 
 describe("verifyEntry — plausibility", () => {
-  it("warns on a high outlier with enough samples", () => {
+  // Range-checking only applies to system-derived values with no external
+  // source behind them, so these fixtures are factor-based with no attached doc.
+  const derivedNoEvidence = (): EntryVerificationContext => ({ factor: makeFactor(), evidenceCount: 0 });
+
+  it("warns on a high outlier when the value is system-derived with no attached evidence", () => {
     const res = verifyEntry(makeEntry({ totalCo2e: 2000 }), {
-      ...cleanCtx(),
+      ...derivedNoEvidence(),
       categoryMedianCo2e: 100,
       categorySampleSize: 6,
     });
@@ -195,7 +199,7 @@ describe("verifyEntry — plausibility", () => {
 
   it("passes when within a normal range", () => {
     const res = verifyEntry(makeEntry({ totalCo2e: 120 }), {
-      ...cleanCtx(),
+      ...derivedNoEvidence(),
       categoryMedianCo2e: 100,
       categorySampleSize: 6,
     });
@@ -204,9 +208,27 @@ describe("verifyEntry — plausibility", () => {
 
   it("skips (passes) when there are too few comparable entries", () => {
     const res = verifyEntry(makeEntry({ totalCo2e: 9999 }), {
-      ...cleanCtx(),
+      ...derivedNoEvidence(),
       categoryMedianCo2e: 100,
       categorySampleSize: 2,
+    });
+    expect(res.checks.find((x) => x.id === "plausibility")!.status).toBe("pass");
+  });
+
+  it("does not flag a number the user entered directly, even if it is an outlier", () => {
+    const res = verifyEntry(
+      makeEntry({ totalCo2e: 2000, calculationMethod: "Direct entry: 2000 kgCO2e" }),
+      { ...derivedNoEvidence(), categoryMedianCo2e: 100, categorySampleSize: 6 },
+    );
+    expect(res.checks.find((x) => x.id === "plausibility")!.status).toBe("pass");
+  });
+
+  it("does not flag an outlier that is backed by an attached source document", () => {
+    const res = verifyEntry(makeEntry({ totalCo2e: 2000 }), {
+      factor: makeFactor(),
+      evidenceCount: 1,
+      categoryMedianCo2e: 100,
+      categorySampleSize: 6,
     });
     expect(res.checks.find((x) => x.id === "plausibility")!.status).toBe("pass");
   });
