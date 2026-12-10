@@ -12,6 +12,23 @@ import { pool } from "./db";
  */
 export async function ensureSessionSecret(): Promise<"environment" | "database"> {
   if (process.env.SESSION_SECRET) return "environment";
+  // Neon scales its compute to zero when idle, so the first connection after a
+  // cold start can fail while the database wakes (a few seconds). Retry a few
+  // times with a short backoff so a cold start does not surface a one-off
+  // "failed to start" to the user.
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    try {
+      return await loadSessionSecret();
+    } catch (err) {
+      lastErr = err;
+      if (attempt < 4) await new Promise((resolve) => setTimeout(resolve, attempt * 400));
+    }
+  }
+  throw lastErr;
+}
+
+async function loadSessionSecret(): Promise<"database"> {
   const client = await pool.connect();
   try {
     await client.query(`CREATE TABLE IF NOT EXISTS app_secrets (
