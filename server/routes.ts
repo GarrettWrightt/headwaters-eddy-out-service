@@ -1660,51 +1660,61 @@ export async function registerRoutes(
   app.get("/api/projects/:id/assurance-pack.pdf", requireAuth, async (req, res) => {
     const orgId = getOrgId(req);
     if (!orgId) return res.status(403).json({ message: "No organization" });
-    const data = await assuranceData(p(req.params.id), orgId);
-    if (!data) return res.status(403).json({ message: "Access denied" });
-    const [org, client, discl] = await Promise.all([storage.getOrganization(orgId), data.project.clientId ? storage.getClient(data.project.clientId, orgId) : Promise.resolve(undefined), disclosureData(data.project.id, orgId)]);
-    const pdf = await generateAssurancePack({
-      readiness: data.readiness, evidence: data.evidence, inventoryName: data.project.name, clientName: client?.name ?? null,
-      period: { start: String(data.project.reportingPeriodStart), end: String(data.project.reportingPeriodEnd) },
-      location: discl?.summary.location ?? null, baseYear: data.project.baselineYear ?? null,
-      consolidationApproach: data.project.consolidationApproach ?? null, signoff: data.signoff,
-      boundaryLines: boundaryReportLines(data.project.inventoryBoundary), factorLibraryVersion: data.factorLibraryVersion,
-      brand: { name: org?.firmName || org?.name || "Headwaters", color: org?.brandColor, whiteLabel: !!org?.whiteLabel },
-    });
-    const safe = data.project.name.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").slice(0, 60) || "inventory";
-    await storage.createAuditLog({ organizationId: orgId, projectId: data.project.id, action: "export_assurance_pack", entityType: "project", entityId: data.project.id, userId: (req.user as any)?.id, notes: "Exported assurance pack" });
-    res.setHeader("Content-Type", "application/pdf");
-    res.setHeader("Content-Disposition", `attachment; filename="${safe}-assurance-pack.pdf"`);
-    res.send(Buffer.from(pdf));
+    try {
+      const data = await assuranceData(p(req.params.id), orgId);
+      if (!data) return res.status(403).json({ message: "Access denied" });
+      const [org, client, discl] = await Promise.all([storage.getOrganization(orgId), data.project.clientId ? storage.getClient(data.project.clientId, orgId) : Promise.resolve(undefined), disclosureData(data.project.id, orgId)]);
+      const pdf = await generateAssurancePack({
+        readiness: data.readiness, evidence: data.evidence, inventoryName: data.project.name, clientName: client?.name ?? null,
+        period: { start: String(data.project.reportingPeriodStart), end: String(data.project.reportingPeriodEnd) },
+        location: discl?.summary.location ?? null, baseYear: data.project.baselineYear ?? null,
+        consolidationApproach: data.project.consolidationApproach ?? null, signoff: data.signoff,
+        boundaryLines: boundaryReportLines(data.project.inventoryBoundary), factorLibraryVersion: data.factorLibraryVersion,
+        brand: { name: org?.firmName || org?.name || "Headwaters", color: org?.brandColor, whiteLabel: !!org?.whiteLabel },
+      });
+      const safe = data.project.name.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").slice(0, 60) || "inventory";
+      await storage.createAuditLog({ organizationId: orgId, projectId: data.project.id, action: "export_assurance_pack", entityType: "project", entityId: data.project.id, userId: (req.user as any)?.id, notes: "Exported assurance pack" });
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("Content-Disposition", `attachment; filename="${safe}-assurance-pack.pdf"`);
+      res.send(Buffer.from(pdf));
+    } catch (err) {
+      console.error(`[assurance-pack.pdf] failed for project ${req.params.id}:`, err);
+      if (!res.headersSent) res.status(500).json({ message: "Could not generate the assurance pack. Please try again." });
+    }
   });
 
   app.get("/api/projects/:id/disclosures.pdf", requireAuth, async (req, res) => {
     const orgId = getOrgId(req);
     if (!orgId) return res.status(403).json({ message: "No organization" });
-    const data = await disclosureData(p(req.params.id), orgId);
-    if (!data) return res.status(403).json({ message: "Access denied" });
-    const key = typeof req.query.framework === "string" ? req.query.framework : "";
-    const selected = key ? data.frameworks.filter(f => f.key === key) : data.frameworks;
-    if (!selected.length) return res.status(404).json({ message: "Unknown framework" });
-    const [org, client] = await Promise.all([
-      storage.getOrganization(orgId),
-      data.project.clientId ? storage.getClient(data.project.clientId, orgId) : Promise.resolve(undefined),
-    ]);
-    let logo: { data: Buffer; type: string } | undefined;
-    if (org?.logoUrl) { try { logo = await logoStorage.read(orgId, org.logoUrl); } catch { logo = undefined; } }
-    const pdf = await generateDisclosurePdf({
-      summary: data.summary, frameworks: selected, inventoryName: data.project.name, clientName: client?.name ?? null,
-      quality: data.quality.score != null ? { score: data.quality.score, grade: data.quality.grade } : null,
-      boundaryLines: boundaryReportLines(data.project.inventoryBoundary),
-      uncertainty: data.uncertainty.pct != null ? { pct: data.uncertainty.pct, rating: data.uncertainty.rating!, lowT: data.uncertainty.lowT, highT: data.uncertainty.highT } : null,
-      signedOffAt: data.project.lockedAt ?? null,
-      brand: { name: org?.firmName || org?.name || "Headwaters", color: org?.brandColor, whiteLabel: !!org?.whiteLabel, logo },
-    });
-    const safeName = data.project.name.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").slice(0, 60) || "project";
-    await storage.createAuditLog({ organizationId: orgId, projectId: data.project.id, action: "export_disclosure_pdf", entityType: "project", entityId: data.project.id, userId: (req.user as any)?.id, notes: `Exported ${key || "all frameworks"} disclosure PDF` });
-    res.setHeader("Content-Type", "application/pdf");
-    res.setHeader("Content-Disposition", `attachment; filename="${safeName}-${key || "all-frameworks"}-disclosure.pdf"`);
-    res.send(Buffer.from(pdf));
+    try {
+      const data = await disclosureData(p(req.params.id), orgId);
+      if (!data) return res.status(403).json({ message: "Access denied" });
+      const key = typeof req.query.framework === "string" ? req.query.framework : "";
+      const selected = key ? data.frameworks.filter(f => f.key === key) : data.frameworks;
+      if (!selected.length) return res.status(404).json({ message: "Unknown framework" });
+      const [org, client] = await Promise.all([
+        storage.getOrganization(orgId),
+        data.project.clientId ? storage.getClient(data.project.clientId, orgId) : Promise.resolve(undefined),
+      ]);
+      let logo: { data: Buffer; type: string } | undefined;
+      if (org?.logoUrl) { try { logo = await logoStorage.read(orgId, org.logoUrl); } catch { logo = undefined; } }
+      const pdf = await generateDisclosurePdf({
+        summary: data.summary, frameworks: selected, inventoryName: data.project.name, clientName: client?.name ?? null,
+        quality: data.quality.score != null ? { score: data.quality.score, grade: data.quality.grade } : null,
+        boundaryLines: boundaryReportLines(data.project.inventoryBoundary),
+        uncertainty: data.uncertainty.pct != null ? { pct: data.uncertainty.pct, rating: data.uncertainty.rating!, lowT: data.uncertainty.lowT, highT: data.uncertainty.highT } : null,
+        signedOffAt: data.project.lockedAt ?? null,
+        brand: { name: org?.firmName || org?.name || "Headwaters", color: org?.brandColor, whiteLabel: !!org?.whiteLabel, logo },
+      });
+      const safeName = data.project.name.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").slice(0, 60) || "project";
+      await storage.createAuditLog({ organizationId: orgId, projectId: data.project.id, action: "export_disclosure_pdf", entityType: "project", entityId: data.project.id, userId: (req.user as any)?.id, notes: `Exported ${key || "all frameworks"} disclosure PDF` });
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("Content-Disposition", `attachment; filename="${safeName}-${key || "all-frameworks"}-disclosure.pdf"`);
+      res.send(Buffer.from(pdf));
+    } catch (err) {
+      console.error(`[disclosures.pdf] failed for project ${req.params.id}:`, err);
+      if (!res.headersSent) res.status(500).json({ message: "Could not generate the disclosure PDF. Please try again." });
+    }
   });
 
   // ── Inventory sign-off: preparer submits, a different admin approves (locks), admins reopen with a reason ──
@@ -2283,26 +2293,31 @@ export async function registerRoutes(
   app.get("/api/portal/projects/:id/disclosures.pdf", requireAuth, async (req, res) => {
     const found = await portalProject(req);
     if (!found) return res.status(404).json({ message: "Inventory not found" });
-    const data = await disclosureData(found.project.id, found.orgId);
-    if (!data) return res.status(404).json({ message: "Inventory not found" });
-    const key = typeof req.query.framework === "string" ? req.query.framework : "";
-    const selected = key ? data.frameworks.filter(f => f.key === key) : data.frameworks;
-    if (!selected.length) return res.status(404).json({ message: "Unknown framework" });
-    const [org, client] = await Promise.all([storage.getOrganization(found.orgId), storage.getClient(found.clientId, found.orgId)]);
-    let logo: { data: Buffer; type: string } | undefined;
-    if (org?.logoUrl) { try { logo = await logoStorage.read(found.orgId, org.logoUrl); } catch { logo = undefined; } }
-    const pdf = await generateDisclosurePdf({
-      summary: data.summary, frameworks: selected, inventoryName: data.project.name, clientName: client?.name ?? null,
-      quality: data.quality.score != null ? { score: data.quality.score, grade: data.quality.grade } : null,
-      boundaryLines: boundaryReportLines(data.project.inventoryBoundary),
-      uncertainty: data.uncertainty.pct != null ? { pct: data.uncertainty.pct, rating: data.uncertainty.rating!, lowT: data.uncertainty.lowT, highT: data.uncertainty.highT } : null,
-      signedOffAt: data.project.lockedAt ?? null,
-      brand: { name: org?.firmName || org?.name || "Headwaters", color: org?.brandColor, whiteLabel: !!org?.whiteLabel, logo },
-    });
-    const safeName = data.project.name.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").slice(0, 60) || "inventory";
-    res.setHeader("Content-Type", "application/pdf");
-    res.setHeader("Content-Disposition", `attachment; filename="${safeName}-${key || "all-frameworks"}-disclosure.pdf"`);
-    res.send(Buffer.from(pdf));
+    try {
+      const data = await disclosureData(found.project.id, found.orgId);
+      if (!data) return res.status(404).json({ message: "Inventory not found" });
+      const key = typeof req.query.framework === "string" ? req.query.framework : "";
+      const selected = key ? data.frameworks.filter(f => f.key === key) : data.frameworks;
+      if (!selected.length) return res.status(404).json({ message: "Unknown framework" });
+      const [org, client] = await Promise.all([storage.getOrganization(found.orgId), storage.getClient(found.clientId, found.orgId)]);
+      let logo: { data: Buffer; type: string } | undefined;
+      if (org?.logoUrl) { try { logo = await logoStorage.read(found.orgId, org.logoUrl); } catch { logo = undefined; } }
+      const pdf = await generateDisclosurePdf({
+        summary: data.summary, frameworks: selected, inventoryName: data.project.name, clientName: client?.name ?? null,
+        quality: data.quality.score != null ? { score: data.quality.score, grade: data.quality.grade } : null,
+        boundaryLines: boundaryReportLines(data.project.inventoryBoundary),
+        uncertainty: data.uncertainty.pct != null ? { pct: data.uncertainty.pct, rating: data.uncertainty.rating!, lowT: data.uncertainty.lowT, highT: data.uncertainty.highT } : null,
+        signedOffAt: data.project.lockedAt ?? null,
+        brand: { name: org?.firmName || org?.name || "Headwaters", color: org?.brandColor, whiteLabel: !!org?.whiteLabel, logo },
+      });
+      const safeName = data.project.name.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").slice(0, 60) || "inventory";
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("Content-Disposition", `attachment; filename="${safeName}-${key || "all-frameworks"}-disclosure.pdf"`);
+      res.send(Buffer.from(pdf));
+    } catch (err) {
+      console.error(`[portal disclosures.pdf] failed for project ${req.params.id}:`, err);
+      if (!res.headersSent) res.status(500).json({ message: "Could not generate the disclosure PDF. Please try again." });
+    }
   });
 
   app.get("/api/portal/logo", requireAuth, async (req, res) => {
