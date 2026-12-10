@@ -309,6 +309,28 @@ function checkPlausibility(entry: EmissionEntry, ctx: EntryVerificationContext):
   const median = ctx.categoryMedianCo2e;
   const sample = ctx.categorySampleSize ?? 0;
 
+  // A figure the user entered directly, or one backed by an attached source
+  // document, is taken as given. We do not tell people their own typed-in total
+  // or their uploaded invoice looks unusual. Range-checking against the size of
+  // other entries is for system-derived numbers with no external source behind
+  // them, where an order-of-magnitude gap is more likely a unit slip or typo.
+  if (isDirectEntry(entry)) {
+    return {
+      id: "plausibility",
+      label: "Plausibility check",
+      status: "pass",
+      detail: "Entered directly, so taken as given rather than compared to other entries.",
+    };
+  }
+  if ((ctx.evidenceCount ?? 0) > 0) {
+    return {
+      id: "plausibility",
+      label: "Plausibility check",
+      status: "pass",
+      detail: "Backed by an attached source document, so taken as given rather than compared to other entries.",
+    };
+  }
+
   if (!isFiniteNumber(stored) || !isFiniteNumber(median) || median <= 0 || sample < MIN_PLAUSIBILITY_SAMPLE) {
     return {
       id: "plausibility",
