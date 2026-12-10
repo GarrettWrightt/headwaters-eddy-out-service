@@ -21,6 +21,7 @@ export function effectivePlanTier(stored?: string | null): PlanTier {
 const BUILT_IN_BETA_EMAILS = [
   "garrett@eddyoutsustainability.com",
   "ryan@timehaven.ai",
+  "wright.garrett619@gmail.com",
 ];
 
 /** Lower-cased beta allow-list: the built-in emails plus BETA_ALLOWED_EMAILS. */
