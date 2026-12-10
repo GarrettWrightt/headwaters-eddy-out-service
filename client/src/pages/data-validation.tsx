@@ -26,12 +26,26 @@ const GROUP_META: Record<FindingGroup, { title: string; help: string; Icon: type
   info: { title: "Good to know", help: "Estimates and evidence worth keeping in view.", Icon: Info, color: "text-blue-700 dark:text-blue-400" },
 };
 
+// Confirming checks an item off this list. The confirmed set is kept in the
+// browser under the same per-project key the project page uses, so a confirm on
+// either screen clears the item on both. It is a review aid, not a formal sign-off.
+const confirmedStorageKey = (projectId: string) => `hw.confirmedActions.${projectId}`;
+function readConfirmedSet(projectId: string): Set<string> {
+  try { const raw = localStorage.getItem(confirmedStorageKey(projectId)); return new Set(raw ? (JSON.parse(raw) as string[]) : []); }
+  catch { return new Set<string>(); }
+}
+function writeConfirmedSet(projectId: string, set: Set<string>) {
+  try { localStorage.setItem(confirmedStorageKey(projectId), JSON.stringify([...set])); } catch { /* ignore */ }
+}
+
 export default function DataValidation() {
   const { user } = useAuth();
   const search = useSearch();
   const [selectedProject, setSelectedProject] = useState(() => new URLSearchParams(window.location.search).get("project") || "all");
   const [inspectedEntryId, setInspectedEntryId] = useState<string | null>(null);
   const [showAllEntries, setShowAllEntries] = useState(false);
+  const [showConfirmed, setShowConfirmed] = useState(false);
+  const [, setConfirmTick] = useState(0); // bumps to re-render after a confirm toggle
   const projectsQuery = useQuery<Project[]>({ queryKey: ["/api/projects"] });
   const entriesQuery = useQuery<EmissionEntry[]>({ queryKey: ["/api/emission-entries"] });
   const factorsQuery = useQuery<EmissionFactor[]>({ queryKey: ["/api/emission-factors"] });
@@ -54,7 +68,16 @@ export default function DataValidation() {
   const failedChecks = checkQueries.some(q => q.isError);
   const checksIncomplete = pendingChecks || failedChecks || factorState !== "success";
   const findings = buildValidationFindings({ projects: visibleProjects, entries: visibleEntries, factors: factorsQuery.data, factorState, reports });
-  const counts = (group: FindingGroup) => findings.filter(f => f.group === group).length;
+  const isConfirmed = (f: ValidationFinding) => readConfirmedSet(f.projectId).has(f.id);
+  const setConfirmed = (f: ValidationFinding, on: boolean) => {
+    const set = readConfirmedSet(f.projectId);
+    if (on) set.add(f.id); else set.delete(f.id);
+    writeConfirmedSet(f.projectId, set);
+    setConfirmTick(t => t + 1);
+  };
+  const openFindings = findings.filter(f => !isConfirmed(f));
+  const confirmedFindings = findings.filter(f => isConfirmed(f));
+  const counts = (group: FindingGroup) => openFindings.filter(f => f.group === group).length;
   const errorCount = counts("error");
   const reviewCount = counts("review");
   const otherCount = counts("coverage") + counts("info");
@@ -75,31 +98,40 @@ export default function DataValidation() {
   const renderFinding = (finding: ValidationFinding) => {
     const meta = GROUP_META[finding.group];
     const project = projects.find(p => p.id === finding.projectId);
-    return <div key={finding.id} id={`finding-${finding.id}`} data-testid={`finding-${finding.id}`} className="rounded-lg border border-card-border bg-card p-4">
-      <div className="flex min-w-0 items-start gap-3">
-        <meta.Icon className={`mt-0.5 h-4 w-4 shrink-0 ${meta.color}`} />
-        <div className="min-w-0 flex-1 space-y-2 break-words">
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-sm font-medium">{finding.title}</h3>
-            {selectedProject === "all" && project && <Badge variant="outline">{project.name}</Badge>}
-          </div>
-          <p className="text-sm text-muted-foreground">{finding.reason}</p>
-          <p className="text-sm"><span className="font-medium">What to do:</span> {finding.action}</p>
-          <div className="flex flex-wrap gap-2 pt-1">
-            {finding.entryIds.slice(0, 2).map((entryId, i) => <Button key={entryId} variant="outline" size="sm" onClick={() => setInspectedEntryId(entryId)} data-testid={`inspect-finding-${entryId}`}>
-              Inspect {finding.entryIds.length > 1 ? `entry ${i + 1}` : "entry"}
-            </Button>)}
-            <Button asChild variant="ghost" size="sm">
-              <Link href={`/projects/${finding.projectId}${finding.entryIds[0] ? `?entry=${encodeURIComponent(finding.entryIds[0])}` : ""}`}>Open project <ChevronRight className="ml-1 h-3.5 w-3.5" /></Link>
-            </Button>
-          </div>
-        </div>
+    return <div key={finding.id} id={`finding-${finding.id}`} data-testid={`finding-${finding.id}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-card-border bg-card px-4 py-3">
+      <div className="flex min-w-0 items-center gap-2">
+        <meta.Icon className={`h-4 w-4 shrink-0 ${meta.color}`} />
+        <span className="min-w-0 truncate text-sm font-medium">{finding.title}</span>
+        {selectedProject === "all" && project && <Badge variant="outline" className="shrink-0">{project.name}</Badge>}
+      </div>
+      <div className="flex shrink-0 items-center gap-3">
+        {finding.entryIds[0]
+          ? <button type="button" className="text-sm underline underline-offset-4" onClick={() => setInspectedEntryId(finding.entryIds[0])} data-testid={`inspect-finding-${finding.entryIds[0]}`}>Inspect</button>
+          : <Link className="text-sm underline underline-offset-4" href={`/projects/${finding.projectId}`} data-testid={`inspect-finding-${finding.id}`}>Inspect</Link>}
+        <Button size="sm" onClick={() => setConfirmed(finding, true)} data-testid={`confirm-finding-${finding.id}`}><CheckCircle2 className="mr-1 h-4 w-4" />Confirm</Button>
+      </div>
+    </div>;
+  };
+
+  const renderConfirmedFinding = (finding: ValidationFinding) => {
+    const project = projects.find(p => p.id === finding.projectId);
+    return <div key={finding.id} data-testid={`confirmed-finding-${finding.id}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-card-border bg-card/60 px-4 py-3">
+      <div className="flex min-w-0 items-center gap-2 text-muted-foreground">
+        <CheckCircle2 className="h-4 w-4 shrink-0" />
+        <span className="min-w-0 truncate text-sm line-through">{finding.title}</span>
+        {selectedProject === "all" && project && <Badge variant="outline" className="shrink-0">{project.name}</Badge>}
+      </div>
+      <div className="flex shrink-0 items-center gap-3">
+        {finding.entryIds[0]
+          ? <button type="button" className="text-sm underline underline-offset-4" onClick={() => setInspectedEntryId(finding.entryIds[0])}>Inspect</button>
+          : <Link className="text-sm underline underline-offset-4" href={`/projects/${finding.projectId}`}>Inspect</Link>}
+        <Button size="sm" variant="ghost" onClick={() => setConfirmed(finding, false)} data-testid={`reopen-finding-${finding.id}`}>Reopen</Button>
       </div>
     </div>;
   };
 
   const renderGroup = (groupKey: FindingGroup) => {
-    const items = findings.filter(f => f.group === groupKey);
+    const items = openFindings.filter(f => f.group === groupKey);
     if (!items.length) return null;
     const meta = GROUP_META[groupKey];
     return <section className="space-y-3" data-testid={`finding-group-${groupKey}`}>
@@ -175,6 +207,12 @@ export default function DataValidation() {
         {/* Action lists: fix first, then review. */}
         {renderGroup("error")}
         {renderGroup("review")}
+
+        {/* Confirmed items, checked off and kept out of the way. */}
+        {confirmedFindings.length > 0 && <details className="rounded-lg border border-card-border bg-card/50" data-testid="confirmed-findings" open={showConfirmed} onToggle={e => setShowConfirmed((e.target as HTMLDetailsElement).open)}>
+          <summary className="cursor-pointer px-4 py-3 text-sm font-medium">Confirmed <span className="text-muted-foreground">({confirmedFindings.length})</span></summary>
+          <div className="space-y-2 border-t border-card-border p-3">{confirmedFindings.map(renderConfirmedFinding)}</div>
+        </details>}
 
         {/* Everything else, tucked away. */}
         {otherCount > 0 && <details className="rounded-lg border border-card-border bg-card/50" data-testid="finding-group-other">
