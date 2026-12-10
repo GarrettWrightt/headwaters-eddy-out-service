@@ -37,7 +37,7 @@ import {
 import type { Client, Project, EmissionEntry, ReductionTarget } from "@shared/schema";
 import type { ProjectVerificationReport } from "@shared/verification";
 import { Target } from "lucide-react";
-import { formatEmissions, formatEmissionsShort } from "@/lib/utils";
+import { formatEmissions, formatEmissionsShort, formatEmissionsSet } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
 import { OnboardingChecklist, useOnboardingDismissed } from "@/components/onboarding-checklist";
 import { featuredGuides } from "@/lib/walkthroughs";
@@ -293,7 +293,7 @@ function ConsultantDashboard({
         <Card>
           <CardContent className="p-5">
             <div className="flex items-center justify-between mb-3">
-              <span className="text-sm font-medium text-muted-foreground">Data Double-Check</span>
+              <span className="text-sm font-medium text-muted-foreground">Data check</span>
               <Medallion icon={ShieldCheck} tone="olive" size="sm" />
             </div>
             {isLoading || !doubleCheck.ready ? <Skeleton className="h-9 w-16" /> : (
@@ -638,9 +638,8 @@ export default function Dashboard() {
   };
 
   const totalFmt = formatEmissions(totalEmissions);
-  const scope1Fmt = formatEmissions(scope1);
-  const scope2Fmt = formatEmissions(scope2);
-  const scope3Fmt = formatEmissions(scope3);
+  // Share one unit across the three scope cards so they stay comparable.
+  const [scope1Fmt, scope2Fmt, scope3Fmt] = formatEmissionsSet([scope1, scope2, scope3]);
 
   const onboardingStatus = {
     hasClient: (clients?.length ?? 0) > 0,
@@ -771,7 +770,7 @@ export default function Dashboard() {
         <Card>
           <CardContent className="p-5">
             <div className="flex items-center justify-between mb-3">
-              <span className="text-sm font-medium text-muted-foreground">Data Double-Check</span>
+              <span className="text-sm font-medium text-muted-foreground">Data check</span>
               <Medallion icon={ShieldCheck} tone="olive" size="sm" />
             </div>
             {isLoading || !doubleCheck.ready ? <Skeleton className="h-9 w-16" /> : (

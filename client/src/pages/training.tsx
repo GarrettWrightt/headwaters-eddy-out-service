@@ -147,7 +147,7 @@ const MODULES: Module[] = [
       },
       {
         heading: "Validation & data quality",
-        body: "The Data Validation page flags anomalies, duplicates, and scope gaps. Combined with the four-stage verification status on each entry, this keeps your inventory audit-ready.",
+        body: "The Data check page flags anomalies, duplicates, and scope gaps in plain language, and every entry keeps a link to its source. Together with one inventory sign-off, this keeps your inventory audit-ready.",
       },
     ],
     cta: { label: "Browse emission factors", href: "/emission-factors" },

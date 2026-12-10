@@ -33,7 +33,11 @@ import {
   ChevronUp,
   Sparkles,
   BookOpen,
+  X,
+  Check,
 } from "lucide-react";
+import { motion, AnimatePresence, useMotionValue, useTransform } from "framer-motion";
+import { Progress } from "@/components/ui/progress";
 import type { Project, EmissionFactor } from "@shared/schema";
 import { scopeCategories } from "@shared/schema";
 import { FactorSearchDialog } from "@/components/factor-search-dialog";
@@ -222,7 +226,9 @@ function aoaToRows(aoa: any[][]): { headers: string[]; rows: CSVRow[] } {
 
 function autoMapColumns(csvHeaders: string[]): Record<string, string> {
   const mapping: Record<string, string> = {};
-  const normalized = csvHeaders.map(h => h.toLowerCase().replace(/[^a-z0-9]/g, ""));
+  // Drop a trailing unit annotation in parentheses before matching, so the
+  // template's own "Total CO2e (kgCO2e)" normalizes to "totalco2e" and maps.
+  const normalized = csvHeaders.map(h => h.toLowerCase().replace(/\([^)]*\)/g, "").replace(/[^a-z0-9]/g, ""));
   const autoMap: Record<string, string[]> = {
     description: ["description", "desc", "activity", "activitydescription", "source", "emissionsource", "name"],
     scope: ["scope", "ghgscope", "emissionscope"],
@@ -282,7 +288,11 @@ function validateRows(rows: CSVRow[], mapping: Record<string, string>, defaults:
     if (!unit) issues.push({ row: rowNum, field: "activityUnit", message: "Missing unit", severity: "error" });
     const co2e = getField(row, "totalCo2e", mapping, defaults);
     const ef = getField(row, "customEmissionFactor", mapping, defaults);
-    if (!co2e && !ef) issues.push({ row: rowNum, field: "totalCo2e", message: "No emissions value or factor — consider adding a CO2e total or emission factor column", severity: "warning" });
+    // A CSV row has no library factor to fall back on, so without either a
+    // pre-calculated total or a custom factor the server cannot compute
+    // emissions and skips it. Flag it as a skipped row here so the count the
+    // user sees up front matches what actually imports.
+    if (!co2e && !ef) issues.push({ row: rowNum, field: "totalCo2e", message: "No emissions total or factor — add a value in “Total CO2e (kgCO2e)” or “Custom Emission Factor” to import this row", severity: "error" });
   });
   return issues;
 }
@@ -357,6 +367,12 @@ export default function ImportData() {
   const [csvProjectId, setCsvProjectId] = useState<string>("");
   const [fileName, setFileName] = useState<string>("");
   const [validationIssues, setValidationIssues] = useState<ValidationIssue[]>([]);
+  // One-card-at-a-time review of the rows that need a look before import.
+  const [reviewIndex, setReviewIndex] = useState(0);
+  const [skippedRows, setSkippedRows] = useState<Set<number>>(new Set());
+  const dragX = useMotionValue(0);
+  const keepGlow = useTransform(dragX, [30, 140], [0, 1]);
+  const skipGlow = useTransform(dragX, [-140, -30], [1, 0]);
   const [importResults, setImportResults] = useState<{ imported: number; errors: number; projectId: string } | null>(null);
 
   // PDF state
@@ -506,6 +522,8 @@ export default function ImportData() {
       const allRequired = REQUIRED_FIELD_KEYS.every(k => !!mapped[k]);
       if (allRequired) {
         setValidationIssues(validateRows(rows, mapped, {}));
+        setReviewIndex(0);
+        setSkippedRows(new Set());
         setCsvStep("validate");
         toast({ title: "All columns detected automatically", description: "We recognised every required column — jumping straight to validation." });
       } else {
@@ -529,6 +547,8 @@ export default function ImportData() {
 
   const handleValidate = () => {
     setValidationIssues(validateRows(csvRows, columnMapping, defaultMappings));
+    setReviewIndex(0);
+    setSkippedRows(new Set());
     setCsvStep("validate");
   };
 
@@ -541,7 +561,7 @@ export default function ImportData() {
     const errorRows = new Set(validationIssues.filter(i => i.severity === "error").map(e => e.row));
     const entries = csvRows.map((row, idx) => {
       const rowNum = idx + 2;
-      if (errorRows.has(rowNum)) return null;
+      if (errorRows.has(rowNum) || skippedRows.has(rowNum)) return null;
       const scope = parseInt(gf(row, "scope") || "1");
       const activityData = parseFloat(gf(row, "activityData") || "0");
       const totalCo2eRaw = gf(row, "totalCo2e");
@@ -702,6 +722,65 @@ export default function ImportData() {
 
   const errorCount = validationIssues.filter(i => i.severity === "error").length;
   const warningCount = validationIssues.filter(i => i.severity === "warning").length;
+
+  // ── CSV review: one card per row that needs a look, decided one at a time ──
+  const rowIssues = new Map<number, ValidationIssue[]>();
+  for (const iss of validationIssues) rowIssues.set(iss.row, [...(rowIssues.get(iss.row) || []), iss]);
+  const flaggedRows = [...rowIssues.entries()]
+    .map(([row, issues]) => ({ row, issues, blocking: issues.some(i => i.severity === "error") }))
+    .sort((a, b) => a.row - b.row);
+  const blockedRowNums = new Set(validationIssues.filter(i => i.severity === "error").map(i => i.row));
+  const willImportCount = csvRows.filter((_, idx) => {
+    const n = idx + 2;
+    return !blockedRowNums.has(n) && !skippedRows.has(n);
+  }).length;
+  const skippedByUser = flaggedRows.filter(f => !f.blocking && skippedRows.has(f.row)).length;
+  const reviewComplete = reviewIndex >= flaggedRows.length;
+  const currentFlag = flaggedRows[reviewIndex];
+  const csvProjectName = projects?.find(p => p.id === csvProjectId)?.name;
+
+  const rowFields = (rowNum: number) => {
+    const row = csvRows[rowNum - 2];
+    if (!row) return null;
+    const g = (f: string) => getField(row, f, columnMapping, defaultMappings);
+    const qty = Number(g("activityData"));
+    const unit = g("activityUnit");
+    const conv = Number.isFinite(qty) && unit ? importedActivityForCountry({ activityData: qty, activityUnit: unit }, csvCountry) : null;
+    return {
+      description: g("description") || `Row ${rowNum}`,
+      scope: g("scope"),
+      category: g("scopeCategory"),
+      quantity: g("activityData"),
+      unit,
+      usEquivalent: conv && conv.activityUnit !== unit ? `${conv.activityData.toLocaleString()} ${conv.activityUnit}` : null,
+      total: g("totalCo2e"),
+    };
+  };
+
+  const advanceReview = () => { dragX.set(0); setReviewIndex(i => i + 1); };
+  const keepCurrentRow = () => {
+    if (!currentFlag) return;
+    setSkippedRows(s => { const n = new Set(s); n.delete(currentFlag.row); return n; });
+    advanceReview();
+  };
+  const skipCurrentRow = () => {
+    if (!currentFlag) return;
+    setSkippedRows(s => new Set(s).add(currentFlag.row));
+    advanceReview();
+  };
+  const reviewBack = () => { dragX.set(0); setReviewIndex(i => Math.max(0, i - 1)); };
+
+  useEffect(() => {
+    if (mode !== "csv" || csvStep !== "validate" || reviewIndex >= flaggedRows.length) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "ArrowRight") { e.preventDefault(); keepCurrentRow(); }
+      else if (e.key === "ArrowLeft") { e.preventDefault(); skipCurrentRow(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, csvStep, reviewIndex, flaggedRows.length]);
+
   const csvStepIndex = CSV_STEPS.findIndex(s => s.key === csvStep);
   const pdfStepIndex = PDF_STEPS.findIndex(s => s.key === pdfStep);
   const activeSteps = mode === "csv" ? CSV_STEPS : PDF_STEPS;
@@ -1037,68 +1116,124 @@ export default function ImportData() {
 
           {csvStep === "validate" && (
             <Card>
-              <div className="m-4 rounded-md border bg-muted/20 p-3 text-sm space-y-2" data-testid="csv-unit-review">
-                <p><strong>Where this goes:</strong> The selected project’s emission entries, grouped by each row’s scope/category. Source quantities and units are preserved on import; changing project country does not reinterpret them.</p>
-                <p><strong>How it is used:</strong> A custom factor must be kgCO2e per the row’s declared unit. A pre-calculated kgCO2e total is retained rather than recalculated. Review/correct the source file before import, then inspect saved quantities, calculations, and factors in the project table.</p>
-                {isUSCountry(csvCountry) && <p>US input equivalents are shown below for comparison. Electricity stays kWh. Specify US gallons, UK imperial gallons, US short tons, or metric tonnes explicitly.</p>}
-                <ul className="text-xs space-y-1">
-                  {csvRows.slice(0, 10).map((row, index) => {
-                    const unit = getField(row, "activityUnit", columnMapping, defaultMappings);
-                    const quantity = Number(getField(row, "activityData", columnMapping, defaultMappings));
-                    if (!Number.isFinite(quantity) || !unit) return null;
-                    const display = importedActivityForCountry({ activityData: quantity, activityUnit: unit }, csvCountry);
-                    return <li key={index}>Row {index + 2}: {display.activityData.toLocaleString()} {display.activityUnit}{display.activityUnit !== unit ? ` (source: ${quantity.toLocaleString()} ${unit}; saved unchanged)` : " (source unit retained)"}</li>;
-                  })}
-                </ul>
-              </div>
               <CardHeader>
                 <CardTitle className="text-base flex items-center gap-2">
-                  Validation Results
-                  {errorCount > 0 && <Badge variant="destructive" className="text-xs">{errorCount} errors</Badge>}
-                  {warningCount > 0 && <Badge variant="outline" className="text-xs border-yellow-500 text-yellow-600">{warningCount} warnings</Badge>}
-                  {errorCount === 0 && warningCount === 0 && <Badge className="text-xs bg-green-600">All valid</Badge>}
+                  Review before import
+                  {flaggedRows.length > 0 && !reviewComplete
+                    ? <Badge variant="outline" className="text-xs">{flaggedRows.length} to check</Badge>
+                    : <Badge className="text-xs bg-green-600">Ready</Badge>}
                 </CardTitle>
               </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="text-sm">
-                  <span className="font-medium">{csvRows.length}</span> total rows.{" "}
-                  <span className="font-medium text-green-600">{csvRows.length - new Set(validationIssues.filter(i => i.severity === "error").map(i => i.row)).size}</span> will be imported.{" "}
-                  {errorCount > 0 && <span className="text-red-600">{new Set(validationIssues.filter(i => i.severity === "error").map(i => i.row)).size} rows skipped.</span>}
-                </div>
-                {validationIssues.length > 0 && (
-                  <div className="border rounded-md max-h-60 overflow-y-auto">
-                    <table className="w-full text-xs">
-                      <thead><tr className="border-b bg-muted/50 sticky top-0">
-                        <th className="p-2 text-left">Row</th>
-                        <th className="p-2 text-left">Field</th>
-                        <th className="p-2 text-left">Issue</th>
-                        <th className="p-2 text-left">Severity</th>
-                      </tr></thead>
-                      <tbody>
-                        {validationIssues.map((issue, i) => (
-                          <tr key={i} className="border-b">
-                            <td className="p-2">{issue.row}</td>
-                            <td className="p-2 font-mono">{issue.field}</td>
-                            <td className="p-2">{issue.message}</td>
-                            <td className="p-2">
-                              {issue.severity === "error"
-                                ? <Badge variant="destructive" className="text-xs">Error</Badge>
-                                : <Badge variant="outline" className="text-xs border-yellow-500 text-yellow-600">Warning</Badge>}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+              <CardContent className="space-y-5">
+                {flaggedRows.length > 0 && !reviewComplete && currentFlag ? (
+                  (() => {
+                    const f = rowFields(currentFlag.row);
+                    return (
+                      <div className="space-y-4" data-testid="csv-review-card">
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between text-sm">
+                            <span className="font-medium">Item {reviewIndex + 1} of {flaggedRows.length}</span>
+                            <span className="text-muted-foreground">{willImportCount} of {csvRows.length} will import</span>
+                          </div>
+                          <Progress value={(reviewIndex / flaggedRows.length) * 100} />
+                        </div>
+
+                        <div className="relative mx-auto w-full max-w-md" style={{ minHeight: 240 }}>
+                          <AnimatePresence mode="wait">
+                            <motion.div
+                              key={currentFlag.row}
+                              style={{ x: dragX }}
+                              drag="x"
+                              dragConstraints={{ left: 0, right: 0 }}
+                              dragElastic={0.5}
+                              onDragEnd={(_, info) => {
+                                if (currentFlag.blocking) {
+                                  if (Math.abs(info.offset.x) > 120) skipCurrentRow();
+                                } else if (info.offset.x > 120) keepCurrentRow();
+                                else if (info.offset.x < -120) skipCurrentRow();
+                              }}
+                              initial={{ opacity: 0, scale: 0.96, y: 10 }}
+                              animate={{ opacity: 1, scale: 1, y: 0 }}
+                              exit={{ opacity: 0, scale: 0.96, transition: { duration: 0.12 } }}
+                              className="relative cursor-grab touch-none rounded-xl border bg-card p-5 shadow-sm active:cursor-grabbing"
+                            >
+                              {!currentFlag.blocking && (
+                                <motion.div style={{ opacity: keepGlow }} className="pointer-events-none absolute right-3 top-3 rounded-md border-2 border-green-500 px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-green-600">Keep</motion.div>
+                              )}
+                              <motion.div style={{ opacity: skipGlow }} className="pointer-events-none absolute left-3 top-3 rounded-md border-2 border-red-500 px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-red-500">Skip</motion.div>
+
+                              <div className="flex items-center justify-between">
+                                <span className="text-xs font-medium text-muted-foreground">Row {currentFlag.row}</span>
+                                {currentFlag.blocking
+                                  ? <Badge variant="destructive" className="text-xs">Can’t import yet</Badge>
+                                  : <Badge variant="outline" className="text-xs border-amber-500 text-amber-600">Worth a look</Badge>}
+                              </div>
+                              <h3 className="mt-2 break-words text-lg font-semibold">{f?.description}</h3>
+                              <div className="mt-2 flex flex-wrap gap-1.5">
+                                {f?.scope && <Badge variant="secondary" className="text-xs">Scope {f.scope}</Badge>}
+                                {f?.category && <Badge variant="secondary" className="text-xs">{allScopeCategoryLabels[f.category] || f.category}</Badge>}
+                                {f?.quantity && f?.unit && <Badge variant="secondary" className="text-xs">{f.quantity} {f.unit}</Badge>}
+                                {f?.total && <Badge variant="secondary" className="text-xs">{f.total} kgCO2e</Badge>}
+                              </div>
+                              {f?.usEquivalent && <p className="mt-1 text-xs text-muted-foreground">US equivalent: {f.usEquivalent} · source unit saved unchanged</p>}
+                              <ul className="mt-3 space-y-1.5">
+                                {currentFlag.issues.map((iss, i) => (
+                                  <li key={i} className="flex items-start gap-2 text-sm">
+                                    {iss.severity === "error"
+                                      ? <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-500" />
+                                      : <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />}
+                                    <span>{iss.message}</span>
+                                  </li>
+                                ))}
+                              </ul>
+                              {currentFlag.blocking && <p className="mt-3 text-xs text-muted-foreground">This row can’t import until it’s fixed in your file. Skip it for now, or go back and re-check your column mapping.</p>}
+                            </motion.div>
+                          </AnimatePresence>
+                        </div>
+
+                        {currentFlag.blocking ? (
+                          <div className="flex items-center justify-center gap-2">
+                            <Button variant="outline" onClick={reviewBack} disabled={reviewIndex === 0}><ArrowLeft className="h-4 w-4 mr-1" /> Back</Button>
+                            <Button onClick={skipCurrentRow} data-testid="button-review-skip">Skip this row <ArrowRight className="h-4 w-4 ml-1" /></Button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center justify-center gap-3">
+                            <Button variant="outline" size="lg" onClick={skipCurrentRow} data-testid="button-review-skip"><X className="h-4 w-4 mr-1 text-red-500" /> Skip</Button>
+                            <Button size="lg" onClick={keepCurrentRow} data-testid="button-review-keep"><Check className="h-4 w-4 mr-1" /> Keep</Button>
+                          </div>
+                        )}
+                        <p className="text-center text-xs text-muted-foreground">
+                          Swipe the card, tap a button, or use ← and →.
+                          {reviewIndex > 0 && <> · <button type="button" className="underline underline-offset-2" onClick={reviewBack}>Back one</button></>}
+                        </p>
+                      </div>
+                    );
+                  })()
+                ) : (
+                  <div className="space-y-4 py-4 text-center" data-testid="csv-review-ready">
+                    <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-green-100 dark:bg-green-900/30">
+                      <CheckCircle className="h-7 w-7 text-green-600" />
+                    </div>
+                    <div className="space-y-1">
+                      <h3 className="text-lg font-semibold">Ready to import</h3>
+                      <p className="text-sm text-muted-foreground">
+                        <span className="font-medium text-foreground">{willImportCount}</span> of {csvRows.length} rows will be added{csvProjectName ? <> to <span className="font-medium text-foreground">{csvProjectName}</span></> : ""}.
+                        {blockedRowNums.size > 0 && <> {blockedRowNums.size} can’t import (missing required fields).</>}
+                        {skippedByUser > 0 && <> {skippedByUser} skipped by you.</>}
+                      </p>
+                      {flaggedRows.length === 0 && <p className="text-xs text-muted-foreground">Every row looks clean — nothing to check.</p>}
+                    </div>
+                    <div className="flex flex-wrap justify-center gap-2">
+                      <Button variant="outline" onClick={() => setCsvStep("map")}><ArrowLeft className="h-4 w-4 mr-1" /> Back</Button>
+                      {flaggedRows.length > 0 && <Button variant="ghost" onClick={() => { dragX.set(0); setReviewIndex(0); }}>Review again</Button>}
+                      <Button onClick={handleCSVImport} disabled={importMutation.isPending || !canWrite || willImportCount === 0} data-testid="button-confirm-import">
+                        {importMutation.isPending
+                          ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />{importProgress ? `Importing ${importProgress.done} / ${importProgress.total}…` : "Importing…"}</>
+                          : `Import ${willImportCount} rows`}
+                      </Button>
+                    </div>
                   </div>
                 )}
-                <div className="flex gap-2">
-                  <Button variant="outline" onClick={() => setCsvStep("map")}><ArrowLeft className="h-4 w-4 mr-1" /> Back</Button>
-                  <Button onClick={handleCSVImport} disabled={importMutation.isPending || !canWrite} data-testid="button-confirm-import">
-                    {importMutation.isPending
-                      ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />{importProgress ? `Importing ${importProgress.done} / ${importProgress.total}…` : "Importing…"}</>
-                      : `Import ${csvRows.length - new Set(validationIssues.filter(i => i.severity === "error").map(i => i.row)).size} rows`}
-                  </Button>
-                </div>
               </CardContent>
             </Card>
           )}

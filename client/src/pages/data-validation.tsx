@@ -1,7 +1,7 @@
 import { useQuery, useQueries } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearch } from "wouter";
-import { AlertTriangle, ArrowRight, CheckCircle2, Info, Layers, RefreshCw, ShieldAlert } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronRight, Info, Layers, Loader2, RefreshCw, ShieldAlert } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -17,18 +17,21 @@ import { buildValidationFindings, type FindingGroup, type ValidationFinding } fr
 import { InventoryProjectNav, ProjectAccessNotice } from "@/components/inventory-workspace";
 import { projectSelectionState } from "@/lib/inventory-workflow";
 
-const groups = [
-  { key: "error", title: "Calculation / data errors", help: "Recorded inconsistencies to correct after checking the original source.", Icon: ShieldAlert, color: "text-red-700 dark:text-red-400", testId: "text-critical-count" },
-  { key: "review", title: "Needs review", help: "Questions to investigate, not proof that the record is wrong.", Icon: AlertTriangle, color: "text-amber-700 dark:text-amber-400", testId: "text-warning-count" },
-  { key: "coverage", title: "Coverage notes", help: "Inventory boundary and setup, separate from calculation accuracy.", Icon: Layers, color: "text-muted-foreground", testId: "text-coverage-count" },
-  { key: "info", title: "Information", help: "Estimates, evidence and human sign-off context.", Icon: Info, color: "text-blue-700 dark:text-blue-400", testId: "text-info-count" },
-] as const;
+// Plain-language grouping. The underlying checks are unchanged; only how we
+// talk about them is simpler.
+const GROUP_META: Record<FindingGroup, { title: string; help: string; Icon: typeof ShieldAlert; color: string }> = {
+  error: { title: "Fix before reporting", help: "We checked the saved math and your evidence. Correct these first.", Icon: ShieldAlert, color: "text-red-700 dark:text-red-400" },
+  review: { title: "Worth a look", help: "Questions to check, not proof the record is wrong.", Icon: AlertTriangle, color: "text-amber-700 dark:text-amber-400" },
+  coverage: { title: "Coverage notes", help: "About your inventory boundary, separate from calculation accuracy.", Icon: Layers, color: "text-muted-foreground" },
+  info: { title: "Good to know", help: "Estimates and evidence worth keeping in view.", Icon: Info, color: "text-blue-700 dark:text-blue-400" },
+};
 
 export default function DataValidation() {
   const { user } = useAuth();
   const search = useSearch();
   const [selectedProject, setSelectedProject] = useState(() => new URLSearchParams(window.location.search).get("project") || "all");
   const [inspectedEntryId, setInspectedEntryId] = useState<string | null>(null);
+  const [showAllEntries, setShowAllEntries] = useState(false);
   const projectsQuery = useQuery<Project[]>({ queryKey: ["/api/projects"] });
   const entriesQuery = useQuery<EmissionEntry[]>({ queryKey: ["/api/emission-entries"] });
   const factorsQuery = useQuery<EmissionFactor[]>({ queryKey: ["/api/emission-factors"] });
@@ -52,6 +55,11 @@ export default function DataValidation() {
   const checksIncomplete = pendingChecks || failedChecks || factorState !== "success";
   const findings = buildValidationFindings({ projects: visibleProjects, entries: visibleEntries, factors: factorsQuery.data, factorState, reports });
   const counts = (group: FindingGroup) => findings.filter(f => f.group === group).length;
+  const errorCount = counts("error");
+  const reviewCount = counts("review");
+  const otherCount = counts("coverage") + counts("info");
+  let entriesTotal = 0, entriesPassed = 0;
+  reports.forEach(r => { entriesTotal += r.summary.total; entriesPassed += r.summary.verified; });
   const inspectedEntry = visibleEntries.find(e => e.id === inspectedEntryId);
   useEffect(() => {
     const params = new URLSearchParams(search);
@@ -63,81 +71,136 @@ export default function DataValidation() {
   const refresh = () => {
     void projectsQuery.refetch(); void entriesQuery.refetch(); void factorsQuery.refetch(); retryChecks();
   };
+
   const renderFinding = (finding: ValidationFinding) => {
-    const definition = groups.find(g => g.key === finding.group)!;
+    const meta = GROUP_META[finding.group];
     const project = projects.find(p => p.id === finding.projectId);
-    return <Card key={finding.id} id={`finding-${finding.id}`} data-testid={`finding-${finding.id}`}>
-      <CardContent className="flex min-w-0 items-start gap-3 p-4">
-        <definition.Icon className={`mt-0.5 h-4 w-4 shrink-0 ${definition.color}`} />
+    return <div key={finding.id} id={`finding-${finding.id}`} data-testid={`finding-${finding.id}`} className="rounded-lg border border-card-border bg-card p-4">
+      <div className="flex min-w-0 items-start gap-3">
+        <meta.Icon className={`mt-0.5 h-4 w-4 shrink-0 ${meta.color}`} />
         <div className="min-w-0 flex-1 space-y-2 break-words">
-          <div className="flex flex-wrap items-center gap-2"><h3 className="text-sm font-medium">{finding.title}</h3><Badge variant="outline">{project?.name}</Badge></div>
-          <p className="text-xs text-muted-foreground">{finding.reason}</p>
-          <p className="text-xs"><strong>{finding.group === "error" ? "Action needed after source review:" : finding.group === "review" ? "Suggested review:" : "Next step if applicable:"}</strong> {finding.action}</p>
-          <div className="flex flex-wrap gap-2">
-            {finding.entryIds.slice(0, 3).map((entryId, i) => <Button key={entryId} variant="outline" size="sm" onClick={() => setInspectedEntryId(entryId)} data-testid={`inspect-finding-${entryId}`}>
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-sm font-medium">{finding.title}</h3>
+            {selectedProject === "all" && project && <Badge variant="outline">{project.name}</Badge>}
+          </div>
+          <p className="text-sm text-muted-foreground">{finding.reason}</p>
+          <p className="text-sm"><span className="font-medium">What to do:</span> {finding.action}</p>
+          <div className="flex flex-wrap gap-2 pt-1">
+            {finding.entryIds.slice(0, 2).map((entryId, i) => <Button key={entryId} variant="outline" size="sm" onClick={() => setInspectedEntryId(entryId)} data-testid={`inspect-finding-${entryId}`}>
               Inspect {finding.entryIds.length > 1 ? `entry ${i + 1}` : "entry"}
             </Button>)}
-            <Link href={`/projects/${finding.projectId}${finding.entryIds[0] ? `?entry=${encodeURIComponent(finding.entryIds[0])}` : ""}`}>
-              <Button variant="ghost" size="sm">Open project <ArrowRight className="ml-1 h-3 w-3" /></Button>
-            </Link>
+            <Button asChild variant="ghost" size="sm">
+              <Link href={`/projects/${finding.projectId}${finding.entryIds[0] ? `?entry=${encodeURIComponent(finding.entryIds[0])}` : ""}`}>Open project <ChevronRight className="ml-1 h-3.5 w-3.5" /></Link>
+            </Button>
           </div>
-          {finding.entryIds.length > 3 && <p className="text-xs text-muted-foreground">All {finding.entryIds.length} affected entries are available in the entry list below.</p>}
         </div>
-      </CardContent>
-    </Card>;
+      </div>
+    </div>;
   };
+
+  const renderGroup = (groupKey: FindingGroup) => {
+    const items = findings.filter(f => f.group === groupKey);
+    if (!items.length) return null;
+    const meta = GROUP_META[groupKey];
+    return <section className="space-y-3" data-testid={`finding-group-${groupKey}`}>
+      <div className="flex items-baseline gap-2">
+        <h2 className={`font-serif text-lg font-medium ${meta.color}`}>{meta.title}</h2>
+        <span className="text-sm text-muted-foreground">{items.length}</span>
+      </div>
+      <p className="text-sm text-muted-foreground">{meta.help}</p>
+      <div className="space-y-3">{items.map(renderFinding)}</div>
+    </section>;
+  };
+
   if (["loading", "error", "unavailable"].includes(selectionState)) return <div className="p-4 md:p-8"><ProjectAccessNotice state={selectionState as "loading" | "error" | "unavailable"} retry={() => void projectsQuery.refetch()} /></div>;
-  return <div className="mx-auto max-w-7xl space-y-6 p-4 md:p-8">
+
+  // The headline status: fix first, then review, otherwise all clear.
+  const status = checksIncomplete ? "pending" : errorCount > 0 ? "fix" : reviewCount > 0 ? "review" : "clear";
+  const statusStyles = {
+    pending: { Icon: Loader2, color: "text-muted-foreground", ring: "border-border", title: "Checking your data…", sub: "Counts are provisional until the automated checks finish." },
+    fix: { Icon: ShieldAlert, color: "text-red-700 dark:text-red-400", ring: "border-red-300/70 dark:border-red-900/60", title: `${errorCount} ${errorCount === 1 ? "thing" : "things"} to fix`, sub: "Correct these before you report. We checked each entry's math against its saved factor and source." },
+    review: { Icon: AlertTriangle, color: "text-amber-700 dark:text-amber-400", ring: "border-amber-300/70 dark:border-amber-900/60", title: `${reviewCount} ${reviewCount === 1 ? "thing" : "things"} to check`, sub: "Nothing looks broken. A quick look clears these open questions." },
+    clear: { Icon: CheckCircle2, color: "text-green-700 dark:text-green-400", ring: "border-green-300/70 dark:border-green-900/60", title: "Your data looks good", sub: "No errors or open questions right now. Review the notes below when you have a moment." },
+  }[status];
+
+  return <div className="mx-auto max-w-4xl space-y-6 p-4 md:p-8">
     <div className="flex flex-wrap items-start justify-between gap-3">
-      <div><h1 className="text-3xl font-bold tracking-tight" data-testid="text-validation-title">Data Validation & Quality</h1>
-        <p className="mt-1 text-sm text-muted-foreground">Understand the saved calculations, then distinguish errors from review questions and inventory coverage.</p></div>
-      <Button variant="outline" size="sm" onClick={refresh} disabled={loading} data-testid="refresh-validation"><RefreshCw className="mr-2 h-4 w-4" />Refresh checks</Button>
+      <div>
+        <h1 className="font-serif text-3xl font-medium tracking-tight" data-testid="text-validation-title">Data check</h1>
+        <p className="mt-1.5 max-w-2xl text-sm text-muted-foreground">We double-check every entry's math, completeness, and evidence, then show what needs your attention. Automated checks support your review; they are not a human sign-off or formal assurance.</p>
+      </div>
+      <Button variant="outline" size="sm" onClick={refresh} disabled={loading} data-testid="refresh-validation"><RefreshCw className="mr-2 h-4 w-4" />Refresh</Button>
     </div>
-    <p className="text-sm text-muted-foreground">{user?.userType === "business" ? "Review your company's project data." : "Review one client project or your portfolio."} Automated checks do not provide human sign-off, formal assurance, or proof of a complete inventory.</p>
+
     {selectedProject !== "all" && visibleProjects[0] && <InventoryProjectNav project={visibleProjects[0]} />}
+
     <div className="flex flex-wrap items-center gap-3">
       <Select value={selectedProject} onValueChange={value => { setSelectedProject(value); setInspectedEntryId(null); }}>
-        <SelectTrigger className="w-full max-w-sm" data-testid="select-validation-project" aria-label="Filter validation by project"><SelectValue placeholder="All projects" /></SelectTrigger>
+        <SelectTrigger className="w-full max-w-xs" data-testid="select-validation-project" aria-label="Filter by project"><SelectValue placeholder="All projects" /></SelectTrigger>
         <SelectContent><SelectItem value="all">All projects</SelectItem>{projects.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}</SelectContent>
       </Select>
-      <Badge variant="outline"><span data-testid="text-total-entries-checked">{visibleEntries.length}</span>&nbsp;entries in this view</Badge>
+      <Badge variant="outline"><span data-testid="text-total-entries-checked">{visibleEntries.length}</span>&nbsp;entries in view</Badge>
     </div>
-    {loading ? <div role="status" aria-label="Loading inventory"><Skeleton className="h-24 w-full" /><p className="mt-2 text-sm text-muted-foreground">Loading projects and entries before assessing data.</p></div>
-      : failed ? <Card><CardContent className="space-y-2 p-5" role="alert"><h2 className="font-medium">Inventory could not be loaded</h2><p className="text-sm text-muted-foreground">No all-clear result can be given. Retry loading your projects and entries.</p><Button onClick={refresh}>Retry loading inventory</Button></CardContent></Card>
+
+    {loading ? <div role="status" aria-label="Loading inventory"><Skeleton className="h-24 w-full" /><p className="mt-2 text-sm text-muted-foreground">Loading your projects and entries.</p></div>
+      : failed ? <Card><CardContent className="space-y-2 p-5" role="alert"><h2 className="font-medium">We could not load your inventory</h2><p className="text-sm text-muted-foreground">No all-clear can be shown until it loads. Try again.</p><Button onClick={refresh}>Retry</Button></CardContent></Card>
       : !visibleEntries.length && !findings.length ? <Card data-testid="validation-empty"><CardContent className="space-y-3 p-6">
-        <Info className="h-6 w-6 text-primary" /><h2 className="text-lg font-medium">Start with your first entry</h2>
-        <p className="text-sm text-muted-foreground">{visibleProjects.length ? "There are no entries in this view yet. An unfinished inventory is not a failed calculation." : "No project is selected or available in this view. Choose an existing project or create one to get started."} Once you add data, you can inspect its source and applied factor here.</p>
+        <Info className="h-6 w-6 text-primary" /><h2 className="font-serif text-xl font-medium">Nothing to check yet</h2>
+        <p className="text-sm text-muted-foreground">{visibleProjects.length ? "This view has no entries yet. An unfinished inventory is not a failed check. Add some data and your checks will appear here." : "No project is selected or available. Choose a project or create one to get started."}</p>
         <Link href={visibleProjects.length === 1 ? `/projects/${visibleProjects[0].id}` : "/projects"}><Button>Open projects</Button></Link>
       </CardContent></Card>
       : <>
-        {factorState === "loading" && <p role="status" className="rounded-md border p-3 text-sm">Loading linked factor details. Saved calculation records remain available; no missing-factor finding is inferred from this request.</p>}
-        {factorState === "error" && <div role="alert" className="space-y-2 rounded-md border p-3 text-sm"><p>Factor details could not be loaded. This does not mean factors are missing. Saved calculations can still be inspected.</p><Button variant="outline" size="sm" onClick={() => void factorsQuery.refetch()}>Retry factor lookup</Button></div>}
-        {pendingChecks && <p role="status" className="text-sm text-muted-foreground">Automated checks are running. Counts are provisional until they finish.</p>}
-        {failedChecks && <div role="alert" className="space-y-2 rounded-md border p-3 text-sm"><p>Some project checks could not be completed. Data and saved factors remain visible, but an all-clear result is not available.</p><Button variant="outline" size="sm" onClick={retryChecks}>Retry project checks</Button></div>}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {groups.map(({ key, title, help, Icon, color, testId }) => <Card key={key}><CardContent className="space-y-1 p-4">
-            <div className={`flex items-center gap-2 ${key === "error" && !counts(key) && !checksIncomplete ? "text-primary" : color}`}>{key === "error" && !counts(key) && !checksIncomplete ? <CheckCircle2 className="h-4 w-4" /> : <Icon className="h-4 w-4" />}<span className="text-2xl font-semibold" data-testid={testId}>{key === "error" && checksIncomplete ? "—" : counts(key)}</span></div>
-            <p className="text-sm font-medium">{title}</p><p className="text-xs text-muted-foreground">{help}</p>
-          </CardContent></Card>)}
+        {/* Headline status */}
+        <Card className={`border ${statusStyles.ring}`} data-testid="validation-status">
+          <CardContent className="flex flex-wrap items-center justify-between gap-4 p-5">
+            <div className="flex items-start gap-3">
+              <statusStyles.Icon className={`mt-0.5 h-6 w-6 shrink-0 ${statusStyles.color} ${status === "pending" ? "animate-spin" : ""}`} />
+              <div>
+                <p className={`font-serif text-xl font-medium ${statusStyles.color}`} data-testid="text-validation-status">{statusStyles.title}</p>
+                <p className="mt-1 max-w-xl text-sm text-muted-foreground">{statusStyles.sub}</p>
+              </div>
+            </div>
+            {!checksIncomplete && entriesTotal > 0 && (
+              <div className="text-right">
+                <p className="text-2xl font-semibold tabular-nums" data-testid="text-entries-passed">{entriesPassed}<span className="text-base text-muted-foreground">/{entriesTotal}</span></p>
+                <p className="text-xs text-muted-foreground">entries passed every check</p>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        {factorState === "error" && <div role="alert" className="space-y-2 rounded-md border p-3 text-sm"><p>We could not load factor details. This does not mean factors are missing, and saved calculations can still be inspected.</p><Button variant="outline" size="sm" onClick={() => void factorsQuery.refetch()}>Retry factor lookup</Button></div>}
+        {failedChecks && <div role="alert" className="space-y-2 rounded-md border p-3 text-sm"><p>Some checks could not finish, so an all-clear is not available yet.</p><Button variant="outline" size="sm" onClick={retryChecks}>Retry checks</Button></div>}
+
+        {/* Action lists: fix first, then review. */}
+        {renderGroup("error")}
+        {renderGroup("review")}
+
+        {/* Everything else, tucked away. */}
+        {otherCount > 0 && <details className="rounded-lg border border-card-border bg-card/50" data-testid="finding-group-other">
+          <summary className="cursor-pointer px-4 py-3 text-sm font-medium">Other notes <span className="text-muted-foreground">({otherCount})</span></summary>
+          <div className="space-y-6 border-t border-card-border p-4">
+            {renderGroup("coverage")}
+            {renderGroup("info")}
+          </div>
+        </details>}
+
+        {/* Full entry list for audit / deep review, closed by default. */}
+        <div className="rounded-lg border border-card-border" data-testid="validation-entry-list">
+          <button type="button" className="flex w-full items-center justify-between px-4 py-3 text-left text-sm font-medium" aria-expanded={showAllEntries} onClick={() => setShowAllEntries(v => !v)}>
+            Browse every entry and its calculation <span className="text-muted-foreground">({visibleEntries.length})</span>
+            <ChevronRight className={`h-4 w-4 shrink-0 transition-transform ${showAllEntries ? "rotate-90" : ""}`} />
+          </button>
+          {showAllEntries && <div className="space-y-2 border-t border-card-border p-3">
+            <p className="px-1 text-xs text-muted-foreground">Every entry, including those with no flags. The saved factor is shown as recorded; no replacement is applied here.</p>
+            {visibleEntries.map(entry => <div key={entry.id} className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-md border border-card-border bg-card p-3">
+              <div className="min-w-0 flex-1 break-words"><p className="text-sm font-medium">{entry.description || "Unnamed entry"}</p><p className="text-xs text-muted-foreground">{projects.find(p => p.id === entry.projectId)?.name} · Scope {entry.scope} · {entry.dataQuality || "quality not recorded"}</p></div>
+              <Button variant="outline" size="sm" onClick={() => setInspectedEntryId(entry.id)} data-testid={`inspect-factor-${entry.id}`}>View calculation</Button>
+            </div>)}
+          </div>}
         </div>
-        {!!visibleEntries.length && !counts("error") && !checksIncomplete && <div className="flex items-start gap-2 rounded-md border p-3 text-sm" data-testid="validation-no-errors"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-primary" /><p>No calculation or required-data errors were found in the completed checks. Review any questions, coverage notes and assumptions below; this is not formal verification or audit readiness.</p></div>}
-        {groups.map(group => {
-          const items = findings.filter(f => f.group === group.key);
-          if (!items.length) return null;
-          return <details key={group.key} open={group.key === "error" || group.key === "review"} className="space-y-3 rounded-md border p-3" data-testid={`finding-group-${group.key}`}>
-            <summary className={`cursor-pointer text-sm font-semibold ${group.color}`}>{group.title} · {items.length}</summary>
-            <p className="text-xs text-muted-foreground">{group.help}</p>{items.map(renderFinding)}
-          </details>;
-        })}
-        <section className="space-y-3" data-testid="validation-entry-list">
-          <h2 className="text-lg font-semibold">Inspect saved entries and applied factors</h2>
-          <p className="text-sm text-muted-foreground">Every entry is available here, including those without findings. The original saved factor is shown when recorded; no recommended replacement is applied.</p>
-          {visibleEntries.map(entry => <Card key={entry.id}><CardContent className="flex min-w-0 flex-wrap items-center justify-between gap-3 p-4">
-            <div className="min-w-0 flex-1 break-words"><p className="text-sm font-medium">{entry.description || "Unnamed entry"}</p><p className="text-xs text-muted-foreground">{projects.find(p => p.id === entry.projectId)?.name} · Scope {entry.scope} · {entry.dataQuality || "quality not recorded"}</p></div>
-            <Button variant="outline" size="sm" onClick={() => setInspectedEntryId(entry.id)} data-testid={`inspect-factor-${entry.id}`}>View factor and calculation</Button>
-          </CardContent></Card>)}
-        </section>
       </>}
+
     <Dialog open={!!inspectedEntry} onOpenChange={open => { if (!open) setInspectedEntryId(null); }}>
       <DialogContent className="max-h-[90vh] max-w-2xl grid-cols-[minmax(0,1fr)] overflow-y-auto">
         <DialogHeader><DialogTitle>{inspectedEntry?.description || "Saved entry"}</DialogTitle><DialogDescription>Read-only calculation details. No factor or emissions total is changed here.</DialogDescription></DialogHeader>

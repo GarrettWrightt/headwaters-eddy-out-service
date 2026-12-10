@@ -15,10 +15,22 @@ export function effectivePlanTier(stored?: string | null): PlanTier {
   return Object.values(PLAN_TIERS).includes(stored as PlanTier) ? stored as PlanTier : PLAN_TIERS.FREE;
 }
 
-export function isApprovedBetaEmail(email: string): boolean {
-  const allowed = (process.env.BETA_ALLOWED_EMAILS || "").split(",")
+// Emails always allowed into the beta, regardless of the BETA_ALLOWED_EMAILS
+// environment variable. Keep this short; prefer BETA_ALLOWED_EMAILS for the
+// rest so the list can change without a deploy.
+const BUILT_IN_BETA_EMAILS = [
+  "garrett@eddyoutsustainability.com",
+  "ryan@timehaven.ai",
+];
+
+/** Lower-cased beta allow-list: the built-in emails plus BETA_ALLOWED_EMAILS. */
+export function betaAllowedEmails(): string[] {
+  return [...BUILT_IN_BETA_EMAILS, ...(process.env.BETA_ALLOWED_EMAILS || "").split(",")]
     .map(value => value.trim().toLowerCase()).filter(Boolean);
-  return allowed.includes(email.trim().toLowerCase());
+}
+
+export function isApprovedBetaEmail(email: string): boolean {
+  return betaAllowedEmails().includes(email.trim().toLowerCase());
 }
 
 export function isDemoUsername(username: string): boolean {

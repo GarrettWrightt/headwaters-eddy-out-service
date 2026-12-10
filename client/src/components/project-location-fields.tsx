@@ -1,11 +1,19 @@
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { MapPin } from "lucide-react";
 import {
   COUNTRIES, EGRID_SUBREGIONS, subdivisionsFor, subregionOptions, effectiveSubregion, type ProjectLocation,
 } from "@shared/locations";
 
 const NONE = "__none__";
+
+// Countries with first-class factor coverage, pinned to the top of the list so
+// most users don't scroll. The United States comes first.
+const PINNED_COUNTRIES = ["US", "CA", "GB"];
+const pinnedCountries = PINNED_COUNTRIES
+  .map((code) => COUNTRIES.find((c) => c.iso2 === code))
+  .filter((c): c is (typeof COUNTRIES)[number] => Boolean(c));
+const otherCountries = COUNTRIES.filter((c) => !PINNED_COUNTRIES.includes(c.iso2));
 
 interface Props {
   value: ProjectLocation;
@@ -48,7 +56,9 @@ export function ProjectLocationFields({ value, onChange, namePrefix, compact }: 
             <SelectTrigger data-testid="select-project-country"><SelectValue placeholder="Select country…" /></SelectTrigger>
             <SelectContent className="max-h-72">
               <SelectItem value={NONE}>Not set</SelectItem>
-              {COUNTRIES.map((c) => <SelectItem key={c.iso2} value={c.iso2}>{c.name}</SelectItem>)}
+              {pinnedCountries.map((c) => <SelectItem key={c.iso2} value={c.iso2}>{c.name}</SelectItem>)}
+              <SelectSeparator />
+              {otherCountries.map((c) => <SelectItem key={c.iso2} value={c.iso2}>{c.name}</SelectItem>)}
             </SelectContent>
           </Select>
         </div>

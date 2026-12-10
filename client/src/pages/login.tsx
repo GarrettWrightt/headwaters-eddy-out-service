@@ -5,13 +5,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Droplets, AlertCircle } from "lucide-react";
-import { useToast } from "@/hooks/use-toast";
-import { FACTOR_LIBRARY_LABEL, FACTOR_COUNT_LABEL, FACTOR_SOURCES, FACTOR_SOURCES_SHORT } from "@shared/factor-library-info";
+import { FACTOR_LIBRARY_LABEL } from "@shared/factor-library-info";
 
 export default function Login() {
   const [, setLocation] = useLocation();
   const { login, loginPending } = useAuth();
-  const { toast } = useToast();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -28,41 +26,42 @@ export default function Login() {
   }
 
   return (
-    <div className="min-h-screen flex">
-      {/* Left panel */}
-      <div className="hidden lg:flex lg:w-1/2 bg-primary flex-col justify-between p-12">
-        <div className="flex items-center gap-2.5">
-          <div className="h-8 w-8 rounded-lg bg-primary-foreground/20 flex items-center justify-center">
-            <Droplets className="h-4 w-4 text-primary-foreground" />
-          </div>
-          <span className="font-bold text-primary-foreground tracking-tight">Headwaters</span>
-        </div>
-        <div>
-          <blockquote className="text-primary-foreground/90 text-xl font-medium leading-relaxed mb-4">
-            "Chart your path to a more sustainable stream."
-          </blockquote>
-          <p className="text-primary-foreground/60 text-sm">
-            GHG Protocol · ISO 14064 · {FACTOR_LIBRARY_LABEL}
+    <div className="flex min-h-screen bg-background text-foreground">
+      {/* Brand panel */}
+      <div className="hidden flex-col justify-between bg-primary p-12 text-primary-foreground lg:flex lg:w-1/2">
+        <Link href="/" className="flex items-center gap-2.5">
+          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary-foreground/15"><Droplets className="h-[18px] w-[18px]" /></span>
+          <span className="font-serif text-xl font-medium">Headwaters</span>
+        </Link>
+        <div className="max-w-md">
+          <h2 className="font-serif text-[2.6rem] font-medium leading-[1.06] tracking-tight">Know your footprint.<br />Show your work.</h2>
+          <p className="mt-5 text-[15px] leading-relaxed text-primary-foreground/75">
+            Sign in to pick up your inventory where you left off. Every figure stays tied to the bill, meter, or receipt it came from.
           </p>
+          <ul className="mt-8 space-y-2.5 border-t border-primary-foreground/15 pt-6 text-sm text-primary-foreground/80">
+            {["Traceable, reviewable records", "GHG Protocol and ISO 14064 aligned", FACTOR_LIBRARY_LABEL].map((item) => (
+              <li key={item} className="flex items-center gap-2.5">
+                <span className="h-1.5 w-1.5 rounded-full bg-primary-foreground/50" />{item}
+              </li>
+            ))}
+          </ul>
         </div>
-        <p className="text-primary-foreground/40 text-xs">By Eddy Out Sustainability Consulting</p>
+        <p className="text-xs text-primary-foreground/50">By Eddy Out Sustainability Consulting</p>
       </div>
 
-      {/* Right panel */}
-      <div className="flex-1 flex items-center justify-center px-6">
+      {/* Form */}
+      <div className="flex flex-1 items-center justify-center px-6 py-10">
         <div className="w-full max-w-sm">
-          <div className="flex items-center gap-2 mb-8 lg:hidden">
-            <div className="h-8 w-8 rounded-lg bg-primary flex items-center justify-center">
-              <Droplets className="h-4 w-4 text-primary-foreground" />
-            </div>
-            <span className="font-bold tracking-tight">Headwaters</span>
-          </div>
+          <Link href="/" className="mb-10 flex items-center gap-2 lg:hidden">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary"><Droplets className="h-4 w-4 text-primary-foreground" /></span>
+            <span className="font-serif text-lg font-medium">Headwaters</span>
+          </Link>
 
-          <h1 className="text-2xl font-bold tracking-tight mb-1">Welcome back</h1>
-          <p className="text-muted-foreground text-sm mb-8">Sign in to your account to continue</p>
+          <h1 className="font-serif text-3xl font-medium tracking-tight">Welcome back</h1>
+          <p className="mb-8 mt-2 text-sm text-muted-foreground">Sign in to your workspace to continue.</p>
 
           {error && (
-            <div className="flex items-center gap-2 text-sm text-destructive bg-destructive/10 border border-destructive/20 rounded-lg px-3 py-2.5 mb-6">
+            <div className="mb-6 flex items-center gap-2 rounded-lg border border-destructive/20 bg-destructive/10 px-3 py-2.5 text-sm text-destructive">
               <AlertCircle className="h-4 w-4 shrink-0" />
               {error}
             </div>
@@ -86,7 +85,7 @@ export default function Login() {
                 <Label htmlFor="password">Password</Label>
                 <Link
                   href="/forgot-password"
-                  className="text-xs text-muted-foreground hover:text-primary transition-colors"
+                  className="text-xs text-muted-foreground transition-colors hover:text-primary"
                   data-testid="link-forgot-password"
                 >
                   Forgot password?
@@ -105,7 +104,7 @@ export default function Login() {
             </div>
             <Button
               type="submit"
-              className="w-full mt-2"
+              className="mt-2 w-full"
               disabled={loginPending}
               data-testid="button-login"
             >
@@ -113,17 +112,17 @@ export default function Login() {
             </Button>
           </form>
 
-          <p className="text-center text-sm text-muted-foreground mt-6">
+          <p className="mt-6 text-center text-sm text-muted-foreground">
             Don't have an account?{" "}
-            <Link href="/register" className="text-primary hover:underline font-medium">
+            <Link href="/register" className="font-medium text-primary hover:underline">
               Create one
             </Link>
           </p>
 
-          <p className="text-center text-xs text-muted-foreground/60 mt-6">
-            <Link href="/terms" className="hover:text-muted-foreground transition-colors" data-testid="link-terms-login">Terms of Service</Link>
-            {" · "}
-            <Link href="/privacy" className="hover:text-muted-foreground transition-colors" data-testid="link-privacy-login">Privacy Policy</Link>
+          <p className="mt-6 text-center text-xs text-muted-foreground/60">
+            <Link href="/terms" className="transition-colors hover:text-muted-foreground" data-testid="link-terms-login">Terms of Service</Link>
+            {"  ·  "}
+            <Link href="/privacy" className="transition-colors hover:text-muted-foreground" data-testid="link-privacy-login">Privacy Policy</Link>
           </p>
         </div>
       </div>

@@ -11,8 +11,11 @@ export function EmailVerificationBanner() {
   const [dismissed, setDismissed] = useState(false);
   const [sending, setSending] = useState(false);
 
-  const verificationRequired = config.betaMode && config.registrationRestricted;
-  if (!user || user.emailVerified || (dismissed && !verificationRequired)) return null;
+  // During the closed beta there is no outbound email, so a tester can never
+  // complete verification. Hide the banner rather than nag them to do something
+  // they can't. Outside beta it shows for unverified users and can be dismissed.
+  if (config.betaMode) return null;
+  if (!user || user.emailVerified || dismissed) return null;
 
   async function handleResend() {
     setSending(true);
@@ -66,14 +69,14 @@ export function EmailVerificationBanner() {
           <RefreshCw className={`h-3.5 w-3.5 ${sending ? "animate-spin" : ""}`} />
           {sending ? "Sending…" : "Resend email"}
         </button>
-        {!verificationRequired && <button
+        <button
           onClick={() => setDismissed(true)}
           className="text-amber-600 dark:text-amber-400 hover:text-amber-900 dark:hover:text-amber-100 transition-colors ml-1"
           data-testid="button-dismiss-banner"
           aria-label="Dismiss"
         >
           <X className="h-4 w-4" />
-        </button>}
+        </button>
       </div>
     </div>
   );
