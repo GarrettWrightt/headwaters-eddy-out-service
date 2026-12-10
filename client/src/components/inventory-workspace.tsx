@@ -8,6 +8,10 @@ import { buildInventoryWorkflow, findingHref, workflowLinks } from "@/lib/invent
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Check } from "lucide-react";
+
+const actionGroupLabel = (group: string) =>
+  group === "error" ? "Data error" : group === "review" ? "Review question" : group === "coverage" ? "Coverage note" : "Evidence";
 
 export function ProjectAccessNotice({ state, retry }: {
   state: "loading" | "error" | "unavailable"; retry: () => void;
@@ -33,6 +37,23 @@ export function InventoryProjectNav({ project }: { project: Project }) {
 }
 export function InventoryWorkspace({ project, reportPreparation = false }: { project: Project; reportPreparation?: boolean }) {
   const { canWrite } = useAuth();
+  // Confirming an action checks it off this list. The set is kept in the
+  // browser so a confirmed item stays cleared on reload; it is per-browser and
+  // not a formal sign-off.
+  const confirmedKey = `hw.confirmedActions.${project.id}`;
+  const [confirmed, setConfirmed] = React.useState<Set<string>>(() => {
+    try { const raw = localStorage.getItem(confirmedKey); return new Set(raw ? (JSON.parse(raw) as string[]) : []); }
+    catch { return new Set<string>(); }
+  });
+  const [showConfirmed, setShowConfirmed] = React.useState(false);
+  const setConfirmedState = (id: string, on: boolean) => {
+    setConfirmed((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(id); else next.delete(id);
+      try { localStorage.setItem(confirmedKey, JSON.stringify([...next])); } catch { /* ignore */ }
+      return next;
+    });
+  };
   const entries = useQuery<EmissionEntry[]>({ queryKey: ["/api/projects", project.id, "entries"], staleTime: 0 });
   const checks = useQuery<ProjectVerificationReport>({ queryKey: ["/api/projects", project.id, "verification"], staleTime: 0 });
   const factors = useQuery<EmissionFactor[]>({ queryKey: ["/api/emission-factors"] });
@@ -76,16 +97,44 @@ export function InventoryWorkspace({ project, reportPreparation = false }: { pro
       <details><summary className="cursor-pointer font-medium">Reporting boundary and exclusions</summary><ul className="mt-2 space-y-2 break-words">{model.boundaryLines.map((line, i) => <li key={i}>{line}</li>)}</ul></details>
       <InventoryProjectNav project={project} />
     </CardContent></Card>}
-    <Card><CardHeader className="pb-2"><CardTitle className="text-base">Next actions for this inventory</CardTitle></CardHeader><CardContent className="space-y-3">
-      {!model.entriesKnown ? <p className="text-sm text-muted-foreground">Load saved data to see the next actions.</p>
-        : !model.records.length ? <p className="text-sm text-muted-foreground">No entries are recorded yet. Collect applicable source data first; an empty inventory is not a failed calculation.</p>
-        : !model.actions.length ? <p className="text-sm text-muted-foreground">{model.checksAvailable ? "No calculation/data-error findings or review questions were found in these checks. Confirm coverage, assumptions and evidence before reporting; this is not formal assurance." : "Wait for checks or retry before relying on a review result."}</p>
-        : model.actions.map(f => <div key={f.id} className="space-y-1 border-t pt-3 first:border-t-0 first:pt-0" data-testid={`workflow-action-${f.id}`}>
-          <div className="flex flex-wrap gap-2"><Badge variant="outline">{f.group === "error" ? "Data error" : f.group === "review" ? "Review question" : f.group === "coverage" ? "Coverage note" : "Evidence"}</Badge><h3 className="text-sm font-medium">{f.title}</h3></div>
-          <p className="text-xs text-muted-foreground">{f.reason}</p><p className="text-xs">{f.action}</p>
-          <Link className="inline-block text-sm underline underline-offset-4" href={findingHref(f)}>Inspect {f.entryIds.length ? "saved entry" : "project findings"}</Link>
-        </div>)}
-      <p className="text-xs text-muted-foreground">Actions are ordered by calculation/data errors, review questions, evidence, then coverage. Saved quantities, factors and totals are not changed by this workflow.</p>
-    </CardContent></Card>
+    {(() => {
+      const openActions = model.actions.filter(f => !confirmed.has(f.id));
+      const confirmedActions = model.actions.filter(f => confirmed.has(f.id));
+      return <Card><CardHeader className="flex flex-row items-center justify-between gap-3 pb-2">
+        <CardTitle className="text-base">Next actions for this inventory</CardTitle>
+        {model.actions.length > 0 && <span className="shrink-0 text-xs text-muted-foreground" data-testid="actions-progress">{openActions.length === 0 ? "All confirmed" : `${openActions.length} to review`}</span>}
+      </CardHeader><CardContent className="space-y-1">
+        {!model.entriesKnown ? <p className="text-sm text-muted-foreground">Load saved data to see the next actions.</p>
+          : !model.records.length ? <p className="text-sm text-muted-foreground">No entries are recorded yet. Collect source data first.</p>
+          : !model.actions.length ? <p className="text-sm text-muted-foreground">{model.checksAvailable ? "Nothing to review right now." : "Wait for checks or retry before relying on a review result."}</p>
+          : <>
+            {openActions.length === 0 && <p className="py-1 text-sm text-muted-foreground" data-testid="actions-all-confirmed">Everything here is confirmed. Reopen an item below if you want another look.</p>}
+            {openActions.map(f => <div key={f.id} className="flex flex-wrap items-center justify-between gap-2 border-t py-2 first:border-t-0" data-testid={`workflow-action-${f.id}`}>
+              <div className="flex min-w-0 items-center gap-2">
+                <Badge variant="outline" className="shrink-0">{actionGroupLabel(f.group)}</Badge>
+                <span className="min-w-0 truncate text-sm font-medium">{f.title}</span>
+              </div>
+              <div className="flex shrink-0 items-center gap-3">
+                <Link className="text-sm underline underline-offset-4" href={findingHref(f)} data-testid={`inspect-action-${f.id}`}>Inspect</Link>
+                {canWrite && <Button size="sm" onClick={() => setConfirmedState(f.id, true)} data-testid={`confirm-action-${f.id}`}><Check className="mr-1 h-4 w-4" />Confirm</Button>}
+              </div>
+            </div>)}
+            {confirmedActions.length > 0 && <div className="pt-2">
+              <button type="button" className="text-xs text-muted-foreground underline underline-offset-4" onClick={() => setShowConfirmed(v => !v)} data-testid="toggle-confirmed">{showConfirmed ? "Hide" : "Show"} confirmed ({confirmedActions.length})</button>
+              {showConfirmed && <div className="mt-1">
+                {confirmedActions.map(f => <div key={f.id} className="flex flex-wrap items-center justify-between gap-2 border-t py-2" data-testid={`confirmed-action-${f.id}`}>
+                  <div className="flex min-w-0 items-center gap-2 text-muted-foreground">
+                    <Check className="h-4 w-4 shrink-0" /><span className="min-w-0 truncate text-sm line-through">{f.title}</span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-3">
+                    <Link className="text-sm underline underline-offset-4" href={findingHref(f)}>Inspect</Link>
+                    {canWrite && <Button size="sm" variant="ghost" onClick={() => setConfirmedState(f.id, false)} data-testid={`reopen-action-${f.id}`}>Reopen</Button>}
+                  </div>
+                </div>)}
+              </div>}
+            </div>}
+          </>}
+      </CardContent></Card>;
+    })()}
   </section>;
 }
