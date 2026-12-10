@@ -1474,14 +1474,25 @@ export async function registerRoutes(
     const counts = new Map<string, number>();
     for (const e of allEntries) counts.set(e.projectId, (counts.get(e.projectId) ?? 0) + 1);
     const perProject = await Promise.all(projectList.map(async pr => {
-      const [tasks, supplierRequests, shares] = await Promise.all([storage.getDataTasks(pr.id), storage.getSupplierRequests(pr.id), storage.getProjectShares(pr.id)]);
-      let recalc: { projectId: string; message: string; deltaPct: number | null } | null = null;
-      if (pr.signoffSnapshot && !pr.lockedAt) {
-        const data = await disclosureData(pr.id, orgId);
-        const a = data ? assessRecalculation(pr.signoffSnapshot, snapshotOf(data.summary), pr.recalcThresholdPct ?? 5, isBaseYearInventory(pr)) : null;
-        if (a?.status === "significant") recalc = { projectId: pr.id, message: a.message, deltaPct: a.deltaPct };
+      // Isolate each project: one inventory that can't be read (a transient DB
+      // error, a bad snapshot) must not blank out the whole organisation's inbox.
+      try {
+        const [tasks, supplierRequests, shares] = await Promise.all([storage.getDataTasks(pr.id), storage.getSupplierRequests(pr.id), storage.getProjectShares(pr.id)]);
+        let recalc: { projectId: string; message: string; deltaPct: number | null } | null = null;
+        if (pr.signoffSnapshot && !pr.lockedAt) {
+          try {
+            const data = await disclosureData(pr.id, orgId);
+            const a = data ? assessRecalculation(pr.signoffSnapshot, snapshotOf(data.summary), pr.recalcThresholdPct ?? 5, isBaseYearInventory(pr)) : null;
+            if (a?.status === "significant") recalc = { projectId: pr.id, message: a.message, deltaPct: a.deltaPct };
+          } catch (err) {
+            console.error(`[inbox] recalculation check failed for project ${pr.id}:`, err);
+          }
+        }
+        return { tasks, supplierRequests, shares, recalc };
+      } catch (err) {
+        console.error(`[inbox] could not load signals for project ${pr.id}:`, err);
+        return { tasks: [], supplierRequests: [], shares: [], recalc: null };
       }
-      return { tasks, supplierRequests, shares, recalc };
     }));
     const items = buildInbox({
       now: Date.now(), userId: user?.id, isAdmin: user?.role === "admin", orgMemberCount: members.length,

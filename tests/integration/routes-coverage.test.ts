@@ -2336,3 +2336,33 @@ describe("Two-sided supplier network", () => {
     expect((await orgB.agent.post(`/api/projects/${projB.id}/network-supplier/${networkId}/apply`).send({ spend: 1 })).status).toBe(404);
   });
 })
+
+describe("inbox resilience", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("still returns the other inventories when one project's signals fail to load", async () => {
+    const state = await bootAsAdmin();
+    const client = await mockStorage.createClient({ name: "Acme Co", organizationId: state.orgId, country: "US" } as any);
+    const good = await mockStorage.createProject({ name: "Good inventory", clientId: client.id, organizationId: state.orgId, reportingPeriodStart: "2024-01-01", reportingPeriodEnd: "2024-12-31" } as any);
+    const broken = await mockStorage.createProject({ name: "Broken inventory", clientId: client.id, organizationId: state.orgId, reportingPeriodStart: "2024-01-01", reportingPeriodEnd: "2024-12-31" } as any);
+
+    // The good project has a client link that expires in 3 days -> one inbox item.
+    const realShares = mockStorage.getProjectShares.bind(mockStorage);
+    mockStorage.getProjectShares = (async (pid: string) =>
+      pid === good.id
+        ? [{ id: "share-good", projectId: good.id, label: "CFO link", expiresAt: new Date(Date.now() + 3 * 86_400_000), revokedAt: null } as any]
+        : realShares(pid)) as any;
+    // Loading signals for the broken project throws (simulating a transient DB error).
+    mockStorage.getDataTasks = (async (pid: string) => {
+      if (pid === broken.id) throw new Error("db read failed for this inventory");
+      return [];
+    }) as any;
+
+    const res = await state.agent.get("/api/inbox");
+    expect(res.status).toBe(200);
+    const items = res.body.items as Array<{ projectId: string; kind: string }>;
+    expect(items.some((i) => i.projectId === good.id && i.kind === "share_expiring")).toBe(true);
+    // The broken project simply contributes nothing; it does not blank the whole inbox.
+    expect(items.some((i) => i.projectId === broken.id)).toBe(false);
+  });
+})
