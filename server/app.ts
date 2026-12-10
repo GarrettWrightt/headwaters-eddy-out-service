@@ -404,7 +404,15 @@ let built: Promise<typeof app> | null = null;
  * the built files itself, so its function passes serveClient: false.
  */
 export function buildApp({ serveClient }: { serveClient: boolean }): Promise<typeof app> {
-  built ??= buildAppOnce(serveClient);
+  if (!built) {
+    built = buildAppOnce(serveClient);
+    // If startup fails (for example the database is briefly unreachable on a
+    // cold start), forget the rejected promise so a later call retries instead
+    // of returning the same failure for the life of the process.
+    built.catch(() => {
+      built = null;
+    });
+  }
   return built;
 }
 
