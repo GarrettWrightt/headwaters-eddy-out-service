@@ -1,13 +1,18 @@
 import React from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
 import type { Client, Project, EmissionEntry, EmissionFactor } from "@shared/schema";
 import type { ProjectVerificationReport } from "@shared/verification";
 import { useAuth } from "@/hooks/use-auth";
-import { buildInventoryWorkflow, findingHref, workflowLinks } from "@/lib/inventory-workflow";
+import { buildInventoryWorkflow, findingHref, summarizeSetup, workflowLinks, type SetupStep } from "@/lib/inventory-workflow";
+import { useInventorySetup } from "@/hooks/use-inventory-setup";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Check, AlertCircle, Circle, Loader2 } from "lucide-react";
+
+const actionGroupLabel = (group: string) =>
+  group === "error" ? "Data error" : group === "review" ? "Review question" : group === "coverage" ? "Coverage note" : "Evidence";
 
 export function ProjectAccessNotice({ state, retry }: {
   state: "loading" | "error" | "unavailable"; retry: () => void;
@@ -19,20 +24,100 @@ export function ProjectAccessNotice({ state, retry }: {
     <Link href="/projects"><Button variant="ghost">Choose an available project</Button></Link>
   </CardContent></Card>;
 }
+/** Which step owns the current route, so the stepper can highlight it. */
+function currentStepKey(path: string, id: string): SetupStep["key"] | null {
+  const p = `/projects/${id}`;
+  if (path === `${p}/boundary`) return "boundary";
+  if (path.startsWith("/data-validation")) return "verify";
+  if (path.startsWith("/reports") || path === `${p}/ghg-report` || path === `${p}/disclosures`) return "report";
+  if (path === p || path.startsWith("/guided") || path.startsWith("/import") || path === `${p}/scope3-screening` || path === `${p}/category-3` || path === `${p}/data-collection`) return "collect";
+  return null;
+}
+
+const STATUS_ICON = { done: Check, attention: AlertCircle, todo: Circle, loading: Loader2 } as const;
+const STATUS_CLASS: Record<SetupStep["status"], string> = {
+  done: "text-primary",
+  attention: "text-amber-600 dark:text-amber-400",
+  todo: "text-muted-foreground/60",
+  loading: "text-muted-foreground",
+};
+
+/**
+ * Persistent navigator for one inventory: the ordered setup path as clickable
+ * steps with live status, so you can hop to any step from any project page
+ * without hunting through menus. The step for the page you are on is marked
+ * current. Lightweight — it reuses the already-cached entry and check queries.
+ */
+export function InventoryStepper({ project }: { project: Project }) {
+  const [location] = useLocation();
+  const { steps } = useInventorySetup(project);
+  const summary = summarizeSetup(steps);
+  const current = currentStepKey(location, project.id);
+
+  return (
+    <nav aria-label="Inventory setup steps" className="rounded-md border bg-card/40 p-2.5" data-testid="inventory-stepper">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1">
+        <Link href={workflowLinks(project.id).project} className="text-sm font-medium break-words hover:underline" data-testid="stepper-project-name">{project.name}</Link>
+        <div className="flex items-center gap-2">
+          <span className="hidden text-xs text-muted-foreground sm:inline">{project.reportingPeriodStart} – {project.reportingPeriodEnd}</span>
+          <span className="h-1.5 w-16 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+            <span className="block h-full rounded-full bg-primary transition-all" style={{ width: `${summary.pct}%` }} />
+          </span>
+          <span className="text-xs font-medium text-muted-foreground" data-testid="stepper-progress">{summary.done}/{summary.total} done</span>
+        </div>
+      </div>
+      <ol className="flex flex-wrap items-stretch gap-1">
+        {steps.map((step, i) => {
+          const Icon = STATUS_ICON[step.status];
+          const isCurrent = current === step.key;
+          return (
+            <li key={step.key} className="min-w-0 flex-1 basis-[7.5rem]">
+              <Link
+                href={step.href}
+                aria-current={isCurrent ? "step" : undefined}
+                title={step.detail}
+                data-testid={`stepper-step-${step.key}`}
+                className={`flex h-full items-start gap-2 rounded-md border px-2.5 py-2 transition-colors hover-elevate ${isCurrent ? "border-primary bg-primary/5" : "border-transparent"}`}
+              >
+                <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${STATUS_CLASS[step.status]} ${step.status === "loading" ? "animate-spin" : ""}`} />
+                <span className="min-w-0">
+                  <span className={`block text-xs font-medium leading-tight ${isCurrent ? "text-foreground" : ""}`}>
+                    <span className="text-muted-foreground">{i + 1}. </span>{step.short}
+                  </span>
+                  <span className="block truncate text-[11px] leading-tight text-muted-foreground">{step.detail}</span>
+                </span>
+              </Link>
+            </li>
+          );
+        })}
+      </ol>
+    </nav>
+  );
+}
+
+/** Back-compat alias: existing pages import InventoryProjectNav. */
 export function InventoryProjectNav({ project }: { project: Project }) {
-  const links = workflowLinks(project.id);
-  return <nav aria-label="Project inventory workflow" className="space-y-2 rounded-md border p-3 text-sm" data-testid="inventory-project-nav">
-    <p className="font-medium break-words">{project.name} · {project.reportingPeriodStart} – {project.reportingPeriodEnd}</p>
-    <div className="flex flex-wrap gap-x-4 gap-y-2">
-      <Link className="underline underline-offset-4" href={links.project}>Inventory workspace</Link>
-      <Link className="underline underline-offset-4" href={links.review}>Review data</Link>
-      <Link className="underline underline-offset-4" href={links.reductions}>Explore reductions</Link>
-      <Link className="underline underline-offset-4" href={links.reports}>Prepare report</Link>
-    </div>
-  </nav>;
+  return <InventoryStepper project={project} />;
 }
 export function InventoryWorkspace({ project, reportPreparation = false }: { project: Project; reportPreparation?: boolean }) {
   const { canWrite } = useAuth();
+  // Confirming an action checks it off this list. The set is kept in the
+  // browser so a confirmed item stays cleared on reload; it is per-browser and
+  // not a formal sign-off.
+  const confirmedKey = `hw.confirmedActions.${project.id}`;
+  const [confirmed, setConfirmed] = React.useState<Set<string>>(() => {
+    try { const raw = localStorage.getItem(confirmedKey); return new Set(raw ? (JSON.parse(raw) as string[]) : []); }
+    catch { return new Set<string>(); }
+  });
+  const [showConfirmed, setShowConfirmed] = React.useState(false);
+  const setConfirmedState = (id: string, on: boolean) => {
+    setConfirmed((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(id); else next.delete(id);
+      try { localStorage.setItem(confirmedKey, JSON.stringify([...next])); } catch { /* ignore */ }
+      return next;
+    });
+  };
   const entries = useQuery<EmissionEntry[]>({ queryKey: ["/api/projects", project.id, "entries"], staleTime: 0 });
   const checks = useQuery<ProjectVerificationReport>({ queryKey: ["/api/projects", project.id, "verification"], staleTime: 0 });
   const factors = useQuery<EmissionFactor[]>({ queryKey: ["/api/emission-factors"] });
@@ -76,16 +161,44 @@ export function InventoryWorkspace({ project, reportPreparation = false }: { pro
       <details><summary className="cursor-pointer font-medium">Reporting boundary and exclusions</summary><ul className="mt-2 space-y-2 break-words">{model.boundaryLines.map((line, i) => <li key={i}>{line}</li>)}</ul></details>
       <InventoryProjectNav project={project} />
     </CardContent></Card>}
-    <Card><CardHeader className="pb-2"><CardTitle className="text-base">Next actions for this inventory</CardTitle></CardHeader><CardContent className="space-y-3">
-      {!model.entriesKnown ? <p className="text-sm text-muted-foreground">Load saved data to see the next actions.</p>
-        : !model.records.length ? <p className="text-sm text-muted-foreground">No entries are recorded yet. Collect applicable source data first; an empty inventory is not a failed calculation.</p>
-        : !model.actions.length ? <p className="text-sm text-muted-foreground">{model.checksAvailable ? "No calculation/data-error findings or review questions were found in these checks. Confirm coverage, assumptions and evidence before reporting; this is not formal assurance." : "Wait for checks or retry before relying on a review result."}</p>
-        : model.actions.map(f => <div key={f.id} className="space-y-1 border-t pt-3 first:border-t-0 first:pt-0" data-testid={`workflow-action-${f.id}`}>
-          <div className="flex flex-wrap gap-2"><Badge variant="outline">{f.group === "error" ? "Data error" : f.group === "review" ? "Review question" : f.group === "coverage" ? "Coverage note" : "Evidence"}</Badge><h3 className="text-sm font-medium">{f.title}</h3></div>
-          <p className="text-xs text-muted-foreground">{f.reason}</p><p className="text-xs">{f.action}</p>
-          <Link className="inline-block text-sm underline underline-offset-4" href={findingHref(f)}>Inspect {f.entryIds.length ? "saved entry" : "project findings"}</Link>
-        </div>)}
-      <p className="text-xs text-muted-foreground">Actions are ordered by calculation/data errors, review questions, evidence, then coverage. Saved quantities, factors and totals are not changed by this workflow.</p>
-    </CardContent></Card>
+    {(() => {
+      const openActions = model.actions.filter(f => !confirmed.has(f.id));
+      const confirmedActions = model.actions.filter(f => confirmed.has(f.id));
+      return <Card><CardHeader className="flex flex-row items-center justify-between gap-3 pb-2">
+        <CardTitle className="text-base">Next actions for this inventory</CardTitle>
+        {model.actions.length > 0 && <span className="shrink-0 text-xs text-muted-foreground" data-testid="actions-progress">{openActions.length === 0 ? "All confirmed" : `${openActions.length} to review`}</span>}
+      </CardHeader><CardContent className="space-y-1">
+        {!model.entriesKnown ? <p className="text-sm text-muted-foreground">Load saved data to see the next actions.</p>
+          : !model.records.length ? <p className="text-sm text-muted-foreground">No entries are recorded yet. Collect source data first.</p>
+          : !model.actions.length ? <p className="text-sm text-muted-foreground">{model.checksAvailable ? "Nothing to review right now." : "Wait for checks or retry before relying on a review result."}</p>
+          : <>
+            {openActions.length === 0 && <p className="py-1 text-sm text-muted-foreground" data-testid="actions-all-confirmed">Everything here is confirmed. Reopen an item below if you want another look.</p>}
+            {openActions.map(f => <div key={f.id} className="flex flex-wrap items-center justify-between gap-2 border-t py-2 first:border-t-0" data-testid={`workflow-action-${f.id}`}>
+              <div className="flex min-w-0 items-center gap-2">
+                <Badge variant="outline" className="shrink-0">{actionGroupLabel(f.group)}</Badge>
+                <span className="min-w-0 truncate text-sm font-medium">{f.title}</span>
+              </div>
+              <div className="flex shrink-0 items-center gap-3">
+                <Link className="text-sm underline underline-offset-4" href={findingHref(f)} data-testid={`inspect-action-${f.id}`}>Inspect</Link>
+                {canWrite && <Button size="sm" onClick={() => setConfirmedState(f.id, true)} data-testid={`confirm-action-${f.id}`}><Check className="mr-1 h-4 w-4" />Confirm</Button>}
+              </div>
+            </div>)}
+            {confirmedActions.length > 0 && <div className="pt-2">
+              <button type="button" className="text-xs text-muted-foreground underline underline-offset-4" onClick={() => setShowConfirmed(v => !v)} data-testid="toggle-confirmed">{showConfirmed ? "Hide" : "Show"} confirmed ({confirmedActions.length})</button>
+              {showConfirmed && <div className="mt-1">
+                {confirmedActions.map(f => <div key={f.id} className="flex flex-wrap items-center justify-between gap-2 border-t py-2" data-testid={`confirmed-action-${f.id}`}>
+                  <div className="flex min-w-0 items-center gap-2 text-muted-foreground">
+                    <Check className="h-4 w-4 shrink-0" /><span className="min-w-0 truncate text-sm line-through">{f.title}</span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-3">
+                    <Link className="text-sm underline underline-offset-4" href={findingHref(f)}>Inspect</Link>
+                    {canWrite && <Button size="sm" variant="ghost" onClick={() => setConfirmedState(f.id, false)} data-testid={`reopen-action-${f.id}`}>Reopen</Button>}
+                  </div>
+                </div>)}
+              </div>}
+            </div>}
+          </>}
+      </CardContent></Card>;
+    })()}
   </section>;
 }

@@ -10,13 +10,27 @@ import { databaseSettingNames } from "./platform-env";
 // when not set (see platform-env.ts, session-secret.ts). Only the database is required.
 const configured = Boolean(process.env.DATABASE_URL);
 
-const ready = configured
-  ? import("./session-secret")
+type AppFn = (req: IncomingMessage, res: ServerResponse) => unknown;
+
+let appPromise: Promise<AppFn> | null = null;
+
+// Build the app once per instance. Startup reads the session secret from the
+// database, and Neon scales its compute to zero when idle, so a cold start can
+// briefly fail to connect. If startup rejects, forget the promise so the next
+// request retries instead of this instance serving 500 for the rest of its life.
+function initApp(): Promise<AppFn> {
+  if (!appPromise) {
+    appPromise = import("./session-secret")
       .then((m) => m.ensureSessionSecret())
       .then(() => import("./app"))
       .then((m) => m.buildApp({ serveClient: false }))
-  : null;
-ready?.catch(() => {}); // reported per request below
+      .then((app) => app as unknown as AppFn);
+    appPromise.catch(() => {
+      appPromise = null;
+    });
+  }
+  return appPromise;
+}
 
 function json(res: ServerResponse, status: number, body: unknown) {
   res.statusCode = status;
@@ -24,8 +38,24 @@ function json(res: ServerResponse, status: number, body: unknown) {
   res.end(JSON.stringify(body));
 }
 
+// Startup failures are not always Error instances (a driver can reject with a
+// plain object), so pull out a readable message instead of logging "[object Object]".
+export function describeError(err: unknown): string {
+  if (err instanceof Error) return `${err.name}: ${err.message}`;
+  if (err && typeof err === "object") {
+    const message = (err as { message?: unknown }).message;
+    if (typeof message === "string" && message) return message;
+    try {
+      return JSON.stringify(err);
+    } catch {
+      /* fall through to String() */
+    }
+  }
+  return String(err);
+}
+
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
-  if (!ready) {
+  if (!configured) {
     const seen = databaseSettingNames(process.env);
     return json(res, 503, {
       status: "not_configured",
@@ -37,12 +67,16 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     });
   }
   try {
-    const app = await ready;
-    return app(req as any, res as any);
+    const app = await initApp();
+    return app(req, res);
   } catch (err) {
     console.error("[vercel] App failed to start:", err);
-    // The error message (not the stack) helps diagnose setup problems such as a rejected database login.
-    const detail = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
-    return json(res, 500, { status: "error", message: "Headwaters failed to start.", error: detail.slice(0, 500) });
+    // The message (not the stack) helps diagnose setup problems such as a rejected
+    // database login or a database that was briefly unreachable on a cold start.
+    return json(res, 500, {
+      status: "error",
+      message: "Headwaters failed to start.",
+      error: describeError(err).slice(0, 500),
+    });
   }
 }

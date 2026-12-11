@@ -3,6 +3,7 @@ import { useParams, Link } from "wouter";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { FileDown, ArrowLeft, Download, FileCheck2, Leaf, Trash2, Plus, CheckCircle2, AlertTriangle, CircleDashed, Info } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { InventoryStepper } from "@/components/inventory-workspace";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -15,6 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { downloadFile } from "@/lib/download";
 import type { Project, Scope2Instrument } from "@shared/schema";
 import { scope2InstrumentTypes, instrumentQualityCriteria } from "@shared/schema";
 import type { FrameworkDisclosure, InventorySummary, InstrumentAssessment } from "@shared/disclosure";
@@ -191,14 +193,27 @@ function InstrumentsCard({ projectId, editable }: { projectId: string; editable:
   );
 }
 
-function FrameworkTable({ fw, projectId }: { fw: FrameworkDisclosure; projectId: string }) {
+function FrameworkTable({ fw, projectId, projectName }: { fw: FrameworkDisclosure; projectId: string; projectName: string }) {
+  const { toast } = useToast();
+  const [busy, setBusy] = useState<"pdf" | "csv" | null>(null);
+  const safe = projectName.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").slice(0, 60) || "project";
+  const grab = async (kind: "pdf" | "csv") => {
+    setBusy(kind);
+    try {
+      await downloadFile(`/api/projects/${projectId}/disclosures.${kind}?framework=${fw.key}`, `${safe}-${fw.key}-disclosure.${kind}`);
+    } catch (e) {
+      toast({ title: `Couldn't download the ${kind.toUpperCase()}`, description: e instanceof Error ? e.message : "Please try again.", variant: "destructive" });
+    } finally {
+      setBusy(null);
+    }
+  };
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="max-w-3xl text-xs text-muted-foreground">{fw.scopeNote}</p>
         <div className="flex gap-2">
-          <Button asChild size="sm" className="gap-1" data-testid={`button-pdf-${fw.key}`}><a href={`/api/projects/${projectId}/disclosures.pdf?framework=${fw.key}`} download><FileDown className="h-4 w-4" /> PDF</a></Button>
-          <Button asChild size="sm" variant="outline" className="gap-1"><a href={`/api/projects/${projectId}/disclosures.csv?framework=${fw.key}`} download><Download className="h-4 w-4" /> CSV</a></Button>
+          <Button size="sm" className="gap-1" data-testid={`button-pdf-${fw.key}`} disabled={busy !== null} onClick={() => grab("pdf")}><FileDown className="h-4 w-4" /> {busy === "pdf" ? "Preparing…" : "PDF"}</Button>
+          <Button size="sm" variant="outline" className="gap-1" disabled={busy !== null} onClick={() => grab("csv")}><Download className="h-4 w-4" /> CSV</Button>
         </div>
       </div>
       <div className="flex items-center gap-3">
@@ -233,9 +248,23 @@ function FrameworkTable({ fw, projectId }: { fw: FrameworkDisclosure; projectId:
 export default function Disclosures() {
   const { id } = useParams<{ id: string }>();
   const { canWrite } = useAuth();
+  const { toast } = useToast();
+  const [downloadingAll, setDownloadingAll] = useState<"pdf" | "csv" | null>(null);
   const { data: project } = useQuery<Project>({ queryKey: ["/api/projects", id] });
   const { data, isLoading } = useQuery<DisclosureResponse>({ queryKey: ["/api/projects", id, "disclosures"] });
   const editable = Boolean(canWrite && project && !project.lockedAt);
+
+  const downloadAll = async (kind: "pdf" | "csv") => {
+    const safe = (project?.name ?? "project").replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").slice(0, 60) || "project";
+    setDownloadingAll(kind);
+    try {
+      await downloadFile(`/api/projects/${id}/disclosures.${kind}`, `${safe}-all-frameworks-disclosure.${kind}`);
+    } catch (e) {
+      toast({ title: `Couldn't download the ${kind.toUpperCase()}`, description: e instanceof Error ? e.message : "Please try again.", variant: "destructive" });
+    } finally {
+      setDownloadingAll(null);
+    }
+  };
 
   if (isLoading || !project || !data) return <div className="p-8 space-y-4"><Skeleton className="h-10 w-80" /><Skeleton className="h-64 w-full" /></div>;
   const s = data.summary;
@@ -248,6 +277,7 @@ export default function Disclosures() {
 
   return (
     <div className="p-4 md:p-8 space-y-6 max-w-[1400px] mx-auto">
+      {project && <InventoryStepper project={project} />}
       <div className="flex items-start gap-3">
         <Link href={`/projects/${id}`}><Button variant="ghost" size="icon" aria-label="Back to project"><ArrowLeft className="h-4 w-4" /></Button></Link>
         <div>
@@ -255,8 +285,8 @@ export default function Disclosures() {
           <p className="text-sm text-muted-foreground mt-0.5">{project.name} · {s.period.start} to {s.period.end}{s.location ? ` · ${s.location}` : ""}</p>
         </div>
         <div className="ml-auto flex flex-wrap gap-2">
-          <Button asChild className="gap-1" data-testid="button-download-all-pdf"><a href={`/api/projects/${id}/disclosures.pdf`} download><FileDown className="h-4 w-4" /> All frameworks (PDF)</a></Button>
-          <Button asChild variant="outline" className="gap-1" data-testid="button-download-all"><a href={`/api/projects/${id}/disclosures.csv`} download><Download className="h-4 w-4" /> CSV</a></Button>
+          <Button className="gap-1" data-testid="button-download-all-pdf" disabled={downloadingAll !== null} onClick={() => downloadAll("pdf")}><FileDown className="h-4 w-4" /> {downloadingAll === "pdf" ? "Preparing…" : "All frameworks (PDF)"}</Button>
+          <Button variant="outline" className="gap-1" data-testid="button-download-all" disabled={downloadingAll !== null} onClick={() => downloadAll("csv")}><Download className="h-4 w-4" /> CSV</Button>
         </div>
       </div>
 
@@ -295,7 +325,7 @@ export default function Disclosures() {
                 </TabsTrigger>
               ))}
             </TabsList>
-            {data.frameworks.map((f) => <TabsContent key={f.key} value={f.key} className="pt-3"><FrameworkTable fw={f} projectId={id} /></TabsContent>)}
+            {data.frameworks.map((f) => <TabsContent key={f.key} value={f.key} className="pt-3"><FrameworkTable fw={f} projectId={id} projectName={project.name} /></TabsContent>)}
           </Tabs>
         </CardContent>
       </Card>

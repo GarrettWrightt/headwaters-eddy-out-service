@@ -112,3 +112,53 @@ export function screeningDecision(criteria: Criterion[], method: string | null, 
   }
   return { status: "applicable", reason: `Screened as relevant: ${met.join(", ")}.${method ? ` Planned method: ${method}.` : ""}${extra}` };
 }
+
+const EXCLUDED_DEFAULT_NOTE = "Give the reason and a plan to include it.";
+const labelToCriterion = Object.fromEntries(
+  (Object.keys(relevanceCriteria) as Criterion[]).map((c) => [relevanceCriteria[c].label.toLowerCase(), c]),
+) as Record<string, Criterion>;
+
+function criteriaFromLabels(csv: string): Criterion[] {
+  return csv
+    .split(",")
+    .map((s) => labelToCriterion[s.trim().toLowerCase()])
+    .filter((c): c is Criterion => Boolean(c));
+}
+
+export interface ParsedScreening {
+  criteria: Criterion[];
+  method: string | null;
+  note: string;
+  excluded: boolean;
+}
+
+/**
+ * Inverse of screeningDecision: recover the exact inputs a saved reason was built
+ * from, so reopening a screened category restores the ticked criteria, the chosen
+ * method and the note. Matches the three generated formats exactly rather than
+ * scanning for substrings, so a word inside a note never re-ticks a criterion and
+ * a non-default method survives an edit. Returns empty inputs for any other text.
+ */
+export function parseScreeningReason(reason?: string | null): ParsedScreening {
+  const empty: ParsedScreening = { criteria: [], method: null, note: "", excluded: false };
+  if (!reason) return empty;
+  const r = reason.trim();
+
+  const ex = r.match(/^Screened as relevant \(([^)]*)\) but excluded from this inventory\.(.*)$/s);
+  if (ex) {
+    const note = ex[2].trim();
+    return { criteria: criteriaFromLabels(ex[1]), method: null, note: note === EXCLUDED_DEFAULT_NOTE ? "" : note, excluded: true };
+  }
+
+  const app = r.match(/^Screened as relevant: ([^.]*)\.(?:\s*Planned method:\s*(.+?)\.)?\s*(.*)$/s);
+  if (app) {
+    return { criteria: criteriaFromLabels(app[1]), method: (app[2] ?? "").trim() || null, note: (app[3] ?? "").trim(), excluded: false };
+  }
+
+  const none = r.match(/^Screened: meets none of the GHG Protocol relevance criteria \([^)]*\)\.\s*(.*)$/s);
+  if (none) {
+    return { criteria: [], method: null, note: none[1].trim(), excluded: false };
+  }
+
+  return empty;
+}

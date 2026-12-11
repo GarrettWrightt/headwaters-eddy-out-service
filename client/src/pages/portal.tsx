@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAuth } from "@/hooks/use-auth";
+import { useToast } from "@/hooks/use-toast";
+import { downloadFile } from "@/lib/download";
 import { InventoryReportBody, type SharedView } from "@/pages/shared-inventory";
 
 interface PortalHome {
@@ -20,8 +22,22 @@ const FRAMEWORKS: Array<[string, string]> = [["", "All frameworks"], ["sb253", "
 /** Client portal: one client's inventories by year, their reports, and what their consultant needs from them. */
 export default function Portal() {
   const { logout } = useAuth() as any;
+  const { toast } = useToast();
   const { data, isLoading, error } = useQuery<PortalHome>({ queryKey: ["/api/portal"] });
   const [openId, setOpenId] = useState<string | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+
+  const grabReport = async (key: string, label: string) => {
+    if (!openId) return;
+    setBusyKey(key || "all");
+    try {
+      await downloadFile(`/api/portal/projects/${openId}/disclosures.pdf${key ? `?framework=${key}` : ""}`, `${label.replace(/[^a-z0-9]+/gi, "-")}-disclosure.pdf`);
+    } catch (e) {
+      toast({ title: "Couldn't download the report", description: e instanceof Error ? e.message : "Please try again.", variant: "destructive" });
+    } finally {
+      setBusyKey(null);
+    }
+  };
   const { data: view, isLoading: viewLoading } = useQuery<SharedView>({ queryKey: [`/api/portal/projects/${openId}`], enabled: !!openId });
   const [logoFailed, setLogoFailed] = useState(false);
   const accent = data?.brand.color || "hsl(var(--primary))";
@@ -109,8 +125,8 @@ export default function Portal() {
               <Button variant="ghost" size="sm" className="gap-1 -ml-2" onClick={() => setOpenId(null)}><ArrowLeft className="h-4 w-4" /> All inventories</Button>
               <div className="flex flex-wrap gap-2">
                 {FRAMEWORKS.map(([key, label]) => (
-                  <Button key={key} asChild size="sm" variant={key ? "outline" : "default"} className="gap-1">
-                    <a href={`/api/portal/projects/${openId}/disclosures.pdf${key ? `?framework=${key}` : ""}`} download>{key ? <FileText className="h-3.5 w-3.5" /> : <Download className="h-3.5 w-3.5" />} {label} PDF</a>
+                  <Button key={key} size="sm" variant={key ? "outline" : "default"} className="gap-1" disabled={busyKey !== null} onClick={() => grabReport(key, label)}>
+                    {key ? <FileText className="h-3.5 w-3.5" /> : <Download className="h-3.5 w-3.5" />} {busyKey === (key || "all") ? "Preparing…" : `${label} PDF`}
                   </Button>
                 ))}
               </div>

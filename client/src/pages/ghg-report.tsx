@@ -1,6 +1,7 @@
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useParams, Link } from "wouter";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { InventoryStepper } from "@/components/inventory-workspace";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -210,6 +211,7 @@ export default function GHGReport() {
 
   return (
     <div className="p-4 md:p-8 max-w-5xl mx-auto">
+      {project && <InventoryStepper project={project} />}
 
       {/* Toolbar */}
       <div className="flex items-center justify-between flex-wrap gap-4 mb-6 print:hidden">

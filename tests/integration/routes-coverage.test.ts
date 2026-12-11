@@ -624,6 +624,46 @@ describe("PATCH emission entries (factor + verification branches)", () => {
       .send({ customEmissionFactor: 0.42, customFactorSource: "Internal" });
     expect(res.status).toBe(200);
   });
+
+  it("updates the description in place (Data Check fix)", async () => {
+    const state = await bootAsAdmin();
+    const { entry } = await makeEntry(state);
+    const res = await state.agent
+      .patch(`/api/emission-entries/${entry.id}`)
+      .send({ description: "Natural gas — head office, Q1" });
+    expect(res.status).toBe(200);
+    expect(res.body.description).toBe("Natural gas — head office, Q1");
+  });
+
+  it("correcting the quantity recalculates the total so the calculation check passes again", async () => {
+    const state = await bootAsAdmin();
+    const c = await mockStorage.createClient({ name: "FixC", organizationId: state.orgId } as any);
+    const proj = await mockStorage.createProject({
+      name: "FixP", clientId: c.id, organizationId: state.orgId,
+      reportingPeriodStart: "2024-01-01", reportingPeriodEnd: "2024-12-31",
+    } as any);
+    // Create through the route so the entry carries a factor snapshot (100 × 0.5 = 50).
+    const created = await state.agent.post("/api/emission-entries").send({
+      projectId: proj.id, scope: 1, scopeCategory: "stationary_combustion",
+      description: "Boiler", activityData: 100, activityUnit: "kWh",
+      customEmissionFactor: 0.5, customFactorSource: "Supplier",
+    });
+    expect(created.status).toBe(201);
+    // Corrupt the stored total, as a legacy or imported record would be.
+    await mockStorage.updateEmissionEntry(created.body.id, { totalCo2e: 500, co2Emissions: 500 } as any);
+    const before = await state.agent.get(`/api/projects/${proj.id}/verification`);
+    const calcBefore = before.body.entries.find((e: any) => e.entryId === created.body.id)
+      .checks.find((c: any) => c.id === "calculation");
+    expect(calcBefore.status).toBe("fail");
+    // Fix in place: correct the quantity; the server recalculates from the saved factor.
+    const fixed = await state.agent.patch(`/api/emission-entries/${created.body.id}`).send({ activityData: 120 });
+    expect(fixed.status).toBe(200);
+    expect(fixed.body.totalCo2e).toBeCloseTo(60);
+    const after = await state.agent.get(`/api/projects/${proj.id}/verification`);
+    const calcAfter = after.body.entries.find((e: any) => e.entryId === created.body.id)
+      .checks.find((c: any) => c.id === "calculation");
+    expect(calcAfter.status).toBe("pass");
+  });
 });
 
 describe("Auth: login, demo, register-with-invite, reset-password", () => {
@@ -2334,5 +2374,35 @@ describe("Two-sided supplier network", () => {
     // After revoke, no org can find or apply it.
     expect((await orgB.agent.get("/api/supplier-network/search?name=Acme Steel")).body.matches).toHaveLength(0);
     expect((await orgB.agent.post(`/api/projects/${projB.id}/network-supplier/${networkId}/apply`).send({ spend: 1 })).status).toBe(404);
+  });
+})
+
+describe("inbox resilience", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("still returns the other inventories when one project's signals fail to load", async () => {
+    const state = await bootAsAdmin();
+    const client = await mockStorage.createClient({ name: "Acme Co", organizationId: state.orgId, country: "US" } as any);
+    const good = await mockStorage.createProject({ name: "Good inventory", clientId: client.id, organizationId: state.orgId, reportingPeriodStart: "2024-01-01", reportingPeriodEnd: "2024-12-31" } as any);
+    const broken = await mockStorage.createProject({ name: "Broken inventory", clientId: client.id, organizationId: state.orgId, reportingPeriodStart: "2024-01-01", reportingPeriodEnd: "2024-12-31" } as any);
+
+    // The good project has a client link that expires in 3 days -> one inbox item.
+    const realShares = mockStorage.getProjectShares.bind(mockStorage);
+    mockStorage.getProjectShares = (async (pid: string) =>
+      pid === good.id
+        ? [{ id: "share-good", projectId: good.id, label: "CFO link", expiresAt: new Date(Date.now() + 3 * 86_400_000), revokedAt: null } as any]
+        : realShares(pid)) as any;
+    // Loading signals for the broken project throws (simulating a transient DB error).
+    mockStorage.getDataTasks = (async (pid: string) => {
+      if (pid === broken.id) throw new Error("db read failed for this inventory");
+      return [];
+    }) as any;
+
+    const res = await state.agent.get("/api/inbox");
+    expect(res.status).toBe(200);
+    const items = res.body.items as Array<{ projectId: string; kind: string }>;
+    expect(items.some((i) => i.projectId === good.id && i.kind === "share_expiring")).toBe(true);
+    // The broken project simply contributes nothing; it does not blank the whole inbox.
+    expect(items.some((i) => i.projectId === broken.id)).toBe(false);
   });
 })

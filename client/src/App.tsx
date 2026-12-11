@@ -16,6 +16,7 @@ import Clients from "@/pages/clients";
 import ClientDetail from "@/pages/client-detail";
 import Projects from "@/pages/projects";
 import ProjectDetail from "@/pages/project-detail";
+import ProjectBoundary from "@/pages/project-boundary";
 import EmissionFactors from "@/pages/emission-factors";
 import AuditTrail from "@/pages/audit-trail";
 import Reports from "@/pages/reports";
@@ -137,6 +138,7 @@ function AppRoutes() {
       <Route path="/projects/:id/compare" component={Compare} />
       <Route path="/projects/:id/reduction-plan" component={ReductionPlan} />
       <Route path="/projects/:id/scope3-screening" component={Scope3Screening} />
+      <Route path="/projects/:id/boundary" component={ProjectBoundary} />
       <Route path="/projects/:id/data-collection" component={DataTasks} />
       <Route path="/projects/:id/category-3" component={Cat3} />
       <Route path="/projects/:id/audit-document" component={AuditDocument} />

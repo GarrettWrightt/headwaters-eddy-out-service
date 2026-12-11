@@ -49,6 +49,8 @@ import { ProjectLocationFields } from "@/components/project-location-fields";
 import { ActivityInputGuidance, ActivityConversion } from "@/components/activity-input-guidance";
 import { InventoryProjectNav, ProjectAccessNotice } from "@/components/inventory-workspace";
 import { projectSelectionState, workflowLinks } from "@/lib/inventory-workflow";
+import { boundaryHasDecisions, guidedCategoryInScope } from "@/lib/guided-rightsize";
+import type { InventoryBoundary } from "@shared/inventory-boundary";
 
 interface BestMatchResult {
   factor: EmissionFactor | null;
@@ -79,6 +81,7 @@ export default function Guided() {
   // Planner pre-fill: skipped question keys derived from data-planner selections
   const [skippedKeys, setSkippedKeys] = useState<Set<string>>(new Set());
   const [plannerBanner, setPlannerBanner] = useState(false);
+  const [boundaryBanner, setBoundaryBanner] = useState(true);
 
   useEffect(() => {
     const raw = localStorage.getItem("headwaters.planner_prefill");
@@ -165,16 +168,25 @@ export default function Guided() {
   const [loadingFactors, setLoadingFactors] = useState(false);
 
   const isBusiness = user?.userType === "business";
-  const activeCountry = country || projects?.find(p => p.id === projectId)?.country || "";
+  const activeProject = projects?.find(p => p.id === projectId);
+  const activeCountry = country || activeProject?.country || "";
+  // The saved boundary right-sizes collection: once any decision exists, guided
+  // asks only for what the boundary has not ruled out. With no decisions yet,
+  // fall back to the data planner's localStorage handoff.
+  const boundary = (activeProject?.inventoryBoundary ?? null) as InventoryBoundary | null;
+  const useBoundary = boundaryHasDecisions(boundary);
   const scopeSteps = SCOPE_STEPS.map(s => ({ ...s, questions: s.questions.map(q => questionForCountry(q, activeCountry)) }));
   const currentScope = scopeSteps.find((s) => s.scope === step);
 
   const totalSteps = 4; // setup + 3 scopes
   const progressPct = Math.round((step / totalSteps) * 100);
 
-  // Returns only questions not skipped by the planner prefill
+  // Boundary first (what you have not ruled out), planner prefill as fallback.
   const getVisibleQuestions = (scopeStep: typeof SCOPE_STEPS[number]) =>
-    scopeStep.questions.filter((q) => !skippedKeys.has(q.key));
+    scopeStep.questions.filter((q) =>
+      useBoundary
+        ? guidedCategoryInScope(boundary, scopeStep.scope, q.scopeCategory)
+        : !skippedKeys.has(q.key));
 
   // Returns the next scope number (1–3) that has visible questions, or 4 (done) if none
   const nextScopeWithQuestions = (fromScope: number): number => {
@@ -529,8 +541,26 @@ export default function Guided() {
       {/* Steps 1–3: Scopes */}
       {currentScope && (
         <div className="space-y-4" data-testid={`step-scope-${currentScope.scope}`}>
+          {/* Boundary banner — collection is right-sized from the saved boundary */}
+          {useBoundary && boundaryBanner && (
+            <div className="flex items-start gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2.5 text-xs" data-testid="guided-boundary-banner">
+              <ListChecks className="h-3.5 w-3.5 text-primary mt-0.5 shrink-0" />
+              <div className="flex-1">
+                <span className="font-medium text-foreground">Showing the scopes and categories your boundary marks in scope.</span>
+                <span className="text-muted-foreground ml-1">Anything you marked not relevant or excluded is skipped here.</span>
+                {projectId && <Link href={workflowLinks(projectId).boundary} className="ml-1 font-medium text-primary underline underline-offset-2" data-testid="guided-boundary-edit">Edit the boundary</Link>}
+              </div>
+              <button
+                type="button"
+                onClick={() => setBoundaryBanner(false)}
+                className="text-muted-foreground hover:text-foreground ml-1 shrink-0"
+                aria-label="Dismiss"
+              >×</button>
+            </div>
+          )}
+
           {/* Planner prefill banner — shown when questions are pre-filtered from Data Collection Planner */}
-          {plannerBanner && (
+          {!useBoundary && plannerBanner && (
             <div className="flex items-start gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2.5 text-xs" data-testid="guided-planner-banner">
               <ListChecks className="h-3.5 w-3.5 text-primary mt-0.5 shrink-0" />
               <div className="flex-1">

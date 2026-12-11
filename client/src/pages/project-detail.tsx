@@ -127,7 +127,7 @@ import { preferredActivityUnit, isUSCountry, activityUnitsCompatible } from "@sh
 import { ActivityConversion } from "@/components/activity-input-guidance";
 import { AppliedFactorDetails } from "@/components/applied-factor-details";
 import { resolveAppliedFactor, type FactorRequestState } from "@shared/applied-factor";
-import { InventoryWorkspace, ProjectAccessNotice } from "@/components/inventory-workspace";
+import { InventoryWorkspace, InventoryStepper, ProjectAccessNotice } from "@/components/inventory-workspace";
 
 interface ScopeShortcut {
   key: string;
@@ -865,6 +865,7 @@ export default function ProjectDetail() {
 
   return (
     <div className="p-4 md:p-8 space-y-6 max-w-7xl mx-auto">
+      <InventoryStepper project={project} />
       <div className="flex items-center justify-between flex-wrap gap-4">
         <div className="flex flex-col items-start gap-1 sm:flex-row sm:gap-3 min-w-0">
           <Button asChild variant="ghost" size="icon" className="-ml-2 sm:ml-0 sm:mt-0.5 shrink-0" data-testid="button-back-project">
@@ -1006,9 +1007,16 @@ export default function ProjectDetail() {
               {/* Method chooser */}
               {entryMethod === null && (
                 <div className="space-y-3" data-testid="entry-method-chooser">
-                  <p className="text-sm text-muted-foreground">
-                    Pick whatever's easiest — we'll handle the carbon math for you.
-                  </p>
+                  {(entries?.length ?? 0) === 0 ? (
+                    <div className="flex items-start gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2.5 text-xs" data-testid="first-entry-hint">
+                      <Sparkles className="h-3.5 w-3.5 text-primary mt-0.5 shrink-0" />
+                      <p className="text-muted-foreground"><span className="font-medium text-foreground">New here? Start with the guided questions.</span> They ask in plain language and cover only what your <Link href={`/projects/${id}/boundary`} className="font-medium text-primary underline underline-offset-2" data-testid="first-entry-hint-boundary">boundary</Link> marks in scope. Done this before? Any method below works.</p>
+                    </div>
+                  ) : (
+                    <p className="text-sm text-muted-foreground">
+                      Pick whatever's easiest — we'll handle the carbon math for you.
+                    </p>
+                  )}
                   <button
                     type="button"
                     onClick={() => setEntryMethod("guided")}

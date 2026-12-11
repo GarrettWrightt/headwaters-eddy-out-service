@@ -21,7 +21,7 @@ const PRIORITY = {
 
 /** One list of what needs attention across every client, most urgent first. */
 export default function Inbox() {
-  const { data, isLoading, refetch, isFetching } = useQuery<{ items: InboxItem[] }>({ queryKey: ["/api/inbox"], refetchOnMount: "always", staleTime: 0 });
+  const { data, isLoading, isError, refetch, isFetching } = useQuery<{ items: InboxItem[] }>({ queryKey: ["/api/inbox"], refetchOnMount: "always", refetchOnWindowFocus: true, staleTime: 0 });
   const [client, setClient] = useState<string | null>(null);
   const clients = useMemo(() => [...new Set((data?.items ?? []).map((i) => i.clientName ?? "No client"))].sort(), [data]);
   const items = (data?.items ?? []).filter((i) => !client || (i.clientName ?? "No client") === client);
@@ -48,7 +48,15 @@ export default function Inbox() {
       )}
 
       {isLoading && <Skeleton className="h-40" />}
-      {!isLoading && items.length === 0 && (
+      {!isLoading && isError && (
+        <Card><CardContent className="py-12 text-center space-y-3" data-testid="inbox-error">
+          <AlertCircle className="h-10 w-10 text-red-600 dark:text-red-400 mx-auto" />
+          <p className="font-medium">We couldn't load your inbox.</p>
+          <p className="text-sm text-muted-foreground">Something went wrong fetching what needs you. This is a loading problem, not an empty inbox.</p>
+          <Button variant="outline" className="gap-1" onClick={() => refetch()} disabled={isFetching} data-testid="button-inbox-retry"><RefreshCw className={`h-4 w-4 ${isFetching ? "animate-spin" : ""}`} /> Try again</Button>
+        </CardContent></Card>
+      )}
+      {!isLoading && !isError && items.length === 0 && (
         <Card><CardContent className="py-12 text-center space-y-2">
           <CheckCircle2 className="h-10 w-10 text-primary mx-auto" />
           <p className="font-medium">Nothing needs you right now.</p>

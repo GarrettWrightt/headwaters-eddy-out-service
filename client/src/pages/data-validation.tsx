@@ -1,15 +1,19 @@
-import { useQuery, useQueries } from "@tanstack/react-query";
+import { useQuery, useQueries, useMutation } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearch } from "wouter";
 import { AlertTriangle, CheckCircle2, ChevronRight, Info, Layers, Loader2, RefreshCw, ShieldAlert } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AppliedFactorDetails } from "@/components/applied-factor-details";
 import { useAuth } from "@/hooks/use-auth";
+import { useToast } from "@/hooks/use-toast";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { Project, EmissionEntry, EmissionFactor } from "@shared/schema";
 import type { ProjectVerificationReport } from "@shared/verification";
 import type { FactorRequestState } from "@shared/applied-factor";
@@ -26,12 +30,111 @@ const GROUP_META: Record<FindingGroup, { title: string; help: string; Icon: type
   info: { title: "Good to know", help: "Estimates and evidence worth keeping in view.", Icon: Info, color: "text-blue-700 dark:text-blue-400" },
 };
 
+// Confirming checks an item off this list. The confirmed set is kept in the
+// browser under the same per-project key the project page uses, so a confirm on
+// either screen clears the item on both. It is a review aid, not a formal sign-off.
+const confirmedStorageKey = (projectId: string) => `hw.confirmedActions.${projectId}`;
+function readConfirmedSet(projectId: string): Set<string> {
+  try { const raw = localStorage.getItem(confirmedStorageKey(projectId)); return new Set(raw ? (JSON.parse(raw) as string[]) : []); }
+  catch { return new Set<string>(); }
+}
+function writeConfirmedSet(projectId: string, set: Set<string>) {
+  try { localStorage.setItem(confirmedStorageKey(projectId), JSON.stringify([...set])); } catch { /* ignore */ }
+}
+
+// A direct-entry holds a pre-calculated total with no quantity-based factor, so
+// its quantity and unit are not editable here (the server rejects that).
+function isDirectEntry(e: EmissionEntry): boolean {
+  if (e.factorSnapshot) return e.factorSnapshot.kind === "direct";
+  return (e.calculationMethod || "").startsWith("Direct entry");
+}
+
+/**
+ * Edit the fields that drive the failing checks — description, activity quantity
+ * and unit — straight from the inspect dialog. Saving recalculates the entry's
+ * total from its saved factor on the server, so the checks re-run and the
+ * finding updates or clears. Factors are never swapped here.
+ */
+function EntryFixForm({ entry, locked, canEdit, onSaved }: { entry: EmissionEntry; locked: boolean; canEdit: boolean; onSaved: () => void }) {
+  const { toast } = useToast();
+  const direct = isDirectEntry(entry);
+  const [description, setDescription] = useState(entry.description ?? "");
+  const [quantity, setQuantity] = useState(entry.activityData == null ? "" : String(entry.activityData));
+  const [unit, setUnit] = useState(entry.activityUnit ?? "");
+
+  const save = useMutation({
+    mutationFn: async () => {
+      const body: Record<string, unknown> = {};
+      const nextDesc = description.trim();
+      if (nextDesc && nextDesc !== (entry.description ?? "").trim()) body.description = nextDesc;
+      if (!direct) {
+        const q = Number(quantity);
+        if (quantity.trim() === "" || !Number.isFinite(q)) throw new Error("Enter a numeric quantity.");
+        if (q !== Number(entry.activityData)) body.activityData = q;
+        const nextUnit = unit.trim();
+        if (!nextUnit) throw new Error("Enter a unit of measure.");
+        if (nextUnit !== (entry.activityUnit ?? "").trim()) body.activityUnit = nextUnit;
+      }
+      if (Object.keys(body).length === 0) throw new Error("Change a value before saving.");
+      return (await apiRequest("PATCH", `/api/emission-entries/${entry.id}`, body)).json();
+    },
+    onSuccess: () => {
+      // Re-run the checks: the entry list and this project's verification report
+      // both drive the findings on this page; totals feed the project list.
+      queryClient.invalidateQueries({ queryKey: ["/api/emission-entries"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", entry.projectId, "verification"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
+      toast({ title: "Entry updated", description: "The checks re-ran with your change." });
+      onSaved();
+    },
+    onError: (e: Error) => toast({ title: "Could not save", description: e.message, variant: "destructive" }),
+  });
+
+  if (!canEdit) {
+    return <p className="text-sm text-muted-foreground" data-testid="fix-entry-readonly">
+      {locked ? "This inventory is signed off and locked. Reopen it to fix entries." : "You have read-only access, so entries cannot be edited here."}
+    </p>;
+  }
+
+  return (
+    <div className="space-y-3 rounded-md border bg-muted/30 p-3" data-testid="fix-entry-form">
+      <p className="text-sm font-medium">Fix this entry</p>
+      <div className="space-y-1">
+        <Label htmlFor="fix-entry-description" className="text-xs">Activity description</Label>
+        <Input id="fix-entry-description" data-testid="fix-entry-description" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="e.g. Natural gas — head office, Q1" />
+      </div>
+      {!direct ? (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="space-y-1">
+            <Label htmlFor="fix-entry-quantity" className="text-xs">Activity quantity</Label>
+            <Input id="fix-entry-quantity" data-testid="fix-entry-quantity" inputMode="decimal" value={quantity} onChange={(e) => setQuantity(e.target.value)} placeholder="e.g. 1250" />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="fix-entry-unit" className="text-xs">Unit</Label>
+            <Input id="fix-entry-unit" data-testid="fix-entry-unit" value={unit} onChange={(e) => setUnit(e.target.value)} placeholder="e.g. kWh" />
+          </div>
+        </div>
+      ) : (
+        <p className="text-xs text-muted-foreground">This record holds a directly entered total, so its quantity and unit are not edited here. Fix the description, or open it in its project to revise the total.</p>
+      )}
+      <p className="text-xs text-muted-foreground">Saving recalculates the total from the saved factor and re-runs the checks. The factor itself is not changed.</p>
+      <div className="flex gap-2">
+        <Button size="sm" onClick={() => save.mutate()} disabled={save.isPending} data-testid="button-save-entry-fix">
+          {save.isPending && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}Save and re-check
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 export default function DataValidation() {
-  const { user } = useAuth();
+  const { user, canWrite } = useAuth();
   const search = useSearch();
   const [selectedProject, setSelectedProject] = useState(() => new URLSearchParams(window.location.search).get("project") || "all");
   const [inspectedEntryId, setInspectedEntryId] = useState<string | null>(null);
   const [showAllEntries, setShowAllEntries] = useState(false);
+  const [showConfirmed, setShowConfirmed] = useState(false);
+  const [, setConfirmTick] = useState(0); // bumps to re-render after a confirm toggle
   const projectsQuery = useQuery<Project[]>({ queryKey: ["/api/projects"] });
   const entriesQuery = useQuery<EmissionEntry[]>({ queryKey: ["/api/emission-entries"] });
   const factorsQuery = useQuery<EmissionFactor[]>({ queryKey: ["/api/emission-factors"] });
@@ -54,7 +157,16 @@ export default function DataValidation() {
   const failedChecks = checkQueries.some(q => q.isError);
   const checksIncomplete = pendingChecks || failedChecks || factorState !== "success";
   const findings = buildValidationFindings({ projects: visibleProjects, entries: visibleEntries, factors: factorsQuery.data, factorState, reports });
-  const counts = (group: FindingGroup) => findings.filter(f => f.group === group).length;
+  const isConfirmed = (f: ValidationFinding) => readConfirmedSet(f.projectId).has(f.id);
+  const setConfirmed = (f: ValidationFinding, on: boolean) => {
+    const set = readConfirmedSet(f.projectId);
+    if (on) set.add(f.id); else set.delete(f.id);
+    writeConfirmedSet(f.projectId, set);
+    setConfirmTick(t => t + 1);
+  };
+  const openFindings = findings.filter(f => !isConfirmed(f));
+  const confirmedFindings = findings.filter(f => isConfirmed(f));
+  const counts = (group: FindingGroup) => openFindings.filter(f => f.group === group).length;
   const errorCount = counts("error");
   const reviewCount = counts("review");
   const otherCount = counts("coverage") + counts("info");
@@ -75,31 +187,40 @@ export default function DataValidation() {
   const renderFinding = (finding: ValidationFinding) => {
     const meta = GROUP_META[finding.group];
     const project = projects.find(p => p.id === finding.projectId);
-    return <div key={finding.id} id={`finding-${finding.id}`} data-testid={`finding-${finding.id}`} className="rounded-lg border border-card-border bg-card p-4">
-      <div className="flex min-w-0 items-start gap-3">
-        <meta.Icon className={`mt-0.5 h-4 w-4 shrink-0 ${meta.color}`} />
-        <div className="min-w-0 flex-1 space-y-2 break-words">
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-sm font-medium">{finding.title}</h3>
-            {selectedProject === "all" && project && <Badge variant="outline">{project.name}</Badge>}
-          </div>
-          <p className="text-sm text-muted-foreground">{finding.reason}</p>
-          <p className="text-sm"><span className="font-medium">What to do:</span> {finding.action}</p>
-          <div className="flex flex-wrap gap-2 pt-1">
-            {finding.entryIds.slice(0, 2).map((entryId, i) => <Button key={entryId} variant="outline" size="sm" onClick={() => setInspectedEntryId(entryId)} data-testid={`inspect-finding-${entryId}`}>
-              Inspect {finding.entryIds.length > 1 ? `entry ${i + 1}` : "entry"}
-            </Button>)}
-            <Button asChild variant="ghost" size="sm">
-              <Link href={`/projects/${finding.projectId}${finding.entryIds[0] ? `?entry=${encodeURIComponent(finding.entryIds[0])}` : ""}`}>Open project <ChevronRight className="ml-1 h-3.5 w-3.5" /></Link>
-            </Button>
-          </div>
-        </div>
+    return <div key={finding.id} id={`finding-${finding.id}`} data-testid={`finding-${finding.id}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-card-border bg-card px-4 py-3">
+      <div className="flex min-w-0 items-center gap-2">
+        <meta.Icon className={`h-4 w-4 shrink-0 ${meta.color}`} />
+        <span className="min-w-0 truncate text-sm font-medium">{finding.title}</span>
+        {selectedProject === "all" && project && <Badge variant="outline" className="shrink-0">{project.name}</Badge>}
+      </div>
+      <div className="flex shrink-0 items-center gap-3">
+        {finding.entryIds[0]
+          ? <button type="button" className="text-sm underline underline-offset-4" onClick={() => setInspectedEntryId(finding.entryIds[0])} data-testid={`inspect-finding-${finding.entryIds[0]}`}>{finding.group === "error" ? "Open & fix" : "Inspect"}</button>
+          : <Link className="text-sm underline underline-offset-4" href={`/projects/${finding.projectId}`} data-testid={`inspect-finding-${finding.id}`}>Inspect</Link>}
+        <Button size="sm" onClick={() => setConfirmed(finding, true)} data-testid={`confirm-finding-${finding.id}`}><CheckCircle2 className="mr-1 h-4 w-4" />Confirm</Button>
+      </div>
+    </div>;
+  };
+
+  const renderConfirmedFinding = (finding: ValidationFinding) => {
+    const project = projects.find(p => p.id === finding.projectId);
+    return <div key={finding.id} data-testid={`confirmed-finding-${finding.id}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-card-border bg-card/60 px-4 py-3">
+      <div className="flex min-w-0 items-center gap-2 text-muted-foreground">
+        <CheckCircle2 className="h-4 w-4 shrink-0" />
+        <span className="min-w-0 truncate text-sm line-through">{finding.title}</span>
+        {selectedProject === "all" && project && <Badge variant="outline" className="shrink-0">{project.name}</Badge>}
+      </div>
+      <div className="flex shrink-0 items-center gap-3">
+        {finding.entryIds[0]
+          ? <button type="button" className="text-sm underline underline-offset-4" onClick={() => setInspectedEntryId(finding.entryIds[0])}>Inspect</button>
+          : <Link className="text-sm underline underline-offset-4" href={`/projects/${finding.projectId}`}>Inspect</Link>}
+        <Button size="sm" variant="ghost" onClick={() => setConfirmed(finding, false)} data-testid={`reopen-finding-${finding.id}`}>Reopen</Button>
       </div>
     </div>;
   };
 
   const renderGroup = (groupKey: FindingGroup) => {
-    const items = findings.filter(f => f.group === groupKey);
+    const items = openFindings.filter(f => f.group === groupKey);
     if (!items.length) return null;
     const meta = GROUP_META[groupKey];
     return <section className="space-y-3" data-testid={`finding-group-${groupKey}`}>
@@ -176,6 +297,12 @@ export default function DataValidation() {
         {renderGroup("error")}
         {renderGroup("review")}
 
+        {/* Confirmed items, checked off and kept out of the way. */}
+        {confirmedFindings.length > 0 && <details className="rounded-lg border border-card-border bg-card/50" data-testid="confirmed-findings" open={showConfirmed} onToggle={e => setShowConfirmed((e.target as HTMLDetailsElement).open)}>
+          <summary className="cursor-pointer px-4 py-3 text-sm font-medium">Confirmed <span className="text-muted-foreground">({confirmedFindings.length})</span></summary>
+          <div className="space-y-2 border-t border-card-border p-3">{confirmedFindings.map(renderConfirmedFinding)}</div>
+        </details>}
+
         {/* Everything else, tucked away. */}
         {otherCount > 0 && <details className="rounded-lg border border-card-border bg-card/50" data-testid="finding-group-other">
           <summary className="cursor-pointer px-4 py-3 text-sm font-medium">Other notes <span className="text-muted-foreground">({otherCount})</span></summary>
@@ -203,9 +330,12 @@ export default function DataValidation() {
 
     <Dialog open={!!inspectedEntry} onOpenChange={open => { if (!open) setInspectedEntryId(null); }}>
       <DialogContent className="max-h-[90vh] max-w-2xl grid-cols-[minmax(0,1fr)] overflow-y-auto">
-        <DialogHeader><DialogTitle>{inspectedEntry?.description || "Saved entry"}</DialogTitle><DialogDescription>Read-only calculation details. No factor or emissions total is changed here.</DialogDescription></DialogHeader>
-        {inspectedEntry && <><AppliedFactorDetails entry={inspectedEntry} factor={factorsQuery.data?.find(f => f.id === inspectedEntry.emissionFactorId)} factorState={factorState} />
-          <Link href={`/projects/${inspectedEntry.projectId}?entry=${encodeURIComponent(inspectedEntry.id)}`}><Button variant="outline">Open this entry in its project</Button></Link></>}
+        <DialogHeader><DialogTitle>{inspectedEntry?.description || "Saved entry"}</DialogTitle><DialogDescription>Fix the entry's data here and the checks re-run on save. The calculation details below are read-only; the saved factor is never swapped.</DialogDescription></DialogHeader>
+        {inspectedEntry && <div className="space-y-4">
+          <EntryFixForm key={inspectedEntry.id} entry={inspectedEntry} locked={!!projects.find(p => p.id === inspectedEntry.projectId)?.lockedAt} canEdit={canWrite && !projects.find(p => p.id === inspectedEntry.projectId)?.lockedAt} onSaved={() => setInspectedEntryId(null)} />
+          <AppliedFactorDetails entry={inspectedEntry} factor={factorsQuery.data?.find(f => f.id === inspectedEntry.emissionFactorId)} factorState={factorState} />
+          <Link href={`/projects/${inspectedEntry.projectId}?entry=${encodeURIComponent(inspectedEntry.id)}`}><Button variant="outline">Open this entry in its project</Button></Link>
+        </div>}
       </DialogContent>
     </Dialog>
   </div>;

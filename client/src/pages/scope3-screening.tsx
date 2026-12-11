@@ -15,7 +15,8 @@ import { useAuth } from "@/hooks/use-auth";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { scopeCategories, type Project } from "@shared/schema";
 import { boundaryStatuses, type BoundaryDecision } from "@shared/inventory-boundary";
-import { industryLabels, relevanceCriteria, screeningDecision, type CategoryScreen, type Criterion, type Industry } from "@shared/scope3-screening";
+import { InventoryStepper } from "@/components/inventory-workspace";
+import { industryLabels, parseScreeningReason, relevanceCriteria, screeningDecision, type CategoryScreen, type Criterion, type Industry } from "@shared/scope3-screening";
 
 type Row = CategoryScreen & { decision: BoundaryDecision | null };
 interface Screening { industry: Industry; industryLabel: string; clientIndustry: string | null; locked: boolean; categories: Row[] }
@@ -27,17 +28,14 @@ const LIKELY: Record<string, { label: string; className: string }> = {
 };
 const label = (key: string) => scopeCategories[3].find((c) => c.key === key)?.label ?? key;
 
-/** Recover the criteria a saved reason was built from, so reopening a card shows what was ticked. */
-function criteriaFromReason(reason?: string): Criterion[] {
-  if (!reason?.startsWith("Screened as relevant")) return [];
-  return (Object.keys(relevanceCriteria) as Criterion[]).filter((c) => reason.toLowerCase().includes(relevanceCriteria[c].label.toLowerCase()));
-}
-
 function CategoryCard({ row, projectId, editable, isNext }: { row: Row; projectId: string; editable: boolean; isNext: boolean }) {
   const { toast } = useToast();
-  const [criteria, setCriteria] = useState<Criterion[]>(() => criteriaFromReason(row.decision?.reason));
-  const [method, setMethod] = useState<string>(row.methods[0]);
-  const [note, setNote] = useState("");
+  // Recover exactly what was saved (criteria, method, note) so reopening a card never
+  // loses a non-default method or note, and never re-ticks a criterion by accident.
+  const saved = parseScreeningReason(row.decision?.reason);
+  const [criteria, setCriteria] = useState<Criterion[]>(() => saved.criteria);
+  const [method, setMethod] = useState<string>(() => (saved.method && row.methods.includes(saved.method) ? saved.method : row.methods[0]));
+  const [note, setNote] = useState(() => saved.note);
   const [exclude, setExclude] = useState(row.decision?.status === "excluded");
   // Only the next unscreened category opens by itself; the rest stay one line until clicked.
   const [open, setOpen] = useState(isNext);
@@ -132,6 +130,7 @@ export default function Scope3Screening() {
 
   return (
     <div className="p-4 md:p-6 max-w-5xl mx-auto space-y-6">
+      {project && <InventoryStepper project={project} />}
       <div>
         <Link href={`/projects/${id}`} className="text-sm text-muted-foreground inline-flex items-center gap-1 hover:text-foreground"><ArrowLeft className="h-4 w-4" /> {project?.name ?? "Project"}</Link>
         <h1 className="text-2xl font-semibold flex items-center gap-2 mt-2"><ListChecks className="h-6 w-6 text-primary" /> Scope 3 screening</h1>
