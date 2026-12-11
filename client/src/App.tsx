@@ -39,6 +39,7 @@ import Portal from "@/pages/portal";
 import Compliance from "@/pages/compliance";
 import UploadCalendar from "@/pages/upload-calendar";
 import Walkthrough from "@/pages/walkthrough";
+import ProjectDashboard from "@/pages/project-dashboard";
 import Why from "@/pages/why";
 import DataTaskResponse from "@/pages/data-task-response";
 import SharedInventory from "@/pages/shared-inventory";
@@ -145,6 +146,7 @@ function AppRoutes() {
       <Route path="/projects/:id/category-3" component={Cat3} />
       <Route path="/projects/:id/audit-document" component={AuditDocument} />
       <Route path="/projects/:id/walkthrough" component={Walkthrough} />
+      <Route path="/projects/:id/dashboard" component={ProjectDashboard} />
       <Route path="/projects/:id" component={ProjectDetail} />
       <Route path="/emission-factors" component={EmissionFactors} />
       <Route path="/audit-trail" component={AuditTrail} />
