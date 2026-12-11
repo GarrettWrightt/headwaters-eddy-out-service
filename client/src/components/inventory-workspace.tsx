@@ -4,7 +4,8 @@ import { Link, useLocation } from "wouter";
 import type { Client, Project, EmissionEntry, EmissionFactor } from "@shared/schema";
 import type { ProjectVerificationReport } from "@shared/verification";
 import { useAuth } from "@/hooks/use-auth";
-import { buildInventoryWorkflow, buildSetupSteps, findingHref, workflowLinks, type SetupStep } from "@/lib/inventory-workflow";
+import { buildInventoryWorkflow, findingHref, summarizeSetup, workflowLinks, type SetupStep } from "@/lib/inventory-workflow";
+import { useInventorySetup } from "@/hooks/use-inventory-setup";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -49,26 +50,21 @@ const STATUS_CLASS: Record<SetupStep["status"], string> = {
  */
 export function InventoryStepper({ project }: { project: Project }) {
   const [location] = useLocation();
-  const entries = useQuery<EmissionEntry[]>({ queryKey: ["/api/projects", project.id, "entries"], staleTime: 30_000 });
-  const checks = useQuery<ProjectVerificationReport>({ queryKey: ["/api/projects", project.id, "verification"], staleTime: 30_000 });
-  const factors = useQuery<EmissionFactor[]>({ queryKey: ["/api/emission-factors"] });
-  const state = (q: { isError: boolean; isPending: boolean; isFetching: boolean }) => q.isError ? "error" as const : q.isPending || q.isFetching ? "loading" as const : "success" as const;
-  const model = buildInventoryWorkflow({
-    project, entries: entries.data, entriesState: state(entries), report: checks.data, checksState: state(checks),
-    factors: factors.data, factorState: state(factors),
-  });
-  const steps = buildSetupSteps({
-    project, records: model.records, entriesKnown: model.entriesKnown,
-    boundary: (project.inventoryBoundary ?? {}) as Record<string, { status: string }>,
-    checksAvailable: model.checksAvailable, errors: model.errors,
-  });
+  const { steps } = useInventorySetup(project);
+  const summary = summarizeSetup(steps);
   const current = currentStepKey(location, project.id);
 
   return (
     <nav aria-label="Inventory setup steps" className="rounded-md border bg-card/40 p-2.5" data-testid="inventory-stepper">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1">
         <Link href={workflowLinks(project.id).project} className="text-sm font-medium break-words hover:underline" data-testid="stepper-project-name">{project.name}</Link>
-        <span className="text-xs text-muted-foreground">{project.reportingPeriodStart} – {project.reportingPeriodEnd}</span>
+        <div className="flex items-center gap-2">
+          <span className="hidden text-xs text-muted-foreground sm:inline">{project.reportingPeriodStart} – {project.reportingPeriodEnd}</span>
+          <span className="h-1.5 w-16 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+            <span className="block h-full rounded-full bg-primary transition-all" style={{ width: `${summary.pct}%` }} />
+          </span>
+          <span className="text-xs font-medium text-muted-foreground" data-testid="stepper-progress">{summary.done}/{summary.total} done</span>
+        </div>
       </div>
       <ol className="flex flex-wrap items-stretch gap-1">
         {steps.map((step, i) => {

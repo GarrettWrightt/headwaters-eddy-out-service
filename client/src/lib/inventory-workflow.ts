@@ -97,6 +97,39 @@ export function buildSetupSteps({
     },
   ];
 }
+export interface SetupSummary {
+  done: number;
+  total: number;
+  pct: number;
+}
+/** A compact progress read for the stepper: how many setup steps are done. */
+export function summarizeSetup(steps: SetupStep[]): SetupSummary {
+  const total = steps.length;
+  const done = steps.filter(s => s.status === "done").length;
+  return { done, total, pct: total ? Math.round((done / total) * 100) : 0 };
+}
+
+export interface ReadinessItem {
+  key: SetupStep["key"];
+  label: string;
+  status: SetupStepStatus;
+  detail: string;
+  href: string;
+}
+/**
+ * What to settle before signing off, drawn from the same setup steps. The
+ * report step is the sign-off itself, so it is left out. An item is open when
+ * its step needs attention or has not been started; a step still loading is
+ * reported as pending, not open, so sign-off is never discouraged on stale
+ * data. This informs the sign-off; it does not hard-block it.
+ */
+export function signoffReadiness(steps: SetupStep[]): { items: ReadinessItem[]; openCount: number; ready: boolean } {
+  const items = steps.filter(s => s.key !== "report").map(s => ({
+    key: s.key, label: s.title, status: s.status, detail: s.detail, href: s.href,
+  }));
+  const openCount = items.filter(i => i.status === "attention" || i.status === "todo").length;
+  return { items, openCount, ready: openCount === 0 };
+}
 export function findingHref(finding: ValidationFinding) {
   const entry = finding.entryIds[0];
   return entry

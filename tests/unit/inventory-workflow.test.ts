@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import type { Project, EmissionEntry } from "@shared/schema";
 import { verifyEntry, type ProjectVerificationReport } from "@shared/verification";
 import { calculateWithCustomFactor } from "../../server/calculations";
-import { buildInventoryWorkflow, buildSetupSteps, workflowLinks, findingHref, projectSelectionState } from "../../client/src/lib/inventory-workflow";
+import { buildInventoryWorkflow, buildSetupSteps, summarizeSetup, signoffReadiness, workflowLinks, findingHref, projectSelectionState } from "../../client/src/lib/inventory-workflow";
 
 const project = { id: "p1", name: "Inventory", country: "US", reportingPeriodStart: "2026-01-01", reportingPeriodEnd: "2026-12-31" } as Project;
 function entry(patch: Partial<EmissionEntry> = {}) {
@@ -174,6 +174,61 @@ describe("buildSetupSteps derives the ordered setup path from saved data", () =>
   it("marks report done once the inventory is locked", () => {
     expect(byKey(steps({ project: { ...project, lockedAt: new Date() } as Project }), "report").status).toBe("done");
     expect(byKey(steps({ project: { ...project, lockedAt: new Date() } as Project }), "report").detail).toBe("Signed off");
+  });
+});
+describe("summarizeSetup counts done steps for progress", () => {
+  const rec = (scope: 1 | 2 | 3) => ({ id: `e${scope}`, projectId: "p1", scope } as EmissionEntry);
+  const allApplicable = { "scope:1": { status: "applicable" }, "scope:2": { status: "applicable" }, "scope:3": { status: "applicable" } };
+  const steps = (patch: Partial<Parameters<typeof buildSetupSteps>[0]> = {}) =>
+    buildSetupSteps({ project, records: [], entriesKnown: true, boundary: {}, checksAvailable: true, errors: 0, ...patch });
+
+  it("reports nothing done for a brand-new inventory with no location", () => {
+    const s = summarizeSetup(steps({ project: { ...project, country: "" } as Project }));
+    expect(s.total).toBe(5);
+    expect(s.done).toBe(0);
+    expect(s.pct).toBe(0);
+  });
+  it("counts the location step alone", () => {
+    const s = summarizeSetup(steps());
+    expect(s.done).toBe(1);
+    expect(s.pct).toBe(20);
+  });
+  it("reaches full progress only once the inventory is locked", () => {
+    const base = { project: { ...project, lockedAt: new Date() } as Project, records: [rec(1), rec(2), rec(3)], boundary: allApplicable };
+    expect(summarizeSetup(steps(base)).done).toBe(5);
+    expect(summarizeSetup(steps(base)).pct).toBe(100);
+  });
+});
+describe("signoffReadiness surfaces what to settle before sign-off", () => {
+  const rec = (scope: 1 | 2 | 3) => ({ id: `e${scope}`, projectId: "p1", scope } as EmissionEntry);
+  const allApplicable = { "scope:1": { status: "applicable" }, "scope:2": { status: "applicable" }, "scope:3": { status: "applicable" } };
+  const steps = (patch: Partial<Parameters<typeof buildSetupSteps>[0]> = {}) =>
+    buildSetupSteps({ project, records: [], entriesKnown: true, boundary: {}, checksAvailable: true, errors: 0, ...patch });
+
+  it("leaves out the report step (sign-off is the report step)", () => {
+    const r = signoffReadiness(steps());
+    expect(r.items.map(i => i.key)).toEqual(["company", "boundary", "collect", "verify"]);
+  });
+  it("is not ready while the boundary and data are open", () => {
+    const r = signoffReadiness(steps());
+    expect(r.ready).toBe(false);
+    expect(r.openCount).toBeGreaterThan(0);
+    expect(r.items.find(i => i.key === "boundary")?.status).toBe("todo");
+  });
+  it("is ready once location, boundary, data and checks are all clear", () => {
+    const r = signoffReadiness(steps({ records: [rec(1), rec(2), rec(3)], boundary: allApplicable, errors: 0 }));
+    expect(r.ready).toBe(true);
+    expect(r.openCount).toBe(0);
+  });
+  it("flags open data errors as not ready", () => {
+    const r = signoffReadiness(steps({ records: [rec(1), rec(2), rec(3)], boundary: allApplicable, errors: 3 }));
+    expect(r.ready).toBe(false);
+    expect(r.items.find(i => i.key === "verify")?.status).toBe("attention");
+  });
+  it("does not count a still-loading step as open", () => {
+    const r = signoffReadiness(steps({ entriesKnown: false }));
+    expect(r.items.find(i => i.key === "collect")?.status).toBe("loading");
+    expect(r.items.filter(i => i.status === "loading").every(i => i.status !== "attention" && i.status !== "todo")).toBe(true);
   });
 });
 describe("project context navigation", () => {

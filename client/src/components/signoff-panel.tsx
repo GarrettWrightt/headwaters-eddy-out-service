@@ -1,14 +1,58 @@
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { AlertTriangle, History, Lock, Send, ShieldCheck, Unlock } from "lucide-react";
+import { Link } from "wouter";
+import { AlertCircle, AlertTriangle, Check, Circle, History, Loader2, Lock, Send, ShieldCheck, Unlock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
+import { useInventorySetup } from "@/hooks/use-inventory-setup";
+import { signoffReadiness, type ReadinessItem, type SetupStepStatus } from "@/lib/inventory-workflow";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { Project } from "@shared/schema";
 import type { RecalculationAssessment } from "@shared/recalculation";
+
+const READINESS_ICON = { done: Check, attention: AlertCircle, todo: Circle, loading: Loader2 } as const;
+const READINESS_CLASS: Record<SetupStepStatus, string> = {
+  done: "text-primary",
+  attention: "text-amber-600 dark:text-amber-400",
+  todo: "text-muted-foreground/60",
+  loading: "text-muted-foreground",
+};
+
+/**
+ * What to settle before signing off, from the same setup steps the stepper
+ * shows. It informs the decision; the submit and approve buttons stay enabled,
+ * and the server keeps its own gate (an inventory needs entries to submit).
+ */
+function ReadinessChecklist({ items, openCount, ready }: { items: ReadinessItem[]; openCount: number; ready: boolean }) {
+  return (
+    <div className="rounded-md border bg-muted/30 p-3" data-testid="signoff-readiness">
+      <p className="mb-2 text-xs font-medium">
+        {ready
+          ? "Everything's in place to sign off."
+          : `${openCount} ${openCount === 1 ? "thing is" : "things are"} still open — you can sign off anyway, or settle them first.`}
+      </p>
+      <ul className="space-y-1.5">
+        {items.map((item) => {
+          const Icon = READINESS_ICON[item.status];
+          const open = item.status === "attention" || item.status === "todo";
+          return (
+            <li key={item.key} className="flex items-start gap-2 text-xs" data-testid={`readiness-${item.key}`}>
+              <Icon className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${READINESS_CLASS[item.status]} ${item.status === "loading" ? "animate-spin" : ""}`} />
+              <span className="min-w-0 flex-1">
+                <span className={open ? "font-medium text-foreground" : "text-muted-foreground"}>{item.label}</span>
+                <span className="text-muted-foreground"> — {item.detail}</span>
+                {open && <Link href={item.href} className="ml-1 font-medium text-primary underline underline-offset-2" data-testid={`readiness-link-${item.key}`}>Open</Link>}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
 
 const when = (d: Date | string | null) => (d ? new Date(d).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "");
 
@@ -29,6 +73,7 @@ export function SignoffPanel({ project }: { project: Project }) {
     queryKey: ["/api/projects", project.id, "recalculation"],
     enabled: !!project.signoffSnapshot && state !== "approved",
   });
+  const readiness = signoffReadiness(useInventorySetup(project).steps);
 
   const act = useMutation({
     mutationFn: async ({ action, body }: { action: "submit" | "approve" | "reopen"; body: Record<string, string> }) =>
@@ -80,15 +125,21 @@ export function SignoffPanel({ project }: { project: Project }) {
       )}
 
       {state === "draft" && canWrite && (
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-          <Textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder="Optional note for the approver (scope covered, known gaps)" rows={2} className="sm:max-w-xl" />
-          <Button size="sm" className="gap-1" disabled={act.isPending} onClick={() => act.mutate({ action: "submit", body: { note } })} data-testid="button-submit-signoff"><Send className="h-4 w-4" /> Submit for sign-off</Button>
+        <div className="space-y-3">
+          <ReadinessChecklist {...readiness} />
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+            <Textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder="Optional note for the approver (scope covered, known gaps)" rows={2} className="sm:max-w-xl" />
+            <Button size="sm" className="gap-1" disabled={act.isPending} onClick={() => act.mutate({ action: "submit", body: { note } })} data-testid="button-submit-signoff"><Send className="h-4 w-4" /> Submit for sign-off</Button>
+          </div>
         </div>
       )}
       {state === "submitted" && isAdmin && (
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" className="gap-1" disabled={act.isPending} onClick={() => act.mutate({ action: "approve", body: {} })} data-testid="button-approve-signoff"><Lock className="h-4 w-4" /> Approve and lock</Button>
-          <Button size="sm" variant="outline" onClick={() => setReopening(true)}>Send back</Button>
+        <div className="space-y-3">
+          <ReadinessChecklist {...readiness} />
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" className="gap-1" disabled={act.isPending} onClick={() => act.mutate({ action: "approve", body: {} })} data-testid="button-approve-signoff"><Lock className="h-4 w-4" /> Approve and lock</Button>
+            <Button size="sm" variant="outline" onClick={() => setReopening(true)}>Send back</Button>
+          </div>
         </div>
       )}
       {state === "approved" && isAdmin && !reopening && (
