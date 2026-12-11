@@ -37,6 +37,7 @@ import Cat3 from "@/pages/cat3";
 import Inbox from "@/pages/inbox";
 import Portal from "@/pages/portal";
 import Compliance from "@/pages/compliance";
+import UploadCalendar from "@/pages/upload-calendar";
 import Why from "@/pages/why";
 import DataTaskResponse from "@/pages/data-task-response";
 import SharedInventory from "@/pages/shared-inventory";
@@ -149,6 +150,7 @@ function AppRoutes() {
       <Route path="/portfolio" component={Portfolio} />
       <Route path="/inbox" component={Inbox} />
       <Route path="/compliance" component={Compliance} />
+      <Route path="/calendar" component={UploadCalendar} />
       <Route path="/why" component={Why} />
       <Route path="/import/accounting" component={ImportAccounting} />
       <Route path="/import" component={ImportData} />

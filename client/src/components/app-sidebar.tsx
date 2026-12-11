@@ -2,6 +2,7 @@ import {
   LayoutDashboard,
   Inbox,
   CalendarClock,
+  CalendarDays,
   Sparkles,
   BarChart3,
   FileBarChart,
@@ -117,12 +118,14 @@ export function AppSidebar() {
           icon: Building2,
         },
         { title: "Inbox", url: "/inbox", icon: Inbox },
+        { title: "Calendar", url: "/calendar", icon: CalendarDays },
         { title: "Compliance", url: "/compliance", icon: CalendarClock },
         { title: "Why Headwaters", url: "/why", icon: Sparkles },
       ]
     : [
         { title: "Dashboard", url: "/", icon: LayoutDashboard },
         { title: "Inbox", url: "/inbox", icon: Inbox },
+        { title: "Calendar", url: "/calendar", icon: CalendarDays },
         { title: "Compliance", url: "/compliance", icon: CalendarClock },
         { title: "Why Headwaters", url: "/why", icon: Sparkles },
         { title: "Clients", url: "/clients", icon: Users },

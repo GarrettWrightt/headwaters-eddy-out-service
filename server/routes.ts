@@ -12,6 +12,7 @@ import { runProjectVerification, verifyEntry } from "@shared/verification";
 import { scoreInventory } from "@shared/data-quality";
 import { compareInventories } from "@shared/yoy";
 import { buildInbox } from "@shared/inbox";
+import { buildUploadCalendar } from "@shared/calendar";
 import { combineUncertainty } from "@shared/uncertainty";
 import { CAT3_METHOD_PREFIX, planCat3 } from "@shared/cat3";
 import { classifyIndustry, industryLabels, screenCategories, type Industry } from "@shared/scope3-screening";
@@ -1506,6 +1507,38 @@ export async function registerRoutes(
       obligations: inboxObligations,
     });
     res.json({ items, counts: { high: items.filter(i => i.priority === "high").length, total: items.length } });
+  });
+
+  // Upload calendar: every dated thing the organization's inventories owe, on one
+  // timeline — data-collection due dates, compliance filings and reporting-period
+  // closes. Read-only; it reshapes what tasks, obligations and projects already hold.
+  app.get("/api/calendar", requireAuth, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const [projectList, clientList, obligations] = await Promise.all([
+      storage.getProjects(orgId), storage.getClients(orgId), storage.getComplianceObligations(orgId),
+    ]);
+    const clientsById = new Map(clientList.map(c => [c.id, c.name]));
+    // Isolate each project: one inventory whose tasks can't be read must not blank
+    // out the whole calendar.
+    const perProjectTasks = await Promise.all(projectList.map(async pr => {
+      try { return await storage.getDataTasks(pr.id); }
+      catch (err) { console.error(`[calendar] could not load tasks for project ${pr.id}:`, err); return []; }
+    }));
+    const items = buildUploadCalendar({
+      now: Date.now(),
+      projects: projectList.map(pr => ({ id: pr.id, name: pr.name, clientName: pr.clientId ? clientsById.get(pr.clientId) ?? null : null, reportingPeriodEnd: pr.reportingPeriodEnd, lockedAt: pr.lockedAt })),
+      tasks: perProjectTasks.flat().map(t => ({ id: t.id, projectId: t.projectId, title: t.title, status: t.status, dueDate: t.dueDate, assigneeName: t.assigneeName, assigneeEmail: t.assigneeEmail })),
+      obligations: obligations.map(o => ({ id: o.id, projectId: o.projectId, regulationShort: regulationById(o.regulationId)?.shortName ?? o.regulationId, reportingYear: o.reportingYear, dueDate: o.dueDate, status: o.status })),
+    });
+    res.json({
+      items,
+      counts: {
+        overdue: items.filter(i => i.tone === "overdue").length,
+        soon: items.filter(i => i.tone === "soon").length,
+        total: items.length,
+      },
+    });
   });
 
   // Consultant portfolio: every inventory in the organization with totals, quality,
