@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearch } from "wouter";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronUp, Circle, Compass, ExternalLink, Flag, Leaf, Lightbulb, Sparkles, TrendingUp, Upload } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronDown, ChevronUp, Circle, Compass, ExternalLink, Flag, Leaf, Lightbulb, Sparkles, TrendingUp, Upload } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -13,6 +13,8 @@ import { DocDropzone } from "@/components/doc-dropzone";
 import { summarizeSetup, signoffReadiness, workflowLinks } from "@/lib/inventory-workflow";
 import { effectiveBoundary, boundaryStatuses, type InventoryBoundary } from "@shared/inventory-boundary";
 import { scopeCategories, type EmissionEntry, type Project } from "@shared/schema";
+import { SCOPE_STEPS } from "@/lib/guided-questions";
+import { countryUnitText } from "@shared/activity-units";
 import type { Suggestion } from "@shared/macc";
 
 type PlanAction = { id: string; name: string; scope: number | null; abatementT: number; costPerTonne: number | null; status: string; category: string };
@@ -71,6 +73,7 @@ function WalkthroughBody({ project }: { project: Project }) {
   // step: 0 = start/upload, 1..3 = each scope, 4 = finish
   const [step, setStep] = useState<number>(initialScope >= 1 && initialScope <= 3 ? initialScope : 0);
   const [manualOpen, setManualOpen] = useState<Record<number, boolean>>({});
+  const [readyOpen, setReadyOpen] = useState<Record<number, boolean>>({});
 
   const links = workflowLinks(project.id);
   const entriesQ = useQuery<EmissionEntry[]>({ queryKey: ["/api/projects", project.id, "entries"], staleTime: 30_000 });
@@ -109,6 +112,8 @@ function WalkthroughBody({ project }: { project: Project }) {
   const onFinish = step === 4;
   const scope = Math.min(Math.max(step, 1), 3); // the scope in focus on steps 1..3
   const current = SCOPES.find((s) => s.n === scope)!;
+  const scopeStep = SCOPE_STEPS.find((s) => s.scope === scope);
+  const readyIsOpen = readyOpen[scope] ?? true;
   const decision = effectiveBoundary(boundary, scope);
   const scopeEntries = byScope[scope];
   const scopeTonnes = plan?.scopeT?.[scope];
@@ -271,6 +276,33 @@ function WalkthroughBody({ project }: { project: Project }) {
                   )}
                 </div>
 
+                {/* What to have ready — the one genuinely helpful bit of the
+                    old setup wizard, so people can gather bills before they type. */}
+                {scopeStep && scopeStep.documentsNeeded.length > 0 && (
+                  <div className="rounded-md border" data-testid="walkthrough-ready">
+                    <button
+                      type="button"
+                      onClick={() => setReadyOpen((prev) => ({ ...prev, [scope]: !readyIsOpen }))}
+                      aria-expanded={readyIsOpen}
+                      className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-sm font-medium hover:bg-muted/50"
+                      data-testid="button-toggle-ready"
+                    >
+                      <span className="flex items-center gap-2"><BookOpen className="h-4 w-4 text-primary" /> What to have ready for Scope {scope}</span>
+                      {readyIsOpen ? <ChevronUp className="h-4 w-4 shrink-0" /> : <ChevronDown className="h-4 w-4 shrink-0" />}
+                    </button>
+                    {readyIsOpen && (
+                      <ul className="space-y-1.5 border-t px-3 py-3 text-sm">
+                        {scopeStep.documentsNeeded.map((doc, i) => (
+                          <li key={i} className="flex gap-2">
+                            <Check className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+                            <span><span className="font-medium">{doc.label}</span> <span className="text-muted-foreground">— {countryUnitText(doc.example, project.country ?? "US")}</span></span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+
                 {/* Inline entry comes first: the question you answer right now */}
                 {canWrite ? (
                   <div className="space-y-3">
@@ -299,7 +331,6 @@ function WalkthroughBody({ project }: { project: Project }) {
                     </div>
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground" data-testid="walkthrough-actions">
                       <span>More ways to add:</span>
-                      <Link href={links.guided} className="text-primary underline underline-offset-2">Full guided entry</Link>
                       <Link href={links.csv} className="text-primary underline underline-offset-2">Import a spreadsheet</Link>
                       {scope === 3 && <Link href={links.screening} className="text-primary underline underline-offset-2">Screen Scope 3 categories</Link>}
                     </div>

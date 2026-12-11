@@ -1043,21 +1043,6 @@ export default function DataPlanner() {
                       Save plan &amp; continue to the boundary <ArrowRight className="h-4 w-4 ml-1" />
                     </Button>
                   )}
-                  <Button variant="outline" onClick={() => {
-                    localStorage.setItem("headwaters.planner_prefill", JSON.stringify({
-                      country: profile.country,
-                      name: profile.name,
-                      hasGasHeating: profile.hasGasHeating,
-                      hasVehicles: profile.hasVehicles,
-                      hasRefrigeration: profile.hasRefrigeration,
-                      hasElectricity: profile.hasElectricity,
-                      hasDistrictHeat: profile.hasDistrictHeat,
-                      scope3: profile.scope3,
-                    }));
-                    navigate("/guided");
-                  }} data-testid="button-planner-go-guided">
-                    Use Guided Setup wizard
-                  </Button>
                   <Button variant="ghost" onClick={() => setStep(3)} data-testid="button-planner-back-4">
                     <ArrowLeft className="h-4 w-4 mr-1" /> Edit selections
                   </Button>
