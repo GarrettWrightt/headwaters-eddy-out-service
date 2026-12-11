@@ -127,7 +127,7 @@ import { preferredActivityUnit, isUSCountry, activityUnitsCompatible } from "@sh
 import { ActivityConversion } from "@/components/activity-input-guidance";
 import { AppliedFactorDetails } from "@/components/applied-factor-details";
 import { resolveAppliedFactor, type FactorRequestState } from "@shared/applied-factor";
-import { InventoryWorkspace, ProjectAccessNotice } from "@/components/inventory-workspace";
+import { InventoryWorkspace, InventoryStepper, ProjectAccessNotice } from "@/components/inventory-workspace";
 
 interface ScopeShortcut {
   key: string;
@@ -865,6 +865,7 @@ export default function ProjectDetail() {
 
   return (
     <div className="p-4 md:p-8 space-y-6 max-w-7xl mx-auto">
+      <InventoryStepper project={project} />
       <div className="flex items-center justify-between flex-wrap gap-4">
         <div className="flex flex-col items-start gap-1 sm:flex-row sm:gap-3 min-w-0">
           <Button asChild variant="ghost" size="icon" className="-ml-2 sm:ml-0 sm:mt-0.5 shrink-0" data-testid="button-back-project">

@@ -1,14 +1,14 @@
 import React from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
 import type { Client, Project, EmissionEntry, EmissionFactor } from "@shared/schema";
 import type { ProjectVerificationReport } from "@shared/verification";
 import { useAuth } from "@/hooks/use-auth";
-import { buildInventoryWorkflow, findingHref, workflowLinks } from "@/lib/inventory-workflow";
+import { buildInventoryWorkflow, buildSetupSteps, findingHref, workflowLinks, type SetupStep } from "@/lib/inventory-workflow";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Check } from "lucide-react";
+import { Check, AlertCircle, Circle, Loader2 } from "lucide-react";
 
 const actionGroupLabel = (group: string) =>
   group === "error" ? "Data error" : group === "review" ? "Review question" : group === "coverage" ? "Coverage note" : "Evidence";
@@ -23,17 +23,85 @@ export function ProjectAccessNotice({ state, retry }: {
     <Link href="/projects"><Button variant="ghost">Choose an available project</Button></Link>
   </CardContent></Card>;
 }
+/** Which step owns the current route, so the stepper can highlight it. */
+function currentStepKey(path: string, id: string): SetupStep["key"] | null {
+  const p = `/projects/${id}`;
+  if (path === `${p}/boundary`) return "boundary";
+  if (path.startsWith("/data-validation")) return "verify";
+  if (path.startsWith("/reports") || path === `${p}/ghg-report` || path === `${p}/disclosures`) return "report";
+  if (path === p || path.startsWith("/guided") || path.startsWith("/import") || path === `${p}/scope3-screening` || path === `${p}/category-3` || path === `${p}/data-collection`) return "collect";
+  return null;
+}
+
+const STATUS_ICON = { done: Check, attention: AlertCircle, todo: Circle, loading: Loader2 } as const;
+const STATUS_CLASS: Record<SetupStep["status"], string> = {
+  done: "text-primary",
+  attention: "text-amber-600 dark:text-amber-400",
+  todo: "text-muted-foreground/60",
+  loading: "text-muted-foreground",
+};
+
+/**
+ * Persistent navigator for one inventory: the ordered setup path as clickable
+ * steps with live status, so you can hop to any step from any project page
+ * without hunting through menus. The step for the page you are on is marked
+ * current. Lightweight — it reuses the already-cached entry and check queries.
+ */
+export function InventoryStepper({ project }: { project: Project }) {
+  const [location] = useLocation();
+  const entries = useQuery<EmissionEntry[]>({ queryKey: ["/api/projects", project.id, "entries"], staleTime: 30_000 });
+  const checks = useQuery<ProjectVerificationReport>({ queryKey: ["/api/projects", project.id, "verification"], staleTime: 30_000 });
+  const factors = useQuery<EmissionFactor[]>({ queryKey: ["/api/emission-factors"] });
+  const state = (q: { isError: boolean; isPending: boolean; isFetching: boolean }) => q.isError ? "error" as const : q.isPending || q.isFetching ? "loading" as const : "success" as const;
+  const model = buildInventoryWorkflow({
+    project, entries: entries.data, entriesState: state(entries), report: checks.data, checksState: state(checks),
+    factors: factors.data, factorState: state(factors),
+  });
+  const steps = buildSetupSteps({
+    project, records: model.records, entriesKnown: model.entriesKnown,
+    boundary: (project.inventoryBoundary ?? {}) as Record<string, { status: string }>,
+    checksAvailable: model.checksAvailable, errors: model.errors,
+  });
+  const current = currentStepKey(location, project.id);
+
+  return (
+    <nav aria-label="Inventory setup steps" className="rounded-md border bg-card/40 p-2.5" data-testid="inventory-stepper">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1">
+        <Link href={workflowLinks(project.id).project} className="text-sm font-medium break-words hover:underline" data-testid="stepper-project-name">{project.name}</Link>
+        <span className="text-xs text-muted-foreground">{project.reportingPeriodStart} – {project.reportingPeriodEnd}</span>
+      </div>
+      <ol className="flex flex-wrap items-stretch gap-1">
+        {steps.map((step, i) => {
+          const Icon = STATUS_ICON[step.status];
+          const isCurrent = current === step.key;
+          return (
+            <li key={step.key} className="min-w-0 flex-1 basis-[7.5rem]">
+              <Link
+                href={step.href}
+                aria-current={isCurrent ? "step" : undefined}
+                title={step.detail}
+                data-testid={`stepper-step-${step.key}`}
+                className={`flex h-full items-start gap-2 rounded-md border px-2.5 py-2 transition-colors hover-elevate ${isCurrent ? "border-primary bg-primary/5" : "border-transparent"}`}
+              >
+                <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${STATUS_CLASS[step.status]} ${step.status === "loading" ? "animate-spin" : ""}`} />
+                <span className="min-w-0">
+                  <span className={`block text-xs font-medium leading-tight ${isCurrent ? "text-foreground" : ""}`}>
+                    <span className="text-muted-foreground">{i + 1}. </span>{step.short}
+                  </span>
+                  <span className="block truncate text-[11px] leading-tight text-muted-foreground">{step.detail}</span>
+                </span>
+              </Link>
+            </li>
+          );
+        })}
+      </ol>
+    </nav>
+  );
+}
+
+/** Back-compat alias: existing pages import InventoryProjectNav. */
 export function InventoryProjectNav({ project }: { project: Project }) {
-  const links = workflowLinks(project.id);
-  return <nav aria-label="Project inventory workflow" className="space-y-2 rounded-md border p-3 text-sm" data-testid="inventory-project-nav">
-    <p className="font-medium break-words">{project.name} · {project.reportingPeriodStart} – {project.reportingPeriodEnd}</p>
-    <div className="flex flex-wrap gap-x-4 gap-y-2">
-      <Link className="underline underline-offset-4" href={links.project}>Inventory workspace</Link>
-      <Link className="underline underline-offset-4" href={links.review}>Review data</Link>
-      <Link className="underline underline-offset-4" href={links.reductions}>Explore reductions</Link>
-      <Link className="underline underline-offset-4" href={links.reports}>Prepare report</Link>
-    </div>
-  </nav>;
+  return <InventoryStepper project={project} />;
 }
 export function InventoryWorkspace({ project, reportPreparation = false }: { project: Project; reportPreparation?: boolean }) {
   const { canWrite } = useAuth();

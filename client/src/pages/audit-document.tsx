@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { BoundaryReport } from "@/components/boundary-report";
+import { InventoryStepper } from "@/components/inventory-workspace";
 import { useParams, Link } from "wouter";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -155,6 +156,7 @@ export default function AuditDocument() {
 
   return (
     <div className="p-4 md:p-8 max-w-5xl mx-auto space-y-8">
+      {project && <InventoryStepper project={project} />}
 
       {/* Toolbar */}
       <div className="flex items-center justify-between flex-wrap gap-4 print:hidden">

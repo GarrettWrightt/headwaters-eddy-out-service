@@ -15,6 +15,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { scopeCategories, type Project } from "@shared/schema";
 import { boundaryStatuses, type BoundaryDecision } from "@shared/inventory-boundary";
+import { InventoryStepper } from "@/components/inventory-workspace";
 import { industryLabels, parseScreeningReason, relevanceCriteria, screeningDecision, type CategoryScreen, type Criterion, type Industry } from "@shared/scope3-screening";
 
 type Row = CategoryScreen & { decision: BoundaryDecision | null };
@@ -129,6 +130,7 @@ export default function Scope3Screening() {
 
   return (
     <div className="p-4 md:p-6 max-w-5xl mx-auto space-y-6">
+      {project && <InventoryStepper project={project} />}
       <div>
         <Link href={`/projects/${id}`} className="text-sm text-muted-foreground inline-flex items-center gap-1 hover:text-foreground"><ArrowLeft className="h-4 w-4" /> {project?.name ?? "Project"}</Link>
         <h1 className="text-2xl font-semibold flex items-center gap-2 mt-2"><ListChecks className="h-6 w-6 text-primary" /> Scope 3 screening</h1>

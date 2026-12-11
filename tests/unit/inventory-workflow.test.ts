@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import type { Project, EmissionEntry } from "@shared/schema";
 import { verifyEntry, type ProjectVerificationReport } from "@shared/verification";
 import { calculateWithCustomFactor } from "../../server/calculations";
-import { buildInventoryWorkflow, workflowLinks, findingHref, projectSelectionState } from "../../client/src/lib/inventory-workflow";
+import { buildInventoryWorkflow, buildSetupSteps, workflowLinks, findingHref, projectSelectionState } from "../../client/src/lib/inventory-workflow";
 
 const project = { id: "p1", name: "Inventory", country: "US", reportingPeriodStart: "2026-01-01", reportingPeriodEnd: "2026-12-31" } as Project;
 function entry(patch: Partial<EmissionEntry> = {}) {
@@ -118,6 +118,62 @@ describe("inventory workflow uses saved evidence, not page visits", () => {
     build([record]);
     expect(JSON.stringify(record)).toBe(before);
     expect(record.factorSnapshot?.source).toBe("Supplier factor");
+  });
+});
+describe("buildSetupSteps derives the ordered setup path from saved data", () => {
+  const rec = (scope: 1 | 2 | 3) => ({ id: `e${scope}`, projectId: "p1", scope } as EmissionEntry);
+  function steps(patch: Partial<Parameters<typeof buildSetupSteps>[0]> = {}) {
+    return buildSetupSteps({ project, records: [], entriesKnown: true, boundary: {}, checksAvailable: true, errors: 0, ...patch });
+  }
+  const byKey = (s: ReturnType<typeof steps>, key: string) => s.find(x => x.key === key)!;
+
+  it("returns the five steps in order with project-scoped destinations", () => {
+    const s = steps();
+    expect(s.map(x => x.key)).toEqual(["company", "boundary", "collect", "verify", "report"]);
+    expect(byKey(s, "boundary").href).toBe("/projects/p1/boundary");
+    expect(byKey(s, "collect").href).toBe("/projects/p1");
+    expect(byKey(s, "verify").href).toBe("/data-validation?project=p1");
+    expect(byKey(s, "report").href).toBe("/reports?project=p1");
+    expect(s.filter(x => x.required).map(x => x.key)).toEqual(["company", "boundary", "collect"]);
+  });
+  it("marks company done only once a location is set", () => {
+    expect(byKey(steps({ project: { ...project, country: "" } as Project }), "company").status).toBe("todo");
+    expect(byKey(steps(), "company").status).toBe("done");
+  });
+  it("moves boundary from todo to attention to done as scopes are decided", () => {
+    expect(byKey(steps({ boundary: {} }), "boundary").status).toBe("todo");
+    expect(byKey(steps({ boundary: { "scope:1": { status: "applicable" } } }), "boundary").status).toBe("attention");
+    const all = { "scope:1": { status: "applicable" }, "scope:2": { status: "applicable" }, "scope:3": { status: "not_relevant" } };
+    expect(byKey(steps({ boundary: all }), "boundary").status).toBe("done");
+  });
+  it("counts a scope as decided from a category decision alone", () => {
+    const b = { "category:3:cat1_purchased_goods": { status: "applicable" } };
+    expect(byKey(steps({ boundary: b }), "boundary").detail).toContain("1 of 3");
+  });
+  it("shows collect loading until entries are known, then todo with none", () => {
+    expect(byKey(steps({ entriesKnown: false }), "collect").status).toBe("loading");
+    expect(byKey(steps({ records: [] }), "collect").status).toBe("todo");
+  });
+  it("marks collect done only when every applicable scope has an entry", () => {
+    const allScopes = { "scope:1": { status: "applicable" }, "scope:2": { status: "applicable" }, "scope:3": { status: "applicable" } };
+    expect(byKey(steps({ records: [rec(1)], boundary: allScopes }), "collect").status).toBe("attention");
+    expect(byKey(steps({ records: [rec(1), rec(2), rec(3)], boundary: allScopes }), "collect").status).toBe("done");
+  });
+  it("does not require entries for a scope the boundary excludes", () => {
+    const b = { "scope:1": { status: "applicable" }, "scope:2": { status: "applicable" }, "scope:3": { status: "not_relevant" } };
+    expect(byKey(steps({ records: [rec(1), rec(2)], boundary: b }), "collect").status).toBe("done");
+  });
+  it("flags the data check when there are errors, and clears it otherwise", () => {
+    expect(byKey(steps({ records: [rec(1)], errors: 2 }), "verify").status).toBe("attention");
+    expect(byKey(steps({ records: [rec(1)], errors: 2 }), "verify").detail).toContain("2 to fix");
+    expect(byKey(steps({ records: [rec(1)], errors: 0 }), "verify").status).toBe("done");
+  });
+  it("holds the data check in loading while checks are pending for saved entries", () => {
+    expect(byKey(steps({ records: [rec(1)], checksAvailable: false }), "verify").status).toBe("loading");
+  });
+  it("marks report done once the inventory is locked", () => {
+    expect(byKey(steps({ project: { ...project, lockedAt: new Date() } as Project }), "report").status).toBe("done");
+    expect(byKey(steps({ project: { ...project, lockedAt: new Date() } as Project }), "report").detail).toBe("Signed off");
   });
 });
 describe("project context navigation", () => {

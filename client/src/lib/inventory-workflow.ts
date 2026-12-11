@@ -16,6 +16,8 @@ export const workflowLinks = (id: string) => {
   const project = encodeURIComponent(id);
   return {
     project: projectHref(id),
+    boundary: `/projects/${project}/boundary`,
+    screening: `/projects/${project}/scope3-screening`,
     guided: `/guided?project=${project}`,
     csv: `/import?project=${project}&mode=csv`,
     pdf: `/import?project=${project}&mode=pdf`,
@@ -24,6 +26,77 @@ export const workflowLinks = (id: string) => {
     reports: `/reports?project=${project}`,
   };
 };
+
+export type SetupStepStatus = "done" | "attention" | "todo" | "loading";
+export interface SetupStep {
+  key: "company" | "boundary" | "collect" | "verify" | "report";
+  title: string;
+  short: string;
+  href: string;
+  status: SetupStepStatus;
+  detail: string;
+  required: boolean;
+}
+
+/**
+ * The ordered setup path for one inventory: Company → Plan & boundary →
+ * Add data (Scope 1→2→3) → Data check → Report. Status is derived from data
+ * that already exists (project fields, the saved boundary, entries, checks) —
+ * no separate progress is stored, and no step hard-blocks the others, so the
+ * user can still hop anywhere. "attention" means the step is reachable but has
+ * something open (boundary undecided, a data error).
+ */
+export function buildSetupSteps({
+  project, records, entriesKnown, boundary, checksAvailable, errors,
+}: {
+  project: Project; records: EmissionEntry[]; entriesKnown: boolean;
+  boundary: Record<string, { status: string }>; checksAvailable: boolean; errors: number;
+}): SetupStep[] {
+  const links = workflowLinks(project.id);
+  const scopeDecided = (s: number) => !!boundary[`scope:${s}`] || Object.keys(boundary).some(k => k.startsWith(`category:${s}:`));
+  const scopesDecided = [1, 2, 3].filter(scopeDecided).length;
+  const scopeInScope = (s: number) => {
+    const sd = boundary[`scope:${s}`]?.status;
+    if (sd === "excluded" || sd === "not_relevant") {
+      return Object.keys(boundary).some(k => k.startsWith(`category:${s}:`) && boundary[k].status === "applicable");
+    }
+    return true;
+  };
+  const applicableScopes = [1, 2, 3].filter(scopeInScope);
+  const scopeHasEntry = (s: number) => records.some(e => e.scope === s);
+  const companyDone = !!project.country?.trim();
+  const boundaryDone = scopesDecided === 3;
+  const hasEntries = records.length > 0;
+  const collectDone = entriesKnown && hasEntries && applicableScopes.every(scopeHasEntry);
+
+  return [
+    {
+      key: "company", title: "Company setup", short: "Company", href: links.project, required: true,
+      status: companyDone ? "done" : "todo",
+      detail: companyDone ? `Location: ${project.country}` : "Add your location so factors match",
+    },
+    {
+      key: "boundary", title: "Plan & boundary", short: "Boundary", href: links.boundary, required: true,
+      status: boundaryDone ? "done" : scopesDecided > 0 ? "attention" : "todo",
+      detail: boundaryDone ? "All three scopes decided" : scopesDecided > 0 ? `${scopesDecided} of 3 scopes decided` : "Decide which scopes and categories apply",
+    },
+    {
+      key: "collect", title: "Add data", short: "Add data", href: links.project, required: true,
+      status: !entriesKnown ? "loading" : collectDone ? "done" : hasEntries ? "attention" : "todo",
+      detail: !entriesKnown ? "Loading entries" : !hasEntries ? "Enter data for Scope 1, then 2, then 3" : collectDone ? `${records.length} entries across applicable scopes` : `${records.length} entries so far`,
+    },
+    {
+      key: "verify", title: "Data check", short: "Check", href: links.review, required: false,
+      status: !checksAvailable ? (hasEntries ? "loading" : "todo") : errors > 0 ? "attention" : hasEntries ? "done" : "todo",
+      detail: !checksAvailable ? "Checks pending" : errors > 0 ? `${errors} to fix before reporting` : hasEntries ? "No blocking errors" : "Add data first",
+    },
+    {
+      key: "report", title: "Create report", short: "Report", href: links.reports, required: false,
+      status: project.lockedAt ? "done" : collectDone && checksAvailable && errors === 0 ? "todo" : "todo",
+      detail: project.lockedAt ? "Signed off" : "Export a GHG Protocol report",
+    },
+  ];
+}
 export function findingHref(finding: ValidationFinding) {
   const entry = finding.entryIds[0];
   return entry

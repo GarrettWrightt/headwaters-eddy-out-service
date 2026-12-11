@@ -3,6 +3,7 @@ import { useParams, Link } from "wouter";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { FileDown, ArrowLeft, Download, FileCheck2, Leaf, Trash2, Plus, CheckCircle2, AlertTriangle, CircleDashed, Info } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { InventoryStepper } from "@/components/inventory-workspace";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -276,6 +277,7 @@ export default function Disclosures() {
 
   return (
     <div className="p-4 md:p-8 space-y-6 max-w-[1400px] mx-auto">
+      {project && <InventoryStepper project={project} />}
       <div className="flex items-start gap-3">
         <Link href={`/projects/${id}`}><Button variant="ghost" size="icon" aria-label="Back to project"><ArrowLeft className="h-4 w-4" /></Button></Link>
         <div>
