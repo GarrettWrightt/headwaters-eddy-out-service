@@ -27,6 +27,7 @@ export function ProjectAccessNotice({ state, retry }: {
 /** Which step owns the current route, so the stepper can highlight it. */
 function currentStepKey(path: string, id: string): SetupStep["key"] | null {
   const p = `/projects/${id}`;
+  if (path.startsWith("/data-planner")) return "plan";
   if (path === `${p}/boundary`) return "boundary";
   if (path.startsWith("/data-validation")) return "verify";
   if (path.startsWith("/reports") || path === `${p}/ghg-report` || path === `${p}/disclosures`) return "report";

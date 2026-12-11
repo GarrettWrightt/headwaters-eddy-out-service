@@ -870,6 +870,66 @@ export async function registerRoutes(
     res.json(updated);
   });
 
+  // Persist the Data Collector's answers as the inventory boundary, so the
+  // collection plan the person built flows into every later step: the boundary
+  // page shows it, and the guided entry only asks for what is applicable. One
+  // request writes all the decisions. Existing decisions are left alone (manual
+  // edits win) unless overwrite is set.
+  const collectionPlanSchema = z.object({
+    hasGasHeating: z.boolean().optional(),
+    hasVehicles: z.boolean().optional(),
+    hasRefrigeration: z.boolean().optional(),
+    hasElectricity: z.boolean().optional(),
+    hasDistrictHeat: z.boolean().optional(),
+    scope3: z.record(z.boolean()).optional(),
+    overwrite: z.boolean().optional(),
+  }).strict();
+  app.post("/api/projects/:id/collection-plan", requireAuth, requireEditor, async (req, res) => {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(403).json({ message: "No organization" });
+    const parsed = collectionPlanSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: parsed.error.issues.map(i => i.message).join(", ") });
+    const project = await storage.getProject(p(req.params.id), orgId);
+    if (!project) return res.status(404).json({ message: "Project not found" });
+    if (project.lockedAt) return res.status(409).json({ message: LOCKED_MESSAGE });
+    const prof = parsed.data;
+    const s3 = prof.scope3 ?? {};
+    const anyS3 = Object.values(s3).some(Boolean);
+    const want: Array<{ target: string; applicable: boolean }> = [
+      { target: "category:1:stationary_combustion", applicable: !!prof.hasGasHeating },
+      { target: "category:1:mobile_combustion", applicable: !!prof.hasVehicles },
+      { target: "category:1:fugitive_emissions", applicable: !!prof.hasRefrigeration },
+      { target: "scope:1", applicable: !!(prof.hasGasHeating || prof.hasVehicles || prof.hasRefrigeration) },
+      { target: "category:2:purchased_electricity", applicable: !!prof.hasElectricity },
+      { target: "category:2:purchased_heat_steam", applicable: !!prof.hasDistrictHeat },
+      { target: "scope:2", applicable: !!(prof.hasElectricity || prof.hasDistrictHeat) },
+      ...Object.entries(s3).map(([k, v]) => ({ target: `category:3:${k}`, applicable: !!v })),
+      { target: "scope:3", applicable: anyS3 },
+    ];
+    const existing = project.inventoryBoundary ?? {};
+    const userId = (req.user as any)?.id;
+    const now = new Date().toISOString();
+    let written = 0;
+    for (const d of want) {
+      if (!boundaryTargets.some(t => t.key === d.target)) continue; // ignore unknown categories
+      if (existing[d.target] && !prof.overwrite) continue; // don't clobber manual edits
+      await storage.setBoundaryDecision(project.id, orgId, d.target, {
+        status: d.applicable ? "applicable" : "not_relevant",
+        reason: "From your data collection plan",
+        updatedBy: userId, updatedAt: now,
+      }, req.ip);
+      written++;
+    }
+    if (written > 0) {
+      await storage.createAuditLog({
+        organizationId: orgId, projectId: project.id, action: "collection_plan", entityType: "project",
+        entityId: project.id, userId, newValue: { written }, notes: `Saved a data collection plan: ${written} boundary decisions`,
+      });
+    }
+    const refreshed = await storage.getProject(project.id, orgId);
+    res.json({ written, boundary: refreshed?.inventoryBoundary ?? {} });
+  });
+
   app.patch("/api/projects/:id/report-settings", requireAuth, requireEditor, async (req, res) => {
     const orgId = getOrgId(req);
     if (!orgId) return res.status(400).json({ message: "No organization" });

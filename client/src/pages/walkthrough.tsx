@@ -291,6 +291,7 @@ function WalkthroughBody({ project }: { project: Project }) {
                             projectId={project.id}
                             scope={scope}
                             projectCountry={project.country ?? undefined}
+                            boundary={boundary}
                             onSaved={onScopeSaved}
                           />
                         </div>

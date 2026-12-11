@@ -7,7 +7,9 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { trackEvent } from "@/lib/analytics";
 import { SCOPE_STEPS } from "@/lib/guided-questions";
 import { questionForCountry, factorSearchQuery, factorSourceForQuestion } from "@/lib/activity-guidance";
+import { guidedCategoryInScope } from "@/lib/guided-rightsize";
 import { activityDenominator } from "@shared/activity-units";
+import type { InventoryBoundary } from "@shared/inventory-boundary";
 import type { EmissionFactor } from "@shared/schema";
 
 interface BestMatch { factor: EmissionFactor | null; matchType?: string }
@@ -23,16 +25,20 @@ interface BestMatch { factor: EmissionFactor | null; matchType?: string }
  * verification, data-quality and reduction-plan caches so the walkthrough
  * totals and the reduction ideas update in place.
  */
-export function ScopeQuickAdd({ projectId, scope, projectCountry, onSaved }: {
+export function ScopeQuickAdd({ projectId, scope, projectCountry, boundary, onSaved }: {
   projectId: string;
   scope: number;
   projectCountry?: string;
+  boundary?: InventoryBoundary;
   onSaved?: (count: number) => void;
 }) {
   const { toast } = useToast();
   const country = projectCountry && projectCountry.trim() ? projectCountry : "US";
   const step = SCOPE_STEPS.find((s) => s.scope === scope);
-  const questions = (step?.questions ?? []).map((q) => questionForCountry(q, country));
+  // Right-size: only ask about sources the boundary hasn't ruled out, so people
+  // see the fields that apply to them (the collection plan drives this).
+  const baseQuestions = (step?.questions ?? []).filter((q) => guidedCategoryInScope(boundary, scope, q.scopeCategory));
+  const questions = baseQuestions.map((q) => questionForCountry(q, country));
 
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [matched, setMatched] = useState<Record<string, BestMatch>>({});
@@ -54,7 +60,7 @@ export function ScopeQuickAdd({ projectId, scope, projectCountry, onSaved }: {
     let cancelled = false;
     (async () => {
       const results: Record<string, BestMatch> = {};
-      for (const q of step.questions) {
+      for (const q of baseQuestions) {
         try {
           const res = await fetch(`/api/emission-factors/best-match?${factorSearchQuery(q, country, projectId)}`);
           if (res.ok) results[q.key] = await res.json();
@@ -68,7 +74,15 @@ export function ScopeQuickAdd({ projectId, scope, projectCountry, onSaved }: {
   // Keep focus on the current question's input so the person can just type.
   useEffect(() => { inputRef.current?.focus(); setShowHelp(false); }, [idx]);
 
-  if (!step || !questions.length) return null;
+  if (!step) return null;
+  // The boundary ruled out every source in this scope — nothing to ask here.
+  if (!questions.length) {
+    return (
+      <div className="rounded-md border border-dashed p-3 text-sm text-muted-foreground" data-testid={`qa-none-${scope}`}>
+        You marked Scope {scope} not relevant in the boundary, so there's nothing to enter here. Change the boundary if that's not right.
+      </div>
+    );
+  }
 
   const onReview = idx >= questions.length;
   const q = questions[Math.min(idx, questions.length - 1)];

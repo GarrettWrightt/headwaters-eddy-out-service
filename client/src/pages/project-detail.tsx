@@ -223,23 +223,27 @@ export default function ProjectDetail() {
     navigate(`/projects/${id}`, { replace: true });
   }, [id, search, project, canWrite]);
 
-  // Rail: an in-progress inventory drops you straight into the guided
-  // walkthrough instead of the project page. It fires once per project per
-  // browser session, so "Back to project" and later visits still land here.
-  // It never fires once the inventory is submitted or locked (then the project
-  // page is the review hub), or when a link signals intent to stay.
+  // Rail: carry an in-progress inventory into the guided flow instead of the
+  // project page. A brand-new one (no plan and no data yet) starts at the Data
+  // Collector so the order is Plan → Boundary → Fill; one already under way
+  // drops into the walkthrough. It fires once per project per browser session,
+  // so "Back to project" and later visits still land here. It never fires once
+  // the inventory is submitted or locked (then the project page is the review
+  // hub), nor when a link signals intent to stay.
   useEffect(() => {
     if (!project || !canWrite) return;
     if (project.lockedAt || project.submittedAt) return;
     const params = new URLSearchParams(search);
     if (params.has("collect") || params.has("view") || params.has("entry")) return;
+    if (entries === undefined) return; // wait until we know whether it's fresh
     const key = `headwaters.wt_landing.${id}`;
     try {
       if (sessionStorage.getItem(key)) return;
       sessionStorage.setItem(key, "1");
     } catch { /* private mode: skip the guard, still redirect once */ }
-    navigate(`/projects/${id}/walkthrough`, { replace: true });
-  }, [id, project, canWrite, search]);
+    const fresh = Object.keys(project.inventoryBoundary ?? {}).length === 0 && entries.length === 0;
+    navigate(fresh ? `/data-planner?project=${id}` : `/projects/${id}/walkthrough`, { replace: true });
+  }, [id, project, canWrite, search, entries]);
 
   const { data: verification } = useQuery<ProjectVerificationReport>({
     queryKey: ["/api/projects", id, "verification"],
