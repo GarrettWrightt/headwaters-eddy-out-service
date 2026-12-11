@@ -1,8 +1,7 @@
-import { useEffect, useState } from "react";
-import { Loader2, Check, Plus } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Loader2, Check, Plus, ArrowRight, ArrowLeft, HelpCircle, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { trackEvent } from "@/lib/analytics";
@@ -14,11 +13,15 @@ import type { EmissionFactor } from "@shared/schema";
 interface BestMatch { factor: EmissionFactor | null; matchType?: string }
 
 /**
- * A compact, single-scope "type a number and save" panel. It reuses the guided
- * questions for one scope so each row carries a real activity, unit and factor,
- * and posts emission entries without leaving the page. After saving it refreshes
- * the entry, verification, data-quality and reduction-plan caches so the
- * walkthrough totals and the Reductionate panel update in place.
+ * A guided, one-question-at-a-time entry for a single scope. Instead of a wall
+ * of inputs, it walks the person through the scope's questions like a
+ * conversation: ask one thing, take a number or a skip, move on, then show a
+ * short review before saving. The questions carry a real activity, unit and
+ * factor, so each saved line computes emissions. US-first: a project with no
+ * country set is treated as the United States, so natural gas asks for therms
+ * and fuel asks for gallons by default. After saving it refreshes the entry,
+ * verification, data-quality and reduction-plan caches so the walkthrough
+ * totals and the reduction ideas update in place.
  */
 export function ScopeQuickAdd({ projectId, scope, projectCountry, onSaved }: {
   projectId: string;
@@ -27,55 +30,83 @@ export function ScopeQuickAdd({ projectId, scope, projectCountry, onSaved }: {
   onSaved?: (count: number) => void;
 }) {
   const { toast } = useToast();
+  const country = projectCountry && projectCountry.trim() ? projectCountry : "US";
   const step = SCOPE_STEPS.find((s) => s.scope === scope);
-  const questions = (step?.questions ?? []).map((q) => questionForCountry(q, projectCountry));
+  const questions = (step?.questions ?? []).map((q) => questionForCountry(q, country));
 
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [matched, setMatched] = useState<Record<string, BestMatch>>({});
+  const [idx, setIdx] = useState(0); // 0..questions.length-1 = a question; questions.length = review
+  const [showHelp, setShowHelp] = useState(false);
   const [saving, setSaving] = useState(false);
   const [justSaved, setJustSaved] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
 
-  // Reset drafts when the scope changes, then look up a best-match factor per row.
+  // Reset drafts and the conversation when the scope changes, then look up a
+  // best-match factor per question so each one shows a real emission factor.
   useEffect(() => {
     setAnswers({});
     setJustSaved(0);
     setMatched({});
-    if (!projectCountry || !step) return;
+    setIdx(0);
+    setShowHelp(false);
+    if (!step) return;
     let cancelled = false;
     (async () => {
       const results: Record<string, BestMatch> = {};
       for (const q of step.questions) {
         try {
-          const res = await fetch(`/api/emission-factors/best-match?${factorSearchQuery(q, projectCountry, projectId)}`);
+          const res = await fetch(`/api/emission-factors/best-match?${factorSearchQuery(q, country, projectId)}`);
           if (res.ok) results[q.key] = await res.json();
-        } catch { /* ignore per-row lookup failures */ }
+        } catch { /* ignore per-question lookup failures */ }
       }
       if (!cancelled) setMatched(results);
     })();
     return () => { cancelled = true; };
-  }, [projectId, scope, projectCountry]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [projectId, scope, country]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!step) return null;
+  // Keep focus on the current question's input so the person can just type.
+  useEffect(() => { inputRef.current?.focus(); setShowHelp(false); }, [idx]);
 
-  const filled = questions.filter((q) => Number(answers[q.key]) > 0);
+  if (!step || !questions.length) return null;
+
+  const onReview = idx >= questions.length;
+  const q = questions[Math.min(idx, questions.length - 1)];
+  const filled = questions.filter((qq) => Number(answers[qq.key]) > 0);
+  const hasValue = !onReview && Number(answers[q.key]) > 0;
+  const isLast = idx === questions.length - 1;
+
+  const factorNote = (key: string, fallbackFactor: number, fallbackUnit: string) => {
+    const m = matched[key];
+    return m?.factor
+      ? `Factor: ${m.factor.co2eFactor} kgCO2e/${activityDenominator(m.factor.unit)} (${m.factor.source} ${m.factor.sourceYear})`
+      : `Guided estimate: ${fallbackFactor} kgCO2e/${fallbackUnit}. You can refine it later.`;
+  };
+
+  const next = () => setIdx((i) => Math.min(i + 1, questions.length));
+  const back = () => setIdx((i) => Math.max(i - 1, 0));
+  const editAnswer = (key: string) => {
+    const at = questions.findIndex((qq) => qq.key === key);
+    if (at >= 0) setIdx(at);
+  };
 
   const save = async () => {
     if (!filled.length) return;
     setSaving(true);
     let created = 0;
     try {
-      for (const q of filled) {
+      for (const qq of filled) {
         const payload: Record<string, unknown> = {
-          projectId, scope, scopeCategory: q.scopeCategory, description: q.description,
-          activityData: Number(answers[q.key]), activityUnit: q.unit, dataQuality: "estimated",
+          projectId, scope, scopeCategory: qq.scopeCategory, description: qq.description,
+          activityData: Number(answers[qq.key]), activityUnit: qq.unit, dataQuality: "estimated",
           notes: "Added in the walkthrough",
         };
-        const m = matched[q.key];
+        const m = matched[qq.key];
         if (m?.factor) payload.emissionFactorId = m.factor.id;
         else {
-          payload.customEmissionFactor = q.defaultFactor;
-          const original = SCOPE_STEPS.flatMap((s) => s.questions).find((o) => o.key === q.key)!;
-          payload.customFactorSource = factorSourceForQuestion(q, original);
+          payload.customEmissionFactor = qq.defaultFactor;
+          const original = SCOPE_STEPS.flatMap((s) => s.questions).find((o) => o.key === qq.key)!;
+          payload.customFactorSource = factorSourceForQuestion(qq, original);
         }
         await apiRequest("POST", "/api/emission-entries", payload);
         created++;
@@ -85,7 +116,7 @@ export function ScopeQuickAdd({ projectId, scope, projectCountry, onSaved }: {
       }
       trackEvent("emission_entry_created", { project_id: projectId, source: "walkthrough" });
       setAnswers({});
-      setJustSaved(created);
+      setJustSaved(created); // stay on the review step and show a confirmation
       onSaved?.(created);
       toast({ title: `Added ${created} ${created === 1 ? "entry" : "entries"}`, description: "Totals and reduction ideas updated." });
     } catch (err: any) {
@@ -95,47 +126,134 @@ export function ScopeQuickAdd({ projectId, scope, projectCountry, onSaved }: {
     }
   };
 
-  return (
-    <div className="space-y-3" data-testid={`scope-quick-add-${scope}`}>
-      <div className="space-y-3">
-        {questions.map((q) => {
-          const m = matched[q.key];
-          return (
-            <div key={q.key} className="space-y-1">
-              <Label htmlFor={`qa-${q.key}`} className="text-sm">{q.prompt}</Label>
-              <div className="flex items-center gap-2">
-                <Input
-                  id={`qa-${q.key}`}
-                  type="number"
-                  min="0"
-                  step="any"
-                  inputMode="decimal"
-                  placeholder="0"
-                  className="min-w-0"
-                  value={answers[q.key] ?? ""}
-                  onChange={(e) => setAnswers((p) => ({ ...p, [q.key]: e.target.value }))}
-                  data-testid={`input-qa-${q.key}`}
-                />
-                <span className="w-32 shrink-0 text-xs text-muted-foreground">{q.unitLabel}</span>
-              </div>
-              {m?.factor ? (
-                <p className="text-xs text-muted-foreground">Factor: {m.factor.co2eFactor} kgCO2e/{activityDenominator(m.factor.unit)} ({m.factor.source} {m.factor.sourceYear})</p>
-              ) : (
-                <p className="text-xs text-muted-foreground">Guided estimate: {q.defaultFactor} kgCO2e/{q.unit}. Refine later if needed.</p>
-              )}
-            </div>
-          );
-        })}
-      </div>
-      <div className="flex items-center gap-3">
-        <Button size="sm" className="gap-1" onClick={save} disabled={saving || filled.length === 0} data-testid={`button-quick-add-${scope}`}>
-          {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
-          {saving ? "Saving…" : `Save ${filled.length || ""} to Scope ${scope}`.trim()}
+  const addMore = () => { setAnswers({}); setJustSaved(0); setIdx(0); };
+
+  // After saving, stay on the review step and confirm what went in, with a way
+  // to add more to this scope. The walkthrough carries you to the next scope.
+  if (onReview && justSaved > 0) {
+    return (
+      <div className="space-y-4" data-testid={`scope-quick-add-${scope}`}>
+        <div className="flex items-start gap-2 rounded-lg border border-primary/40 bg-primary/10 p-4">
+          <Check className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
+          <div>
+            <p className="text-sm font-medium" data-testid={`quick-add-saved-${scope}`}>
+              Added {justSaved} {justSaved === 1 ? "entry" : "entries"} to Scope {scope}.
+            </p>
+            <p className="text-xs text-muted-foreground">Your totals and reduction ideas updated.</p>
+          </div>
+        </div>
+        <Button size="sm" variant="outline" className="gap-1" onClick={addMore} data-testid={`button-qa-addmore-${scope}`}>
+          <Plus className="h-4 w-4" /> Add more to Scope {scope}
         </Button>
-        {justSaved > 0 && !saving && (
-          <span className="flex items-center gap-1 text-xs text-primary" data-testid={`quick-add-saved-${scope}`}>
-            <Check className="h-3.5 w-3.5" /> Added {justSaved}. Add more or continue.
-          </span>
+      </div>
+    );
+  }
+
+  // The review step: a short recap of what they entered, then one Save.
+  if (onReview) {
+    return (
+      <div className="space-y-4" data-testid={`scope-quick-add-${scope}`}>
+        <div className="rounded-lg border bg-muted/30 p-4 space-y-3" data-testid="qa-review">
+          <p className="text-sm font-medium">Here's what you've got for Scope {scope}</p>
+          {filled.length === 0 ? (
+            <p className="text-sm text-muted-foreground">You skipped every question. Go back to type a number, or continue — you can always come back.</p>
+          ) : (
+            <ul className="space-y-1.5">
+              {questions.map((qq) => {
+                const val = Number(answers[qq.key]);
+                const kept = val > 0;
+                return (
+                  <li key={qq.key} className="flex items-center justify-between gap-3 text-sm" data-testid={`qa-review-${qq.key}`}>
+                    <span className={kept ? "" : "text-muted-foreground line-through"}>
+                      {qq.description}
+                    </span>
+                    <span className="flex items-center gap-2 shrink-0">
+                      <span className={kept ? "font-medium tabular-nums" : "text-muted-foreground text-xs"}>
+                        {kept ? `${val.toLocaleString()} ${qq.unitLabel}` : "skipped"}
+                      </span>
+                      <button type="button" onClick={() => editAnswer(qq.key)} className="text-muted-foreground hover:text-foreground" aria-label={`Edit ${qq.description}`} data-testid={`button-qa-edit-${qq.key}`}>
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button size="sm" variant="outline" className="gap-1" onClick={back} disabled={saving} data-testid="button-qa-back">
+            <ArrowLeft className="h-4 w-4" /> Back
+          </Button>
+          <Button size="sm" className="gap-1" onClick={save} disabled={saving || filled.length === 0} data-testid={`button-quick-add-${scope}`}>
+            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+            {saving ? "Saving…" : `Save ${filled.length || ""} to Scope ${scope}`.trim()}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  // A single question, asked on its own.
+  return (
+    <div className="space-y-4" data-testid={`scope-quick-add-${scope}`}>
+      <div className="flex items-center gap-2">
+        <span className="text-xs font-medium text-muted-foreground" data-testid="qa-progress">
+          Question {idx + 1} of {questions.length}
+        </span>
+        <div className="flex gap-1">
+          {questions.map((qq, i) => (
+            <span key={qq.key} className={`h-1.5 w-5 rounded-full ${i === idx ? "bg-primary" : Number(answers[qq.key]) > 0 ? "bg-primary/40" : "bg-muted"}`} />
+          ))}
+        </div>
+      </div>
+
+      <div className="space-y-3" data-testid={`qa-question-${scope}`}>
+        <p className="text-base font-medium leading-snug" data-testid="qa-prompt">{q.prompt}</p>
+        <p className="text-sm text-muted-foreground">{q.helper}</p>
+
+        <div className="flex items-center gap-2">
+          <Input
+            ref={inputRef}
+            id={`qa-${q.key}`}
+            type="number"
+            min="0"
+            step="any"
+            inputMode="decimal"
+            placeholder="0"
+            className="max-w-[12rem]"
+            value={answers[q.key] ?? ""}
+            onChange={(e) => setAnswers((p) => ({ ...p, [q.key]: e.target.value }))}
+            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); next(); } }}
+            data-testid={`input-qa-${q.key}`}
+          />
+          <span className="text-sm text-muted-foreground">{q.unitLabel}</span>
+        </div>
+
+        <div className="flex items-center gap-3 text-xs text-muted-foreground">
+          <span>{factorNote(q.key, q.defaultFactor, q.unit)}</span>
+        </div>
+
+        <button type="button" onClick={() => setShowHelp((s) => !s)} className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground" data-testid="button-qa-help">
+          <HelpCircle className="h-3.5 w-3.5" /> Where do I find this?
+        </button>
+        {showHelp && (
+          <p className="rounded-md bg-muted/40 p-3 text-xs text-muted-foreground" data-testid="qa-where">{q.whereToFind}</p>
+        )}
+      </div>
+
+      <div className="flex items-center gap-3">
+        {idx > 0 && (
+          <Button size="sm" variant="ghost" className="gap-1" onClick={back} data-testid="button-qa-back">
+            <ArrowLeft className="h-4 w-4" /> Back
+          </Button>
+        )}
+        <Button size="sm" className="gap-1" onClick={next} data-testid="button-qa-next">
+          {hasValue ? (isLast ? "Review" : "Next") : (isLast ? "Skip & review" : "Skip")}
+          <ArrowRight className="h-4 w-4" />
+        </Button>
+        {filled.length > 0 && (
+          <span className="text-xs text-muted-foreground">{filled.length} answered so far</span>
         )}
       </div>
     </div>

@@ -1128,7 +1128,12 @@ export async function registerRoutes(
     try {
       const orgId = getOrgId(req);
       if (!orgId) return res.status(403).json({ message: "No organization" });
-      const parsed = insertProjectSchema.parse({ ...req.body, organizationId: orgId });
+      // US-first: assume the United States when no country is given, so new
+      // projects report in US therms and gallons and match US grid factors.
+      // An explicit country (including a non-US one) is always respected.
+      const body = { ...req.body, organizationId: orgId };
+      if (body.country == null || String(body.country).trim() === "") body.country = "US";
+      const parsed = insertProjectSchema.parse(body);
       const location = normalizeProjectLocation(parsed);
       if (location.error) return res.status(400).json({ message: location.error });
       Object.assign(parsed, location.value);

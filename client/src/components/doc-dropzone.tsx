@@ -48,6 +48,9 @@ export function DocDropzone({ projectId, projectCountry, onSaved }: {
   onSaved?: (count: number) => void;
 }) {
   const { toast } = useToast();
+  // US-first: assume the United States when a project has no country set, so a
+  // scanned bill matches US grid and fuel factors by default.
+  const country = projectCountry && projectCountry.trim() ? projectCountry : "US";
   const fileRef = useRef<HTMLInputElement>(null);
   const [step, setStep] = useState<"idle" | "reading" | "confirm">("idle");
   const [entries, setEntries] = useState<ExtractedEntry[]>([]);
@@ -93,9 +96,9 @@ export function DocDropzone({ projectId, projectCountry, onSaved }: {
       return { customEmissionFactor: e.customEmissionFactor, customFactorSource: e.customFactorSource || `Extracted from ${fileName}` };
     }
     if (e.totalCo2e != null) return { totalCo2e: e.totalCo2e };
-    if (projectCountry) {
+    if (country) {
       try {
-        const q = new URLSearchParams({ category: e.scopeCategory, country: projectCountry, unit: e.activityUnit, projectId }).toString();
+        const q = new URLSearchParams({ category: e.scopeCategory, country, unit: e.activityUnit, projectId }).toString();
         const r = await fetch(`/api/emission-factors/best-match?${q}`);
         if (r.ok) {
           const m = await r.json();
