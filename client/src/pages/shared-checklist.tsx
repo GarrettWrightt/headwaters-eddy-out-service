@@ -9,6 +9,7 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
 import { useToast } from "@/hooks/use-toast";
+import { downloadChecklistPdf } from "@/lib/download";
 import { COUNTRY_LIST } from "@/lib/guided-questions";
 import { SCOPE3_CATEGORIES, BASELINE_RECOMMENDED } from "@/lib/scope3-categories";
 import {
@@ -78,6 +79,7 @@ export default function SharedChecklist() {
   const [profile, setProfile] = useState<BusinessProfile>(defaultProfile());
   const [invalid, setInvalid] = useState(false);
   const [expandedCat, setExpandedCat] = useState<string | null>(null);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
 
   // Decode share param on mount
   useEffect(() => {
@@ -241,125 +243,46 @@ export default function SharedChecklist() {
     URL.revokeObjectURL(url);
   };
 
-  const escHtml = (str: string) =>
-    str
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;")
-      .replace(/'/g, "&#39;");
-
-  const downloadChecklist = () => {
-    const year = new Date().getFullYear();
-    const orgName = escHtml(profile.name || "Organisation");
-    const countryName = COUNTRY_LIST.find((c) => c.code === profile.country)?.name ?? null;
-
+  const downloadChecklist = async () => {
     const scopeLabels: Record<number, string> = {
-      1: "Scope 1 — Direct emissions (fuel you burn on-site or in owned vehicles)",
+      1: "Scope 1 — Direct emissions (fuel burned on-site or in owned vehicles)",
       2: "Scope 2 — Purchased energy (electricity, heat, or cooling from a utility)",
       3: "Scope 3 — Value chain emissions (supply chain, travel, waste, etc.)",
     };
-    const diffBadgeStyle: Record<string, string> = {
-      easy: "border-color:#34d399;color:#065f46",
-      medium: "border-color:#fbbf24;color:#92400e",
-      hard: "border-color:#f87171;color:#991b1b",
-    };
-
-    const scopeSections = ([1, 2, 3] as const)
+    const sections = ([1, 2, 3] as const)
       .map((scopeNum) => {
         const scopeItems = plan.filter((i) => i.scope === scopeNum);
-        if (scopeItems.length === 0) return "";
-        const itemsHtml = scopeItems
-          .map(
-            (item) => `
-          <div class="item">
-            <div class="item-header">
-              <div>
-                <div class="checkbox-row">
-                  <div class="checkbox"></div>
-                  <span class="item-title">${escHtml(item.label)}</span>
-                  <span class="badge" style="${diffBadgeStyle[item.difficulty]}">${escHtml(item.difficulty)} to collect</span>
-                  <span class="badge">${escHtml(item.unit)}</span>
-                </div>
-                <p class="item-why">${escHtml(item.why)}</p>
-              </div>
-            </div>
-            <div class="two-col">
-              <div class="col-box">
-                <div class="col-label">What to collect</div>
-                <ul class="item-list">${item.dataNeeded.map((d) => `<li>→ ${escHtml(d)}</li>`).join("")}</ul>
-              </div>
-              <div class="col-box">
-                <div class="col-label">Where to find it</div>
-                <ul class="item-list">${item.sources.map((s) => `<li>☐ ${escHtml(s)}</li>`).join("")}</ul>
-              </div>
-            </div>
-          </div>`
-          )
-          .join("");
-        return `
-        <div class="scope-section">
-          <div class="scope-header scope-${scopeNum}">${scopeLabels[scopeNum]}</div>
-          ${itemsHtml}
-        </div>`;
+        if (!scopeItems.length) return null;
+        return {
+          heading: scopeLabels[scopeNum],
+          items: scopeItems.map((item) => ({
+            title: item.label,
+            badges: [`${item.difficulty} to collect`, item.unit].filter(Boolean),
+            why: item.why,
+            what: item.dataNeeded,
+            where: item.sources,
+          })),
+        };
       })
-      .join("");
-
-    const html = `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <title>Data Collection Checklist — ${orgName} ${year}</title>
-  <style>
-    *, *::before, *::after { box-sizing: border-box; }
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; max-width: 820px; margin: 0 auto; padding: 32px 28px; color: #111; font-size: 13px; line-height: 1.5; }
-    h1 { font-size: 22px; font-weight: 700; margin: 0 0 4px; }
-    .meta { color: #6b7280; font-size: 12px; margin-bottom: 6px; }
-    .divider { border: none; border-top: 2px solid #e5e7eb; margin: 18px 0; }
-    .scope-section { margin-bottom: 28px; }
-    .scope-header { font-size: 14px; font-weight: 600; padding: 6px 10px; border-radius: 5px; margin-bottom: 12px; }
-    .scope-1 { background: #fff7ed; color: #9a3412; border-left: 4px solid #fb923c; }
-    .scope-2 { background: #eff6ff; color: #1e3a8a; border-left: 4px solid #60a5fa; }
-    .scope-3 { background: #f0fdf4; color: #14532d; border-left: 4px solid #4ade80; }
-    .item { border: 1px solid #e5e7eb; border-radius: 6px; padding: 12px 14px; margin-bottom: 10px; page-break-inside: avoid; }
-    .item-header { margin-bottom: 8px; }
-    .checkbox-row { display: flex; align-items: flex-start; gap: 8px; flex-wrap: wrap; }
-    .checkbox { width: 14px; height: 14px; border: 1.5px solid #9ca3af; border-radius: 3px; flex-shrink: 0; margin-top: 2px; }
-    .item-title { font-size: 13px; font-weight: 600; flex: 1; }
-    .item-why { font-size: 11px; color: #6b7280; margin: 5px 0 0 22px; }
-    .badge { display: inline-block; font-size: 10px; padding: 1px 7px; border-radius: 4px; border: 1px solid #d1d5db; white-space: nowrap; flex-shrink: 0; }
-    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; }
-    .col-box { background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 4px; padding: 8px 10px; }
-    .col-label { font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: #9ca3af; margin-bottom: 6px; }
-    .item-list { list-style: none; padding: 0; margin: 0; }
-    .item-list li { font-size: 11px; color: #374151; padding: 2px 0; }
-    .summary-box { background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 6px; padding: 12px 16px; margin-bottom: 20px; font-size: 12px; }
-    .footer { margin-top: 32px; padding-top: 12px; border-top: 1px solid #e5e7eb; font-size: 10px; color: #9ca3af; text-align: center; }
-    @media print { body { padding: 12px 16px; } @page { margin: 1.5cm 1.5cm; } }
-  </style>
-</head>
-<body>
-  <h1>Data Collection Checklist</h1>
-  <div class="meta">${orgName}${profile.industry ? ` · ${escHtml(profile.industry)}` : ""}${countryName ? ` · ${escHtml(countryName)}` : ""} · Reporting year ${year}${profile.employeeCount ? ` · ${escHtml(profile.employeeCount)} employees` : ""}</div>
-  <hr class="divider" />
-  <div class="summary-box">This checklist covers <strong>${plan.length} data item${plan.length !== 1 ? "s" : ""}</strong> tailored to your organisation. For each item, tick the checkbox once you have collected the data and can enter it into your GHG inventory.</div>
-  ${scopeSections}
-  <div class="footer">Generated by Headwaters Carbon Accounting · ${new Date().toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}</div>
-  <script>window.onload = function() { window.print(); }<\/script>
-</body>
-</html>`;
-
-    const win = window.open("", "_blank");
-    if (!win) {
-      toast({
-        title: "Pop-up blocked",
-        description: "Please allow pop-ups for this site, then try again.",
-        variant: "destructive",
-      });
+      .filter((s): s is NonNullable<typeof s> => s !== null);
+    if (!sections.length) {
+      toast({ title: "Nothing to export yet", variant: "destructive" });
       return;
     }
-    win.document.write(html);
-    win.document.close();
+    const countryName = COUNTRY_LIST.find((c) => c.code === profile.country)?.name ?? null;
+    setDownloadingPdf(true);
+    try {
+      await downloadChecklistPdf({
+        title: "Data Collection Checklist",
+        subtitle: [profile.name || "Your organisation", profile.industry || null, countryName, String(new Date().getFullYear())].filter(Boolean).join(" · "),
+        intro: `This checklist covers ${plan.length} data item${plan.length !== 1 ? "s" : ""} tailored to your organisation. Tick each item once you have collected the data and can enter it into your GHG inventory.`,
+        sections,
+      }, "data-collection-checklist.pdf");
+    } catch (e) {
+      toast({ title: "Couldn't download the checklist", description: e instanceof Error ? e.message : "Please try again.", variant: "destructive" });
+    } finally {
+      setDownloadingPdf(false);
+    }
   };
 
   // ── Invalid / missing share param ────────────────────────────────────────────
@@ -476,13 +399,13 @@ export default function SharedChecklist() {
                       Download as CSV
                     </Button>
                     <Button
-                      variant="outline"
                       size="sm"
                       onClick={downloadChecklist}
+                      disabled={downloadingPdf}
                       data-testid="button-shared-download-checklist"
                     >
                       <Download className="h-4 w-4 mr-1.5" />
-                      Download checklist
+                      {downloadingPdf ? "Preparing…" : "Download PDF"}
                     </Button>
                   </div>
                 )}

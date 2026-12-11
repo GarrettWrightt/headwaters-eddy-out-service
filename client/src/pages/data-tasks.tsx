@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "wouter";
-import { ArrowLeft, BellRing, Check, ClipboardList, Copy, ExternalLink, Loader2, Plus, RotateCcw, X } from "lucide-react";
+import { ArrowLeft, BellRing, Check, ClipboardList, Copy, ExternalLink, FileText, Loader2, Plus, RotateCcw, X } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -14,6 +14,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { downloadChecklistPdf } from "@/lib/download";
 import { scopeCategories, type DataTask, type Project } from "@shared/schema";
 
 type Row = DataTask & { link: string; nextReminderAt: string | null; overdue: boolean };
@@ -46,6 +47,40 @@ export default function DataTasks() {
   const [open, setOpen] = useState(false);
   const [preset, setPreset] = useState<(typeof TEMPLATES)[number] | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+
+  const scopeCatLabel = (k?: string | null) => allCategories.find((c) => c.key === k)?.label ?? null;
+  const downloadChecklist = async () => {
+    const active = rows.filter((r) => r.status !== "cancelled");
+    if (!active.length) { toast({ title: "No requests to export yet", variant: "destructive" }); return; }
+    const groups: Array<[string, Row[]]> = [
+      ["Waiting on a response", active.filter((r) => r.status === "open")],
+      ["Answered, to review", active.filter((r) => r.status === "submitted")],
+      ["Done", active.filter((r) => r.status === "done")],
+    ];
+    const sections = groups.filter(([, rs]) => rs.length).map(([heading, rs]) => ({
+      heading,
+      items: rs.map((r) => ({
+        title: r.title,
+        badges: [scopeCatLabel(r.scopeCategory), r.dueDate ? `Due ${date(r.dueDate)}` : null, r.overdue ? "Overdue" : null].filter(Boolean) as string[],
+        why: r.details || undefined,
+        where: [r.assigneeName || r.assigneeEmail ? `Assigned to ${r.assigneeName || r.assigneeEmail}` : "Not yet assigned to anyone"],
+      })),
+    }));
+    setDownloadingPdf(true);
+    try {
+      await downloadChecklistPdf({
+        title: "Data Collection Requests",
+        subtitle: [project?.name, String(new Date().getFullYear())].filter(Boolean).join(" · "),
+        intro: `Data requested for this inventory. ${active.length} request${active.length !== 1 ? "s" : ""} in total. Tick each one as it comes in.`,
+        sections,
+      }, "data-collection-requests.pdf");
+    } catch (e) {
+      toast({ title: "Couldn't download the requests", description: e instanceof Error ? e.message : "Please try again.", variant: "destructive" });
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: key });
   const onError = (e: Error) => toast({ title: "Action failed", description: e.message, variant: "destructive" });
@@ -66,7 +101,10 @@ export default function DataTasks() {
             <h1 className="text-2xl font-semibold flex items-center gap-2"><ClipboardList className="h-6 w-6 text-primary" /> Data collection</h1>
             <p className="text-muted-foreground mt-1 max-w-2xl">Ask the right person for each piece of data. They answer through a link with no account, and Headwaters emails reminders before and after the due date until they do.</p>
           </div>
-          {canWrite && <Button className="gap-1" onClick={() => { setPreset(null); setOpen(true); }} data-testid="button-new-task"><Plus className="h-4 w-4" /> Request data</Button>}
+          <div className="flex flex-wrap gap-2">
+            {rows.length > 0 && <Button variant="outline" className="gap-1" onClick={downloadChecklist} disabled={downloadingPdf} data-testid="button-download-requests-pdf"><FileText className="h-4 w-4" /> {downloadingPdf ? "Preparing…" : "Download PDF"}</Button>}
+            {canWrite && <Button className="gap-1" onClick={() => { setPreset(null); setOpen(true); }} data-testid="button-new-task"><Plus className="h-4 w-4" /> Request data</Button>}
+          </div>
         </div>
       </div>
 

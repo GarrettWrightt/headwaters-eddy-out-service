@@ -1,7 +1,10 @@
+import { useState } from "react";
 import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Droplets, Printer, ArrowLeft, CheckCircle2, FileText, Lightbulb, Zap, Building2, Globe } from "lucide-react";
+import { Droplets, ArrowLeft, CheckCircle2, FileText, Lightbulb, Zap, Building2, Globe } from "lucide-react";
+import { useToast } from "@/hooks/use-toast";
+import { downloadChecklistPdf } from "@/lib/download";
 
 interface ChecklistItem {
   what: string;
@@ -246,7 +249,40 @@ function ScopeSection({
   );
 }
 
+function catToChecklistItem(cat: Category) {
+  return {
+    title: cat.name,
+    why: cat.note ? `${cat.plain}  ${cat.note}` : cat.plain,
+    what: cat.items.map((i) => `${i.what} (${i.unit})`),
+    where: cat.items.map((i) => i.where),
+  };
+}
+
 export default function DataChecklist() {
+  const { toast } = useToast();
+  const [downloading, setDownloading] = useState(false);
+
+  const handleDownload = async () => {
+    setDownloading(true);
+    try {
+      await downloadChecklistPdf({
+        title: "Data Collection Checklist",
+        subtitle: "What data you need for your carbon footprint",
+        intro: "A plain-English checklist of everything you'll need to build your first GHG inventory, organised by scope, with where to find each piece of information. Tick each item once you have it.",
+        sections: [
+          { heading: "Scope 1 — Direct emissions (fuel burned on-site or in owned vehicles)", items: SCOPE1.map(catToChecklistItem) },
+          { heading: "Scope 2 — Purchased energy (electricity, heat, cooling)", items: SCOPE2.map(catToChecklistItem) },
+          { heading: "Scope 3 — Value chain emissions", items: SCOPE3.map(catToChecklistItem) },
+          { heading: "Project basics (useful before you start)", items: [{ title: "Organisation and reporting details", what: CONSULTANT_EXTRAS.map((i) => `${i.what} (${i.unit})`), where: CONSULTANT_EXTRAS.map((i) => i.where) }] },
+        ],
+      }, "data-collection-checklist.pdf");
+    } catch (e) {
+      toast({ title: "Couldn't download the checklist", description: e instanceof Error ? e.message : "Please try again.", variant: "destructive" });
+    } finally {
+      setDownloading(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-background">
       {/* Print styles */}
@@ -276,12 +312,13 @@ export default function DataChecklist() {
             <span className="font-semibold text-sm">Headwaters</span>
           </div>
           <Button
-            onClick={() => window.print()}
+            onClick={handleDownload}
+            disabled={downloading}
             className="gap-2"
             data-testid="button-download-pdf"
           >
-            <Printer className="h-4 w-4" />
-            Download PDF
+            <FileText className="h-4 w-4" />
+            {downloading ? "Preparing…" : "Download PDF"}
           </Button>
         </div>
       </nav>
@@ -312,8 +349,8 @@ export default function DataChecklist() {
           <p className="text-muted-foreground text-lg max-w-2xl mx-auto mb-6">
             A plain-English checklist covering everything you'll need to build your first carbon footprint — organised by scope, with exactly where to find each piece of information.
           </p>
-          <Button onClick={() => window.print()} size="lg" className="gap-2" data-testid="button-download-pdf-hero">
-            <Printer className="h-5 w-5" /> Download as PDF
+          <Button onClick={handleDownload} disabled={downloading} size="lg" className="gap-2" data-testid="button-download-pdf-hero">
+            <FileText className="h-5 w-5" /> {downloading ? "Preparing…" : "Download as PDF"}
           </Button>
           <p className="text-xs text-muted-foreground mt-3">Click Download PDF → Save as PDF in your browser's print dialog</p>
         </div>

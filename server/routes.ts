@@ -17,6 +17,7 @@ import { CAT3_METHOD_PREFIX, planCat3 } from "@shared/cat3";
 import { classifyIndustry, industryLabels, screenCategories, type Industry } from "@shared/scope3-screening";
 import { rankBenchmark } from "@shared/benchmark-ranking";
 import { generateDisclosurePdf } from "./disclosure-pdf";
+import { generateChecklistPdf } from "./checklist-pdf";
 import { assessAssurance } from "@shared/assurance";
 import { generateAssurancePack, evidenceCsv, type EvidenceRow } from "./assurance-pack";
 import { recommendFactors } from "@shared/factor-recommendation";
@@ -1714,6 +1715,46 @@ export async function registerRoutes(
     } catch (err) {
       console.error(`[disclosures.pdf] failed for project ${req.params.id}:`, err);
       if (!res.headersSent) res.status(500).json({ message: "Could not generate the disclosure PDF. Please try again." });
+    }
+  });
+
+  // Data-collection checklist PDF. The client pages (public checklist, the
+  // planner, a shared client checklist, and a project's data requests) build
+  // the checklist and POST it here for one real PDF download — no popup, no
+  // print dialog. Caps keep the render bounded; it renders only text the
+  // caller sent, so it needs no org data and stays available to the public
+  // checklist page.
+  const checklistStr = (max: number) => z.string().max(max).transform((s) => s.trim());
+  const checklistPdfSchema = z.object({
+    title: checklistStr(120).pipe(z.string().min(1)),
+    subtitle: checklistStr(200).optional(),
+    intro: checklistStr(800).optional(),
+    brand: z.object({ name: checklistStr(120).optional(), color: z.string().max(16).optional() }).optional(),
+    sections: z.array(z.object({
+      heading: checklistStr(120).pipe(z.string().min(1)),
+      items: z.array(z.object({
+        title: checklistStr(240).pipe(z.string().min(1)),
+        badges: z.array(checklistStr(80)).max(6).optional(),
+        why: checklistStr(500).optional(),
+        what: z.array(checklistStr(240)).max(40).optional(),
+        where: z.array(checklistStr(240)).max(40).optional(),
+      })).max(80),
+    })).min(1).max(8),
+  });
+  app.post("/api/checklist.pdf", async (req, res) => {
+    const parsed = checklistPdfSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json(formatZodError(parsed.error));
+    const totalItems = parsed.data.sections.reduce((n, s) => n + s.items.length, 0);
+    if (totalItems > 300) return res.status(400).json({ message: "Checklist is too large to export." });
+    try {
+      const pdf = await generateChecklistPdf(parsed.data);
+      const safe = parsed.data.title.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").slice(0, 60) || "checklist";
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("Content-Disposition", `attachment; filename="${safe}.pdf"`);
+      res.send(Buffer.from(pdf));
+    } catch (err) {
+      console.error("[checklist.pdf] failed:", err);
+      if (!res.headersSent) res.status(500).json({ message: "Could not generate the checklist PDF. Please try again." });
     }
   });
 
