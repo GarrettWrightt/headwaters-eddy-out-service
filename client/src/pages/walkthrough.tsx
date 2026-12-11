@@ -1,13 +1,14 @@
 import { useMemo, useState } from "react";
 import { Link, useParams, useSearch } from "wouter";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, Check, Circle, Compass, ExternalLink, Leaf, Lightbulb } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronUp, Circle, Compass, ExternalLink, Leaf, Lightbulb } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useAuth } from "@/hooks/use-auth";
 import { useInventorySetup } from "@/hooks/use-inventory-setup";
 import { InventoryStepper, ProjectAccessNotice } from "@/components/inventory-workspace";
+import { ScopeQuickAdd } from "@/components/scope-quick-add";
 import { summarizeSetup, signoffReadiness, workflowLinks } from "@/lib/inventory-workflow";
 import { effectiveBoundary, boundaryStatuses, type InventoryBoundary } from "@shared/inventory-boundary";
 import { scopeCategories, type EmissionEntry, type Project } from "@shared/schema";
@@ -58,6 +59,7 @@ function WalkthroughBody({ project }: { project: Project }) {
   const search = useSearch();
   const initial = Number(new URLSearchParams(search).get("scope"));
   const [scope, setScope] = useState<number>(initial >= 1 && initial <= 3 ? initial : 1);
+  const [manualOpen, setManualOpen] = useState<Record<number, boolean>>({});
 
   const links = workflowLinks(project.id);
   const entriesQ = useQuery<EmissionEntry[]>({ queryKey: ["/api/projects", project.id, "entries"], staleTime: 30_000 });
@@ -84,6 +86,8 @@ function WalkthroughBody({ project }: { project: Project }) {
   const scopeActions = (plan?.actions ?? []).filter((a) => a.scope === scope);
   const scopeSuggestions = (plan?.suggestions ?? []).filter((s) => s.scope === scope);
   const scopeAbatement = scopeActions.reduce((s, a) => s + (a.abatementT ?? 0), 0);
+  const addOpen = manualOpen[scope] ?? scopeEntries.length === 0;
+  const toggleAdd = () => setManualOpen((prev) => ({ ...prev, [scope]: !addOpen }));
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-5 p-4 sm:p-6" data-testid="page-walkthrough">
@@ -178,12 +182,36 @@ function WalkthroughBody({ project }: { project: Project }) {
                 </div>
               )}
 
-              {/* Actions for this scope */}
+              {/* Inline entry + actions for this scope */}
               {canWrite ? (
-                <div className="flex flex-wrap gap-2" data-testid="walkthrough-actions">
-                  <Link href={links.guided}><Button size="sm" variant="outline">Add or review data</Button></Link>
-                  <Link href={links.csv}><Button size="sm" variant="outline">Import a spreadsheet</Button></Link>
-                  {scope === 3 && <Link href={links.screening}><Button size="sm" variant="outline">Screen Scope 3 categories</Button></Link>}
+                <div className="space-y-3">
+                  <div className="rounded-md border" data-testid="walkthrough-add-panel">
+                    <button
+                      type="button"
+                      onClick={toggleAdd}
+                      aria-expanded={addOpen}
+                      className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-sm font-medium hover:bg-muted/50"
+                      data-testid="button-toggle-quick-add"
+                    >
+                      <span>Enter Scope {scope} numbers here</span>
+                      {addOpen ? <ChevronUp className="h-4 w-4 shrink-0" /> : <ChevronDown className="h-4 w-4 shrink-0" />}
+                    </button>
+                    {addOpen && (
+                      <div className="border-t p-3">
+                        <ScopeQuickAdd
+                          projectId={project.id}
+                          scope={scope}
+                          projectCountry={project.country ?? undefined}
+                        />
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground" data-testid="walkthrough-actions">
+                    <span>More ways to add:</span>
+                    <Link href={links.guided} className="text-primary underline underline-offset-2">Full guided entry</Link>
+                    <Link href={links.csv} className="text-primary underline underline-offset-2">Import a spreadsheet</Link>
+                    {scope === 3 && <Link href={links.screening} className="text-primary underline underline-offset-2">Screen Scope 3 categories</Link>}
+                  </div>
                 </div>
               ) : (
                 <p className="text-xs text-muted-foreground">Read-only access: an editor can add or correct data here.</p>
