@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { categoryGuides, classifyIndustry, screenCategories, screeningDecision } from "../../shared/scope3-screening";
+import { categoryGuides, classifyIndustry, parseScreeningReason, screenCategories, screeningDecision, type Criterion } from "../../shared/scope3-screening";
 import { scopeCategories } from "../../shared/schema";
 
 describe("Scope 3 screening", () => {
@@ -30,5 +30,57 @@ describe("Scope 3 screening", () => {
     expect(yes.status).toBe("applicable");
     expect(yes.reason).toBe("Screened as relevant: size, influence. Planned method: Spend-based. Top 20 suppliers cover 80% of spend.");
     expect(screeningDecision(["risk"], null, "", true).status).toBe("excluded");
+  });
+
+  describe("parseScreeningReason (reopen a saved screening answer)", () => {
+    const roundTrip = (criteria: Criterion[], method: string | null, note: string, excluded: boolean) => {
+      const { reason } = screeningDecision(criteria, method, note, excluded);
+      return parseScreeningReason(reason);
+    };
+
+    it("recovers criteria, method and note for a relevant answer", () => {
+      expect(roundTrip(["size", "influence"], "Spend-based", "Top 20 suppliers cover 80% of spend.", false)).toEqual({
+        criteria: ["size", "influence"], method: "Spend-based", note: "Top 20 suppliers cover 80% of spend.", excluded: false,
+      });
+    });
+
+    it("recovers a relevant answer with no note", () => {
+      expect(roundTrip(["risk"], "Supplier-specific", "", false)).toEqual({
+        criteria: ["risk"], method: "Supplier-specific", note: "", excluded: false,
+      });
+    });
+
+    it("does not re-tick a criterion whose label appears only inside the note", () => {
+      // The note mentions "influence" but the user only ticked Size.
+      const parsed = roundTrip(["size"], "Spend-based", "We may gain influence over suppliers later.", false);
+      expect(parsed.criteria).toEqual(["size"]);
+      expect(parsed.note).toBe("We may gain influence over suppliers later.");
+      expect(parsed.method).toBe("Spend-based");
+    });
+
+    it("recovers an excluded answer and drops the auto-generated default note", () => {
+      const parsed = roundTrip(["risk", "stakeholders"], "Spend-based", "", true);
+      expect(parsed).toEqual({ criteria: ["risk", "stakeholders"], method: null, note: "", excluded: true });
+    });
+
+    it("recovers an excluded answer with a real note", () => {
+      const parsed = roundTrip(["risk"], null, "Immaterial this year; include in 2026.", true);
+      expect(parsed).toMatchObject({ excluded: true, criteria: ["risk"], note: "Immaterial this year; include in 2026." });
+    });
+
+    it("recovers a not-relevant answer with its note", () => {
+      const parsed = roundTrip([], null, "We sell services only.", false);
+      expect(parsed).toEqual({ criteria: [], method: null, note: "We sell services only.", excluded: false });
+    });
+
+    it("recovers every criterion label, including the multi-word one", () => {
+      const all: Criterion[] = ["size", "influence", "risk", "stakeholders", "outsourcing", "sector"];
+      expect(roundTrip(all, "Supplier-specific", "", false).criteria).toEqual(all);
+    });
+
+    it("returns empty inputs for unrecognised or empty text", () => {
+      expect(parseScreeningReason(undefined)).toEqual({ criteria: [], method: null, note: "", excluded: false });
+      expect(parseScreeningReason("Some free-form note a human typed.")).toEqual({ criteria: [], method: null, note: "", excluded: false });
+    });
   });
 });
