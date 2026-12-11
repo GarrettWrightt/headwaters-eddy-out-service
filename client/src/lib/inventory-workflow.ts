@@ -16,6 +16,7 @@ export const workflowLinks = (id: string) => {
   const project = encodeURIComponent(id);
   return {
     project: projectHref(id),
+    walkthrough: `/projects/${project}/walkthrough`,
     boundary: `/projects/${project}/boundary`,
     screening: `/projects/${project}/scope3-screening`,
     guided: `/guided?project=${project}`,

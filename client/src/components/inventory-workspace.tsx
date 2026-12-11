@@ -9,7 +9,7 @@ import { useInventorySetup } from "@/hooks/use-inventory-setup";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Check, AlertCircle, Circle, Loader2 } from "lucide-react";
+import { Check, AlertCircle, Circle, Loader2, Compass } from "lucide-react";
 
 const actionGroupLabel = (group: string) =>
   group === "error" ? "Data error" : group === "review" ? "Review question" : group === "coverage" ? "Coverage note" : "Evidence";
@@ -30,7 +30,7 @@ function currentStepKey(path: string, id: string): SetupStep["key"] | null {
   if (path === `${p}/boundary`) return "boundary";
   if (path.startsWith("/data-validation")) return "verify";
   if (path.startsWith("/reports") || path === `${p}/ghg-report` || path === `${p}/disclosures`) return "report";
-  if (path === p || path.startsWith("/guided") || path.startsWith("/import") || path === `${p}/scope3-screening` || path === `${p}/category-3` || path === `${p}/data-collection`) return "collect";
+  if (path === p || path === `${p}/walkthrough` || path.startsWith("/guided") || path.startsWith("/import") || path === `${p}/scope3-screening` || path === `${p}/category-3` || path === `${p}/data-collection`) return "collect";
   return null;
 }
 
@@ -146,6 +146,7 @@ export function InventoryWorkspace({ project, reportPreparation = false }: { pro
         </CardContent>
       </Card>)}
     </div>}
+    {!reportPreparation && <Link href={model.links.walkthrough}><Button size="sm" className="gap-1" data-testid="button-start-walkthrough"><Compass className="h-4 w-4" /> Walk through Scope 1 → 3</Button></Link>}
     {canWrite && !reportPreparation && <div className="flex flex-wrap gap-2" aria-label="Collect project data">
       <Link href={`${model.links.project}?collect=manual`}><Button variant="outline" size="sm">Enter manually</Button></Link>
       <Link href={model.links.guided}><Button variant="outline" size="sm">Answer guided questions</Button></Link>
