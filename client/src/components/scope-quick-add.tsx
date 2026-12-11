@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { Loader2, Check, Plus, ArrowRight, ArrowLeft, HelpCircle, Pencil } from "lucide-react";
+import { Loader2, Check, Plus, ArrowRight, ArrowLeft, HelpCircle, Pencil, ScanLine } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { trackEvent } from "@/lib/analytics";
 import { SCOPE_STEPS } from "@/lib/guided-questions";
-import { questionForCountry, factorSearchQuery, factorSourceForQuestion } from "@/lib/activity-guidance";
+import { questionForCountry, factorSearchQuery, factorSourceForQuestion, prefillQuestionQuantity } from "@/lib/activity-guidance";
 import { guidedCategoryInScope } from "@/lib/guided-rightsize";
 import { activityDenominator } from "@shared/activity-units";
 import type { InventoryBoundary } from "@shared/inventory-boundary";
@@ -46,12 +46,30 @@ export function ScopeQuickAdd({ projectId, scope, projectCountry, boundary, onSa
   const [showHelp, setShowHelp] = useState(false);
   const [saving, setSaving] = useState(false);
   const [justSaved, setJustSaved] = useState(0);
+  const [prefillNote, setPrefillNote] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  const prefillKey = `headwaters.pdf_prefill.${projectId}`;
 
   // Reset drafts and the conversation when the scope changes, then look up a
   // best-match factor per question so each one shows a real emission factor.
   useEffect(() => {
-    setAnswers({});
+    // Seed from a scanned bill if the import page left values for this project.
+    // Read only (never clear here): a double-mount must not wipe the seed, so
+    // the values are instead consumed on save and can't be entered twice.
+    let seed: Record<string, string> = {};
+    try {
+      const raw = sessionStorage.getItem(prefillKey);
+      if (raw) {
+        const rows = JSON.parse(raw) as Array<{ scopeCategory: string; activityData: number; activityUnit?: string; description?: string }>;
+        if (Array.isArray(rows)) for (const qq of questions) {
+          const v = prefillQuestionQuantity(qq, rows);
+          if (v !== null) seed[qq.key] = v;
+        }
+      }
+    } catch { /* ignore malformed prefill */ }
+    setAnswers(seed);
+    setPrefillNote(Object.keys(seed).length > 0);
     setJustSaved(0);
     setMatched({});
     setIdx(0);
@@ -128,8 +146,21 @@ export function ScopeQuickAdd({ projectId, scope, projectCountry, boundary, onSa
       for (const key of [["/api/emission-entries"], ["/api/projects", projectId, "entries"], ["/api/projects", projectId, "verification"], ["/api/projects", projectId, "data-quality"], [`/api/projects/${projectId}/reduction-plan`]]) {
         queryClient.invalidateQueries({ queryKey: key });
       }
+      // Consume any scanned-bill prefill for this scope's categories so it is
+      // never re-seeded (and so "add more" starts blank, not with the bill).
+      try {
+        const raw = sessionStorage.getItem(prefillKey);
+        if (raw) {
+          const rows = JSON.parse(raw) as Array<{ scopeCategory: string }>;
+          const scopeCats = new Set(questions.map((qq) => qq.scopeCategory));
+          const remaining = Array.isArray(rows) ? rows.filter((r) => !scopeCats.has(r.scopeCategory)) : [];
+          if (remaining.length) sessionStorage.setItem(prefillKey, JSON.stringify(remaining));
+          else sessionStorage.removeItem(prefillKey);
+        }
+      } catch { /* ignore */ }
       trackEvent("emission_entry_created", { project_id: projectId, source: "walkthrough" });
       setAnswers({});
+      setPrefillNote(false);
       setJustSaved(created); // stay on the review step and show a confirmation
       onSaved?.(created);
       toast({ title: `Added ${created} ${created === 1 ? "entry" : "entries"}`, description: "Totals and reduction ideas updated." });
@@ -140,7 +171,15 @@ export function ScopeQuickAdd({ projectId, scope, projectCountry, boundary, onSa
     }
   };
 
-  const addMore = () => { setAnswers({}); setJustSaved(0); setIdx(0); };
+  const addMore = () => { setAnswers({}); setJustSaved(0); setIdx(0); setPrefillNote(false); };
+
+  // Shown when values were seeded from a scanned bill, so people check them.
+  const prefillBanner = prefillNote ? (
+    <div className="flex items-start gap-2 rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-xs" data-testid={`qa-prefill-note-${scope}`}>
+      <ScanLine className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
+      <span><span className="font-medium text-foreground">Filled in from your scanned bill.</span> <span className="text-muted-foreground">Check each number before you save.</span></span>
+    </div>
+  ) : null;
 
   // After saving, stay on the review step and confirm what went in, with a way
   // to add more to this scope. The walkthrough carries you to the next scope.
@@ -167,6 +206,7 @@ export function ScopeQuickAdd({ projectId, scope, projectCountry, boundary, onSa
   if (onReview) {
     return (
       <div className="space-y-4" data-testid={`scope-quick-add-${scope}`}>
+        {prefillBanner}
         <div className="rounded-lg border bg-muted/30 p-4 space-y-3" data-testid="qa-review">
           <p className="text-sm font-medium">Here's what you've got for Scope {scope}</p>
           {filled.length === 0 ? (
@@ -211,6 +251,7 @@ export function ScopeQuickAdd({ projectId, scope, projectCountry, boundary, onSa
   // A single question, asked on its own.
   return (
     <div className="space-y-4" data-testid={`scope-quick-add-${scope}`}>
+      {prefillBanner}
       <div className="flex items-center gap-2">
         <span className="text-xs font-medium text-muted-foreground" data-testid="qa-progress">
           Question {idx + 1} of {questions.length}

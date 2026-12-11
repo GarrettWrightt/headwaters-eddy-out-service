@@ -52,6 +52,23 @@ function catLabel(scope: number, key: string | null | undefined): string {
   return list.find((c) => c.key === key)?.label ?? key;
 }
 
+// If a scanned bill left prefill values for this project, the first scope (1–3)
+// whose questions match one of those rows, so the walkthrough can open there.
+function firstScopeWithPrefill(projectId: string): number | null {
+  try {
+    const raw = sessionStorage.getItem(`headwaters.pdf_prefill.${projectId}`);
+    if (!raw) return null;
+    const rows = JSON.parse(raw) as Array<{ scopeCategory?: string }>;
+    if (!Array.isArray(rows) || !rows.length) return null;
+    const cats = new Set(rows.map((r) => r.scopeCategory));
+    for (const n of [1, 2, 3]) {
+      const step = SCOPE_STEPS.find((s) => s.scope === n);
+      if (step && step.questions.some((q) => cats.has(q.scopeCategory))) return n;
+    }
+  } catch { /* ignore */ }
+  return null;
+}
+
 export default function Walkthrough() {
   const { id = "" } = useParams<{ id: string }>();
   const projectQ = useQuery<Project>({ queryKey: ["/api/projects", id] });
@@ -101,6 +118,8 @@ function WalkthroughBody({ project }: { project: Project }) {
     if (!entriesQ.isSuccess) return;
     didInit.current = true;
     if (initialScope >= 1 && initialScope <= 3) return; // deep link wins
+    const prefillScope = firstScopeWithPrefill(project.id); // scanned-bill values land you on their scope
+    if (prefillScope) { setStep(prefillScope); return; }
     if (totalEntries === 0) { setStep(0); return; }
     const firstEmpty = [1, 2, 3].find((n) => !hasEntries(n));
     setStep(firstEmpty ?? 4);

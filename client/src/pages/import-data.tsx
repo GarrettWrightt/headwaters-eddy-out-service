@@ -1572,7 +1572,7 @@ export default function ImportData() {
                   <Button variant="outline" onClick={() => { setPdfStep("upload"); setPdfResults(null); setPdfEntries([]); }}>Analyze another PDF</Button>
                   <Link href={workflowLinks(pdfResults.projectId).review}><Button data-testid="review-pdf-results">Review saved results</Button></Link>
                   <Link href={workflowLinks(pdfResults.projectId).project}><Button variant="outline" data-testid="button-pdf-return-to-project">Back to inventory workspace</Button></Link>
-                  {returnTo === "guided" && <Link href={workflowLinks(pdfResults.projectId).guided}><Button variant="ghost">Continue guided questions</Button></Link>}
+                  {returnTo === "guided" && <Link href={workflowLinks(pdfResults.projectId).walkthrough}><Button variant="ghost">Continue in the walkthrough</Button></Link>}
                 </div>
               </CardContent>
             </Card>
