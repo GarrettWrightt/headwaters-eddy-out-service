@@ -156,6 +156,7 @@ function AppRoutes() {
       <Route path="/import" component={ImportData} />
       <Route path="/data-validation" component={DataValidation} />
       <Route path="/reduction-targets" component={ReductionTargets} />
+      <Route path="/scope3-screening" component={Scope3Screening} />
       <Route path="/guided" component={Guided} />
       <Route path="/guides/:id" component={GuideDetail} />
       <Route path="/guides" component={Guides} />
