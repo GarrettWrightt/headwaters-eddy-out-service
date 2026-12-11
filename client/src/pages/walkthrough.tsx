@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearch } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronUp, Circle, Compass, ExternalLink, Leaf, Lightbulb } from "lucide-react";
@@ -90,6 +90,32 @@ function WalkthroughBody({ project }: { project: Project }) {
   const addOpen = manualOpen[scope] ?? scopeEntries.length === 0;
   const toggleAdd = () => setManualOpen((prev) => ({ ...prev, [scope]: !addOpen }));
 
+  // Rail: after you save numbers for a scope, move on to the next one that
+  // still needs data. It waits a few seconds and shows a "stay here" escape,
+  // and only offers once per scope so adding a second line never hijacks you.
+  const [pendingNext, setPendingNext] = useState<number | null>(null);
+  const advanceTimer = useRef<number | null>(null);
+  const advancedFrom = useRef<Set<number>>(new Set());
+  const clearAdvance = () => {
+    if (advanceTimer.current) { window.clearTimeout(advanceTimer.current); advanceTimer.current = null; }
+    setPendingNext(null);
+  };
+  useEffect(() => () => { if (advanceTimer.current) window.clearTimeout(advanceTimer.current); }, []);
+  const goToScope = (n: number) => { clearAdvance(); setScope(n); };
+  const onScopeSaved = () => {
+    const from = scope;
+    if (from >= 3 || advancedFrom.current.has(from)) return;
+    const next = from + 1;
+    if ((byScope[next]?.length ?? 0) > 0) return; // next scope already has data
+    advancedFrom.current.add(from);
+    setPendingNext(next);
+    advanceTimer.current = window.setTimeout(() => {
+      setScope(next);
+      setPendingNext(null);
+      advanceTimer.current = null;
+    }, 3500);
+  };
+
   return (
     <div className="mx-auto w-full max-w-6xl space-y-5 p-4 sm:p-6" data-testid="page-walkthrough">
       <InventoryStepper project={project} />
@@ -131,7 +157,7 @@ function WalkthroughBody({ project }: { project: Project }) {
             <button
               key={s.n}
               type="button"
-              onClick={() => setScope(s.n)}
+              onClick={() => goToScope(s.n)}
               data-testid={`walkthrough-scope-pill-${s.n}`}
               className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition-colors ${active ? "border-primary bg-primary text-primary-foreground" : "bg-card hover:bg-muted"}`}
             >
@@ -154,6 +180,16 @@ function WalkthroughBody({ project }: { project: Project }) {
               <p className="text-sm text-muted-foreground">{current.blurb}</p>
             </CardHeader>
             <CardContent className="space-y-4">
+              {pendingNext !== null && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-primary/40 bg-primary/10 px-3 py-2 text-sm" data-testid="walkthrough-advance-banner">
+                  <span className="flex items-center gap-1.5"><ArrowRight className="h-4 w-4 text-primary" /> Saved. Moving to Scope {pendingNext} in a moment…</span>
+                  <span className="flex gap-2">
+                    <Button size="sm" variant="ghost" onClick={clearAdvance} data-testid="button-advance-stay">Stay on Scope {scope}</Button>
+                    <Button size="sm" onClick={() => goToScope(pendingNext)} data-testid="button-advance-now">Go now</Button>
+                  </span>
+                </div>
+              )}
+
               {/* Boundary for this scope */}
               <div className="rounded-md border bg-muted/30 p-3 text-sm" data-testid="walkthrough-boundary">
                 <span className="font-medium">Boundary: </span>
@@ -206,6 +242,7 @@ function WalkthroughBody({ project }: { project: Project }) {
                           projectId={project.id}
                           scope={scope}
                           projectCountry={project.country ?? undefined}
+                          onSaved={onScopeSaved}
                         />
                       </div>
                     )}
@@ -225,11 +262,11 @@ function WalkthroughBody({ project }: { project: Project }) {
 
           {/* Step navigation */}
           <div className="flex items-center justify-between">
-            <Button variant="outline" size="sm" className="gap-1" disabled={scope === 1} onClick={() => setScope(scope - 1)} data-testid="button-walkthrough-back">
+            <Button variant="outline" size="sm" className="gap-1" disabled={scope === 1} onClick={() => goToScope(scope - 1)} data-testid="button-walkthrough-back">
               <ArrowLeft className="h-4 w-4" /> Scope {scope - 1 || 1}
             </Button>
             {scope < 3 ? (
-              <Button size="sm" className="gap-1" onClick={() => setScope(scope + 1)} data-testid="button-walkthrough-continue">
+              <Button size="sm" className="gap-1" onClick={() => goToScope(scope + 1)} data-testid="button-walkthrough-continue">
                 Continue to Scope {scope + 1} <ArrowRight className="h-4 w-4" />
               </Button>
             ) : (

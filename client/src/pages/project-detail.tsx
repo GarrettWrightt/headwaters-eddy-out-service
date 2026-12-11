@@ -222,6 +222,23 @@ export default function ProjectDetail() {
     navigate(`/projects/${id}`, { replace: true });
   }, [id, search, project, canWrite]);
 
+  // Rail: a fresh, unlocked inventory drops you straight into the guided
+  // walkthrough instead of a blank project page. Fires once per project per
+  // browser session, so "Back to project" and later visits still land here,
+  // and never when a link signals intent to stay (?collect, ?view).
+  useEffect(() => {
+    if (!project || !canWrite || loadingEntries || entriesFailed) return;
+    if (project.lockedAt || (entries?.length ?? 0) > 0) return;
+    const params = new URLSearchParams(search);
+    if (params.has("collect") || params.has("view") || params.has("entry")) return;
+    const key = `headwaters.wt_landing.${id}`;
+    try {
+      if (sessionStorage.getItem(key)) return;
+      sessionStorage.setItem(key, "1");
+    } catch { /* private mode: skip the guard, still redirect once */ }
+    navigate(`/projects/${id}/walkthrough`, { replace: true });
+  }, [id, project, canWrite, loadingEntries, entriesFailed, entries, search]);
+
   const { data: verification } = useQuery<ProjectVerificationReport>({
     queryKey: ["/api/projects", id, "verification"],
   });
