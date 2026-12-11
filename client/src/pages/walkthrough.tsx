@@ -9,6 +9,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useInventorySetup } from "@/hooks/use-inventory-setup";
 import { InventoryStepper, ProjectAccessNotice } from "@/components/inventory-workspace";
 import { ScopeQuickAdd } from "@/components/scope-quick-add";
+import { DocDropzone } from "@/components/doc-dropzone";
 import { summarizeSetup, signoffReadiness, workflowLinks } from "@/lib/inventory-workflow";
 import { effectiveBoundary, boundaryStatuses, type InventoryBoundary } from "@shared/inventory-boundary";
 import { scopeCategories, type EmissionEntry, type Project } from "@shared/schema";
@@ -118,6 +119,9 @@ function WalkthroughBody({ project }: { project: Project }) {
           ))}
         </CardContent>
       </Card>
+
+      {/* Fast path: upload a document, we sort it into scopes */}
+      {canWrite && <DocDropzone projectId={project.id} projectCountry={project.country ?? undefined} />}
 
       {/* Scope pills */}
       <div className="flex flex-wrap items-center gap-2" data-testid="walkthrough-scope-nav">
