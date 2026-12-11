@@ -624,6 +624,46 @@ describe("PATCH emission entries (factor + verification branches)", () => {
       .send({ customEmissionFactor: 0.42, customFactorSource: "Internal" });
     expect(res.status).toBe(200);
   });
+
+  it("updates the description in place (Data Check fix)", async () => {
+    const state = await bootAsAdmin();
+    const { entry } = await makeEntry(state);
+    const res = await state.agent
+      .patch(`/api/emission-entries/${entry.id}`)
+      .send({ description: "Natural gas — head office, Q1" });
+    expect(res.status).toBe(200);
+    expect(res.body.description).toBe("Natural gas — head office, Q1");
+  });
+
+  it("correcting the quantity recalculates the total so the calculation check passes again", async () => {
+    const state = await bootAsAdmin();
+    const c = await mockStorage.createClient({ name: "FixC", organizationId: state.orgId } as any);
+    const proj = await mockStorage.createProject({
+      name: "FixP", clientId: c.id, organizationId: state.orgId,
+      reportingPeriodStart: "2024-01-01", reportingPeriodEnd: "2024-12-31",
+    } as any);
+    // Create through the route so the entry carries a factor snapshot (100 × 0.5 = 50).
+    const created = await state.agent.post("/api/emission-entries").send({
+      projectId: proj.id, scope: 1, scopeCategory: "stationary_combustion",
+      description: "Boiler", activityData: 100, activityUnit: "kWh",
+      customEmissionFactor: 0.5, customFactorSource: "Supplier",
+    });
+    expect(created.status).toBe(201);
+    // Corrupt the stored total, as a legacy or imported record would be.
+    await mockStorage.updateEmissionEntry(created.body.id, { totalCo2e: 500, co2Emissions: 500 } as any);
+    const before = await state.agent.get(`/api/projects/${proj.id}/verification`);
+    const calcBefore = before.body.entries.find((e: any) => e.entryId === created.body.id)
+      .checks.find((c: any) => c.id === "calculation");
+    expect(calcBefore.status).toBe("fail");
+    // Fix in place: correct the quantity; the server recalculates from the saved factor.
+    const fixed = await state.agent.patch(`/api/emission-entries/${created.body.id}`).send({ activityData: 120 });
+    expect(fixed.status).toBe(200);
+    expect(fixed.body.totalCo2e).toBeCloseTo(60);
+    const after = await state.agent.get(`/api/projects/${proj.id}/verification`);
+    const calcAfter = after.body.entries.find((e: any) => e.entryId === created.body.id)
+      .checks.find((c: any) => c.id === "calculation");
+    expect(calcAfter.status).toBe("pass");
+  });
 });
 
 describe("Auth: login, demo, register-with-invite, reset-password", () => {

@@ -175,6 +175,7 @@ const createEmissionEntryBodySchema = z.object({
 
 /** Schema for patching an emission entry's factor. */
 const patchEmissionEntryBodySchema = z.object({
+  description: z.string().trim().min(1, "Enter a description").max(500).optional(),
   activityData: optNum,
   activityUnit: z.string().min(1).optional(),
   emissionFactorId: z.string().optional().nullable(),
@@ -3527,6 +3528,7 @@ export async function registerRoutes(
         methodologyReference: methodologyRef || undefined,
         gwpSource: gwpUsed,
         ...verificationUpdate,
+        ...(parsedPatch.data.description !== undefined ? { description: parsedPatch.data.description } : {}),
         ...(parsedPatch.data.uncertaintyPct !== undefined ? { uncertaintyPct: parsedPatch.data.uncertaintyPct } : {}),
       };
 

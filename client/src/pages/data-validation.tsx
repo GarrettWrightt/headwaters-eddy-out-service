@@ -1,15 +1,19 @@
-import { useQuery, useQueries } from "@tanstack/react-query";
+import { useQuery, useQueries, useMutation } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearch } from "wouter";
 import { AlertTriangle, CheckCircle2, ChevronRight, Info, Layers, Loader2, RefreshCw, ShieldAlert } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AppliedFactorDetails } from "@/components/applied-factor-details";
 import { useAuth } from "@/hooks/use-auth";
+import { useToast } from "@/hooks/use-toast";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { Project, EmissionEntry, EmissionFactor } from "@shared/schema";
 import type { ProjectVerificationReport } from "@shared/verification";
 import type { FactorRequestState } from "@shared/applied-factor";
@@ -38,8 +42,93 @@ function writeConfirmedSet(projectId: string, set: Set<string>) {
   try { localStorage.setItem(confirmedStorageKey(projectId), JSON.stringify([...set])); } catch { /* ignore */ }
 }
 
+// A direct-entry holds a pre-calculated total with no quantity-based factor, so
+// its quantity and unit are not editable here (the server rejects that).
+function isDirectEntry(e: EmissionEntry): boolean {
+  if (e.factorSnapshot) return e.factorSnapshot.kind === "direct";
+  return (e.calculationMethod || "").startsWith("Direct entry");
+}
+
+/**
+ * Edit the fields that drive the failing checks — description, activity quantity
+ * and unit — straight from the inspect dialog. Saving recalculates the entry's
+ * total from its saved factor on the server, so the checks re-run and the
+ * finding updates or clears. Factors are never swapped here.
+ */
+function EntryFixForm({ entry, locked, canEdit, onSaved }: { entry: EmissionEntry; locked: boolean; canEdit: boolean; onSaved: () => void }) {
+  const { toast } = useToast();
+  const direct = isDirectEntry(entry);
+  const [description, setDescription] = useState(entry.description ?? "");
+  const [quantity, setQuantity] = useState(entry.activityData == null ? "" : String(entry.activityData));
+  const [unit, setUnit] = useState(entry.activityUnit ?? "");
+
+  const save = useMutation({
+    mutationFn: async () => {
+      const body: Record<string, unknown> = {};
+      const nextDesc = description.trim();
+      if (nextDesc && nextDesc !== (entry.description ?? "").trim()) body.description = nextDesc;
+      if (!direct) {
+        const q = Number(quantity);
+        if (quantity.trim() === "" || !Number.isFinite(q)) throw new Error("Enter a numeric quantity.");
+        if (q !== Number(entry.activityData)) body.activityData = q;
+        const nextUnit = unit.trim();
+        if (!nextUnit) throw new Error("Enter a unit of measure.");
+        if (nextUnit !== (entry.activityUnit ?? "").trim()) body.activityUnit = nextUnit;
+      }
+      if (Object.keys(body).length === 0) throw new Error("Change a value before saving.");
+      return (await apiRequest("PATCH", `/api/emission-entries/${entry.id}`, body)).json();
+    },
+    onSuccess: () => {
+      // Re-run the checks: the entry list and this project's verification report
+      // both drive the findings on this page; totals feed the project list.
+      queryClient.invalidateQueries({ queryKey: ["/api/emission-entries"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", entry.projectId, "verification"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
+      toast({ title: "Entry updated", description: "The checks re-ran with your change." });
+      onSaved();
+    },
+    onError: (e: Error) => toast({ title: "Could not save", description: e.message, variant: "destructive" }),
+  });
+
+  if (!canEdit) {
+    return <p className="text-sm text-muted-foreground" data-testid="fix-entry-readonly">
+      {locked ? "This inventory is signed off and locked. Reopen it to fix entries." : "You have read-only access, so entries cannot be edited here."}
+    </p>;
+  }
+
+  return (
+    <div className="space-y-3 rounded-md border bg-muted/30 p-3" data-testid="fix-entry-form">
+      <p className="text-sm font-medium">Fix this entry</p>
+      <div className="space-y-1">
+        <Label htmlFor="fix-entry-description" className="text-xs">Activity description</Label>
+        <Input id="fix-entry-description" data-testid="fix-entry-description" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="e.g. Natural gas — head office, Q1" />
+      </div>
+      {!direct ? (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="space-y-1">
+            <Label htmlFor="fix-entry-quantity" className="text-xs">Activity quantity</Label>
+            <Input id="fix-entry-quantity" data-testid="fix-entry-quantity" inputMode="decimal" value={quantity} onChange={(e) => setQuantity(e.target.value)} placeholder="e.g. 1250" />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="fix-entry-unit" className="text-xs">Unit</Label>
+            <Input id="fix-entry-unit" data-testid="fix-entry-unit" value={unit} onChange={(e) => setUnit(e.target.value)} placeholder="e.g. kWh" />
+          </div>
+        </div>
+      ) : (
+        <p className="text-xs text-muted-foreground">This record holds a directly entered total, so its quantity and unit are not edited here. Fix the description, or open it in its project to revise the total.</p>
+      )}
+      <p className="text-xs text-muted-foreground">Saving recalculates the total from the saved factor and re-runs the checks. The factor itself is not changed.</p>
+      <div className="flex gap-2">
+        <Button size="sm" onClick={() => save.mutate()} disabled={save.isPending} data-testid="button-save-entry-fix">
+          {save.isPending && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}Save and re-check
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 export default function DataValidation() {
-  const { user } = useAuth();
+  const { user, canWrite } = useAuth();
   const search = useSearch();
   const [selectedProject, setSelectedProject] = useState(() => new URLSearchParams(window.location.search).get("project") || "all");
   const [inspectedEntryId, setInspectedEntryId] = useState<string | null>(null);
@@ -106,7 +195,7 @@ export default function DataValidation() {
       </div>
       <div className="flex shrink-0 items-center gap-3">
         {finding.entryIds[0]
-          ? <button type="button" className="text-sm underline underline-offset-4" onClick={() => setInspectedEntryId(finding.entryIds[0])} data-testid={`inspect-finding-${finding.entryIds[0]}`}>Inspect</button>
+          ? <button type="button" className="text-sm underline underline-offset-4" onClick={() => setInspectedEntryId(finding.entryIds[0])} data-testid={`inspect-finding-${finding.entryIds[0]}`}>{finding.group === "error" ? "Open & fix" : "Inspect"}</button>
           : <Link className="text-sm underline underline-offset-4" href={`/projects/${finding.projectId}`} data-testid={`inspect-finding-${finding.id}`}>Inspect</Link>}
         <Button size="sm" onClick={() => setConfirmed(finding, true)} data-testid={`confirm-finding-${finding.id}`}><CheckCircle2 className="mr-1 h-4 w-4" />Confirm</Button>
       </div>
@@ -241,9 +330,12 @@ export default function DataValidation() {
 
     <Dialog open={!!inspectedEntry} onOpenChange={open => { if (!open) setInspectedEntryId(null); }}>
       <DialogContent className="max-h-[90vh] max-w-2xl grid-cols-[minmax(0,1fr)] overflow-y-auto">
-        <DialogHeader><DialogTitle>{inspectedEntry?.description || "Saved entry"}</DialogTitle><DialogDescription>Read-only calculation details. No factor or emissions total is changed here.</DialogDescription></DialogHeader>
-        {inspectedEntry && <><AppliedFactorDetails entry={inspectedEntry} factor={factorsQuery.data?.find(f => f.id === inspectedEntry.emissionFactorId)} factorState={factorState} />
-          <Link href={`/projects/${inspectedEntry.projectId}?entry=${encodeURIComponent(inspectedEntry.id)}`}><Button variant="outline">Open this entry in its project</Button></Link></>}
+        <DialogHeader><DialogTitle>{inspectedEntry?.description || "Saved entry"}</DialogTitle><DialogDescription>Fix the entry's data here and the checks re-run on save. The calculation details below are read-only; the saved factor is never swapped.</DialogDescription></DialogHeader>
+        {inspectedEntry && <div className="space-y-4">
+          <EntryFixForm key={inspectedEntry.id} entry={inspectedEntry} locked={!!projects.find(p => p.id === inspectedEntry.projectId)?.lockedAt} canEdit={canWrite && !projects.find(p => p.id === inspectedEntry.projectId)?.lockedAt} onSaved={() => setInspectedEntryId(null)} />
+          <AppliedFactorDetails entry={inspectedEntry} factor={factorsQuery.data?.find(f => f.id === inspectedEntry.emissionFactorId)} factorState={factorState} />
+          <Link href={`/projects/${inspectedEntry.projectId}?entry=${encodeURIComponent(inspectedEntry.id)}`}><Button variant="outline">Open this entry in its project</Button></Link>
+        </div>}
       </DialogContent>
     </Dialog>
   </div>;
