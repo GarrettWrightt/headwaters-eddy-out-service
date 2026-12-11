@@ -1,12 +1,13 @@
 import { Link, useParams } from "wouter";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, ArrowDownRight, ArrowUpRight, Compass, FileText, Leaf, TrendingUp, Upload, CheckCircle2, Lock } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowDownRight, ArrowUpRight, Compass, FileText, Leaf, TrendingUp, Upload, Lock } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useInventorySetup } from "@/hooks/use-inventory-setup";
 import { InventoryStepper, ProjectAccessNotice } from "@/components/inventory-workspace";
-import { summarizeSetup, signoffReadiness, workflowLinks } from "@/lib/inventory-workflow";
+import { summarizeSetup, workflowLinks } from "@/lib/inventory-workflow";
+import { NextStepBanner } from "@/components/next-step-banner";
 import type { InventorySummary } from "@shared/disclosure";
 import type { YoyComparison } from "@shared/yoy";
 import type { Client, Project } from "@shared/schema";
@@ -46,7 +47,6 @@ function DashboardBody({ project }: { project: Project }) {
   const clientsQ = useQuery<Client[]>({ queryKey: ["/api/clients"] });
   const { steps } = useInventorySetup(project);
   const progress = summarizeSetup(steps);
-  const readiness = signoffReadiness(steps);
 
   const summary = disclosureQ.data?.summary;
   const quality = disclosureQ.data?.quality;
@@ -156,46 +156,34 @@ function DashboardBody({ project }: { project: Project }) {
             </CardContent>
           </Card>
 
-          {/* Reduction snapshot + next step */}
-          <div className="grid gap-4 lg:grid-cols-2">
-            <Card data-testid="dashboard-reduction">
-              <CardHeader className="pb-2">
-                <div className="flex items-center gap-2"><Leaf className="h-4 w-4 text-primary" /><CardTitle className="text-base">Cutting it down</CardTitle></div>
-              </CardHeader>
-              <CardContent className="space-y-2 text-sm">
-                <Row label="Planned abatement" value={`${t(plan?.totals.abatementT)} t/yr`} />
-                <Row label="Actions in the plan" value={`${plan?.actions.length ?? 0}`} />
-                {plan?.gaps?.[0] ? (
-                  plan.gaps[0].gapT > 0
-                    ? <Row label="Gap to your target" value={`${t(plan.gaps[0].gapT)} t still needed`} />
-                    : <Row label="Target" value="On track — plan covers it" />
-                ) : (
-                  <Row label="Target" value="Set a reduction target" muted />
-                )}
-                <Link href={links.reductions} className="inline-flex items-center gap-1 pt-1 text-sm font-medium text-primary underline underline-offset-4" data-testid="link-dashboard-reductions">
-                  Open the reduction plan <ArrowRight className="h-3.5 w-3.5" />
-                </Link>
-              </CardContent>
-            </Card>
+          {/* One obvious next action, shared with the project page */}
+          <NextStepBanner project={project} />
 
-            <Card data-testid="dashboard-next">
-              <CardHeader className="pb-2">
-                <div className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-primary" /><CardTitle className="text-base">Your next step</CardTitle></div>
-              </CardHeader>
-              <CardContent className="space-y-3 text-sm">
-                {locked ? (
-                  <p>This inventory is signed off. Export the report or start next year's.</p>
-                ) : readiness.ready ? (
-                  <p>Everything is in place. Review and sign off, then export your GHG Protocol report.</p>
-                ) : (
-                  <p>{readiness.openCount} {readiness.openCount === 1 ? "thing is" : "things are"} still open. Keep going in the walkthrough — it takes you Scope 1 → 3.</p>
-                )}
-                <div className="flex flex-wrap gap-2">
-                  <Link href={links.walkthrough}><Button size="sm" className="gap-1" data-testid="button-dashboard-walkthrough"><Compass className="h-4 w-4" /> {readiness.ready ? "Review" : "Continue"} the walkthrough</Button></Link>
-                  <Link href={links.disclosures}><Button size="sm" variant="outline" className="gap-1" data-testid="button-dashboard-report"><FileText className="h-4 w-4" /> Full report</Button></Link>
-                </div>
-              </CardContent>
-            </Card>
+          {/* Reduction snapshot */}
+          <Card data-testid="dashboard-reduction">
+            <CardHeader className="pb-2">
+              <div className="flex items-center gap-2"><Leaf className="h-4 w-4 text-primary" /><CardTitle className="text-base">Cutting it down</CardTitle></div>
+            </CardHeader>
+            <CardContent className="space-y-2 text-sm">
+              <Row label="Planned abatement" value={`${t(plan?.totals.abatementT)} t/yr`} />
+              <Row label="Actions in the plan" value={`${plan?.actions.length ?? 0}`} />
+              {plan?.gaps?.[0] ? (
+                plan.gaps[0].gapT > 0
+                  ? <Row label="Gap to your target" value={`${t(plan.gaps[0].gapT)} t still needed`} />
+                  : <Row label="Target" value="On track — plan covers it" />
+              ) : (
+                <Row label="Target" value="Set a reduction target" muted />
+              )}
+              <Link href={links.reductions} className="inline-flex items-center gap-1 pt-1 text-sm font-medium text-primary underline underline-offset-4" data-testid="link-dashboard-reductions">
+                Open the reduction plan <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </CardContent>
+          </Card>
+
+          {/* Quick jumps */}
+          <div className="flex flex-wrap gap-2">
+            <Link href={links.walkthrough}><Button size="sm" className="gap-1" data-testid="button-dashboard-walkthrough"><Compass className="h-4 w-4" /> Open the walkthrough</Button></Link>
+            <Link href={links.disclosures}><Button size="sm" variant="outline" className="gap-1" data-testid="button-dashboard-report"><FileText className="h-4 w-4" /> Full report</Button></Link>
           </div>
         </>
       )}

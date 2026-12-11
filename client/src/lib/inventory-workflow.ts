@@ -134,6 +134,42 @@ export function signoffReadiness(steps: SetupStep[]): { items: ReadinessItem[]; 
   const openCount = items.filter(i => i.status === "attention" || i.status === "todo").length;
   return { items, openCount, ready: openCount === 0 };
 }
+export interface NextStep {
+  title: string;
+  cta: string;
+  href: string;
+  hint: string;
+  tone: "do" | "review" | "done";
+}
+/**
+ * The single next thing to do for one inventory, so the project page, its
+ * dashboard and the report all point at the same action. It reads the ordered
+ * setup steps and picks the first one that is not finished, routing data entry
+ * to the guided walkthrough. A locked inventory points to the report; one with
+ * only the report step left points to sign-off.
+ */
+export function nextStep(project: Project, steps: SetupStep[]): NextStep {
+  const links = workflowLinks(project.id);
+  if (project.lockedAt) {
+    return { title: "Signed off", cta: "View the report", href: links.reports, hint: "This inventory is locked. Export or share the report.", tone: "done" };
+  }
+  const open = steps.find(s => s.status === "todo" || s.status === "attention");
+  if (!open || open.key === "report") {
+    return { title: "Review and sign off", cta: "Review & sign off", href: links.project, hint: "Your data is in. Review it, then lock the inventory and export.", tone: "review" };
+  }
+  switch (open.key) {
+    case "company":
+      return { title: "Finish the company setup", cta: "Set up the company", href: open.href, hint: open.detail, tone: "do" };
+    case "boundary":
+      return { title: "Decide your boundary", cta: "Set the boundary", href: links.boundary, hint: open.detail, tone: "do" };
+    case "collect":
+      return { title: "Add your data", cta: "Open the walkthrough", href: links.walkthrough, hint: open.detail, tone: "do" };
+    case "verify":
+      return { title: "Clear the data check", cta: "Run the data check", href: open.href, hint: open.detail, tone: "review" };
+    default:
+      return { title: open.title, cta: open.short, href: open.href, hint: open.detail, tone: "do" };
+  }
+}
 export function findingHref(finding: ValidationFinding) {
   const entry = finding.entryIds[0];
   return entry

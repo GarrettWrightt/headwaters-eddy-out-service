@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearch } from "wouter";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronUp, Circle, Compass, ExternalLink, Leaf, Lightbulb } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronUp, Circle, Compass, ExternalLink, Leaf, Lightbulb, TrendingUp } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -125,7 +125,10 @@ function WalkthroughBody({ project }: { project: Project }) {
           <Compass className="h-5 w-5 text-primary" />
           <h1 className="text-xl font-semibold" data-testid="text-walkthrough-title">Inventory walkthrough</h1>
         </div>
-        <Link href={links.project}><Button variant="ghost" size="sm" className="gap-1" data-testid="link-walkthrough-project"><ArrowLeft className="h-4 w-4" /> Back to project</Button></Link>
+        <div className="flex items-center gap-1">
+          <Link href={links.dashboard}><Button variant="ghost" size="sm" className="gap-1" data-testid="link-walkthrough-dashboard"><TrendingUp className="h-4 w-4" /> Dashboard</Button></Link>
+          <Link href={`${links.project}?view=1`}><Button variant="ghost" size="sm" className="gap-1" data-testid="link-walkthrough-project"><ArrowLeft className="h-4 w-4" /> Back to project</Button></Link>
+        </div>
       </div>
 
       {/* At a glance */}

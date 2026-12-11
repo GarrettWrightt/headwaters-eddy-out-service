@@ -128,6 +128,7 @@ import { ActivityConversion } from "@/components/activity-input-guidance";
 import { AppliedFactorDetails } from "@/components/applied-factor-details";
 import { resolveAppliedFactor, type FactorRequestState } from "@shared/applied-factor";
 import { InventoryWorkspace, InventoryStepper, ProjectAccessNotice } from "@/components/inventory-workspace";
+import { NextStepBanner } from "@/components/next-step-banner";
 
 interface ScopeShortcut {
   key: string;
@@ -222,13 +223,14 @@ export default function ProjectDetail() {
     navigate(`/projects/${id}`, { replace: true });
   }, [id, search, project, canWrite]);
 
-  // Rail: a fresh, unlocked inventory drops you straight into the guided
-  // walkthrough instead of a blank project page. Fires once per project per
-  // browser session, so "Back to project" and later visits still land here,
-  // and never when a link signals intent to stay (?collect, ?view).
+  // Rail: an in-progress inventory drops you straight into the guided
+  // walkthrough instead of the project page. It fires once per project per
+  // browser session, so "Back to project" and later visits still land here.
+  // It never fires once the inventory is submitted or locked (then the project
+  // page is the review hub), or when a link signals intent to stay.
   useEffect(() => {
-    if (!project || !canWrite || loadingEntries || entriesFailed) return;
-    if (project.lockedAt || (entries?.length ?? 0) > 0) return;
+    if (!project || !canWrite) return;
+    if (project.lockedAt || project.submittedAt) return;
     const params = new URLSearchParams(search);
     if (params.has("collect") || params.has("view") || params.has("entry")) return;
     const key = `headwaters.wt_landing.${id}`;
@@ -237,7 +239,7 @@ export default function ProjectDetail() {
       sessionStorage.setItem(key, "1");
     } catch { /* private mode: skip the guard, still redirect once */ }
     navigate(`/projects/${id}/walkthrough`, { replace: true });
-  }, [id, project, canWrite, loadingEntries, entriesFailed, entries, search]);
+  }, [id, project, canWrite, search]);
 
   const { data: verification } = useQuery<ProjectVerificationReport>({
     queryKey: ["/api/projects", id, "verification"],
@@ -883,6 +885,7 @@ export default function ProjectDetail() {
   return (
     <div className="p-4 md:p-8 space-y-6 max-w-7xl mx-auto">
       <InventoryStepper project={project} />
+      {canWrite && <NextStepBanner project={project} />}
       <div className="flex items-center justify-between flex-wrap gap-4">
         <div className="flex flex-col items-start gap-1 sm:flex-row sm:gap-3 min-w-0">
           <Button asChild variant="ghost" size="icon" className="-ml-2 sm:ml-0 sm:mt-0.5 shrink-0" data-testid="button-back-project">
