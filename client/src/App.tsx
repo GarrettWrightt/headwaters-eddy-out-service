@@ -37,6 +37,9 @@ import Cat3 from "@/pages/cat3";
 import Inbox from "@/pages/inbox";
 import Portal from "@/pages/portal";
 import Compliance from "@/pages/compliance";
+import UploadCalendar from "@/pages/upload-calendar";
+import Walkthrough from "@/pages/walkthrough";
+import ProjectDashboard from "@/pages/project-dashboard";
 import Why from "@/pages/why";
 import DataTaskResponse from "@/pages/data-task-response";
 import SharedInventory from "@/pages/shared-inventory";
@@ -142,6 +145,8 @@ function AppRoutes() {
       <Route path="/projects/:id/data-collection" component={DataTasks} />
       <Route path="/projects/:id/category-3" component={Cat3} />
       <Route path="/projects/:id/audit-document" component={AuditDocument} />
+      <Route path="/projects/:id/walkthrough" component={Walkthrough} />
+      <Route path="/projects/:id/dashboard" component={ProjectDashboard} />
       <Route path="/projects/:id" component={ProjectDetail} />
       <Route path="/emission-factors" component={EmissionFactors} />
       <Route path="/audit-trail" component={AuditTrail} />
@@ -149,11 +154,13 @@ function AppRoutes() {
       <Route path="/portfolio" component={Portfolio} />
       <Route path="/inbox" component={Inbox} />
       <Route path="/compliance" component={Compliance} />
+      <Route path="/calendar" component={UploadCalendar} />
       <Route path="/why" component={Why} />
       <Route path="/import/accounting" component={ImportAccounting} />
       <Route path="/import" component={ImportData} />
       <Route path="/data-validation" component={DataValidation} />
       <Route path="/reduction-targets" component={ReductionTargets} />
+      <Route path="/scope3-screening" component={Scope3Screening} />
       <Route path="/guided" component={Guided} />
       <Route path="/guides/:id" component={GuideDetail} />
       <Route path="/guides" component={Guides} />

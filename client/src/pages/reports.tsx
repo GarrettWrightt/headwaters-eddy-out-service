@@ -13,6 +13,7 @@ import { Download, FileText, BarChart3, TrendingUp, Flame, Zap, Globe, ArrowRigh
 import { Link, useSearch } from "wouter";
 import { useEffect, useState } from "react";
 import { InventoryWorkspace, ProjectAccessNotice } from "@/components/inventory-workspace";
+import { NextStepBanner } from "@/components/next-step-banner";
 import { projectSelectionState } from "@/lib/inventory-workflow";
 import { useToast } from "@/hooks/use-toast";
 import { formatEmissionsSet, formatEmissionsShort } from "@/lib/utils";
@@ -165,6 +166,7 @@ export default function Reports() {
         </div>
       </div>
 
+      {selectedProject && !selectedProject.lockedAt && <NextStepBanner project={selectedProject} />}
       {selectedProject && <InventoryWorkspace key={selectedProject.id} project={selectedProject} reportPreparation />}
       {!isLoading && (!projects?.length || !filteredEntries.length) && (
         <Card data-testid="card-reports-empty">

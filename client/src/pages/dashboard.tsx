@@ -40,6 +40,7 @@ import { Target } from "lucide-react";
 import { formatEmissions, formatEmissionsShort, formatEmissionsSet } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
 import { OnboardingChecklist, useOnboardingDismissed } from "@/components/onboarding-checklist";
+import { WhatsNext } from "@/components/whats-next";
 import { featuredGuides } from "@/lib/walkthroughs";
 import { FACTOR_LIBRARY_LABEL, FACTOR_COUNT_LABEL, FACTOR_SOURCES, FACTOR_SOURCES_SHORT } from "@shared/factor-library-info";
 
@@ -240,6 +241,9 @@ function ConsultantDashboard({
       {!isLoading && onboardingStatus.hasClient && !onboardingDismissed && (
         <OnboardingChecklist status={onboardingStatus} compact />
       )}
+
+      {/* ── What's next: the top action and the nearest upcoming date ───────── */}
+      {!isLoading && <WhatsNext />}
 
       {/* ── Portfolio stat cards ───────────────────────────────────────────── */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -717,6 +721,8 @@ export default function Dashboard() {
       {showCompactChecklist && (
         <OnboardingChecklist status={onboardingStatus} compact />
       )}
+
+      <WhatsNext />
 
       <GuideShortcuts userType={user?.userType} />
 

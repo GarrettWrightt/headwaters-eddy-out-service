@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Link, useParams } from "wouter";
+import { Link, useParams, useSearch } from "wouter";
 import { ArrowLeft, CheckCircle2, ListChecks, Loader2 } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -15,7 +15,8 @@ import { useAuth } from "@/hooks/use-auth";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { scopeCategories, type Project } from "@shared/schema";
 import { boundaryStatuses, type BoundaryDecision } from "@shared/inventory-boundary";
-import { InventoryStepper } from "@/components/inventory-workspace";
+import { InventoryStepper, ProjectAccessNotice } from "@/components/inventory-workspace";
+import { projectSelectionState } from "@/lib/inventory-workflow";
 import { industryLabels, parseScreeningReason, relevanceCriteria, screeningDecision, type CategoryScreen, type Criterion, type Industry } from "@shared/scope3-screening";
 
 type Row = CategoryScreen & { decision: BoundaryDecision | null };
@@ -119,20 +120,34 @@ function CategoryCard({ row, projectId, editable, isNext }: { row: Row; projectI
  * GHG Protocol relevance criteria, saved as boundary decisions with reasons.
  */
 export default function Scope3Screening() {
-  const { id } = useParams<{ id: string }>();
+  // Reachable two ways: per inventory (/projects/:id/scope3-screening) and as a
+  // top-level tool (/scope3-screening), where you pick the inventory first —
+  // the same pattern Reduction Targets uses.
+  const { id: routeId } = useParams<{ id?: string }>();
+  const search = useSearch();
+  const topLevel = !routeId;
   const { canWrite } = useAuth();
   const [industry, setIndustry] = useState<string | null>(null);
-  const { data: project } = useQuery<Project>({ queryKey: ["/api/projects", id] });
+  const [picked, setPicked] = useState<string>(() => new URLSearchParams(search).get("project") || "");
+  const id = routeId || picked;
+
+  const { data: projects, isLoading: loadingProjects, isError: projectsFailed, refetch: retryProjects } =
+    useQuery<Project[]>({ queryKey: ["/api/projects"], enabled: topLevel });
+  const { data: project } = useQuery<Project>({ queryKey: ["/api/projects", id], enabled: !!id });
   const url = `/api/projects/${id}/scope3-screening${industry ? `?industry=${industry}` : ""}`;
-  const { data, isLoading } = useQuery<Screening>({ queryKey: [url] });
+  const { data, isLoading } = useQuery<Screening>({ queryKey: [url], enabled: !!id });
   const done = data?.categories.filter((c) => c.decision).length ?? 0;
   const relevant = data?.categories.filter((c) => c.decision?.status === "applicable").length ?? 0;
 
+  const selectionState = topLevel
+    ? projectSelectionState(id || null, projects, projectsFailed ? "error" : loadingProjects ? "loading" : "success")
+    : "ready";
+
   return (
     <div className="p-4 md:p-6 max-w-5xl mx-auto space-y-6">
-      {project && <InventoryStepper project={project} />}
+      {!topLevel && project && <InventoryStepper project={project} />}
       <div>
-        <Link href={`/projects/${id}`} className="text-sm text-muted-foreground inline-flex items-center gap-1 hover:text-foreground"><ArrowLeft className="h-4 w-4" /> {project?.name ?? "Project"}</Link>
+        {!topLevel && <Link href={`/projects/${id}`} className="text-sm text-muted-foreground inline-flex items-center gap-1 hover:text-foreground"><ArrowLeft className="h-4 w-4" /> {project?.name ?? "Project"}</Link>}
         <h1 className="text-2xl font-semibold flex items-center gap-2 mt-2"><ListChecks className="h-6 w-6 text-primary" /> Scope 3 screening</h1>
         <p className="text-muted-foreground mt-1 max-w-3xl">
           Decide which of the 15 Scope 3 categories matter, using the GHG Protocol relevance criteria. Each answer is saved as a
@@ -140,7 +155,18 @@ export default function Scope3Screening() {
         </p>
       </div>
 
-      {isLoading || !data ? <Skeleton className="h-64" /> : (
+      {topLevel && (
+        <Select value={id} onValueChange={setPicked}>
+          <SelectTrigger className="w-full sm:w-80" data-testid="select-screening-project"><SelectValue placeholder="Select an inventory to screen..." /></SelectTrigger>
+          <SelectContent>{(projects ?? []).map((p) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}</SelectContent>
+        </Select>
+      )}
+
+      {topLevel && selectionState !== "ready" ? (
+        selectionState === "none"
+          ? <Card><CardContent className="py-12 text-center space-y-2" data-testid="screening-pick-project"><ListChecks className="h-10 w-10 text-muted-foreground mx-auto" /><p className="text-muted-foreground">Pick an inventory above to screen its 15 Scope 3 categories.</p></CardContent></Card>
+          : <ProjectAccessNotice state={selectionState as "loading" | "unavailable" | "error"} retry={() => void retryProjects()} />
+      ) : isLoading || !data ? <Skeleton className="h-64" /> : (
         <>
           <Card>
             <CardContent className="py-4 flex flex-wrap items-center gap-4">

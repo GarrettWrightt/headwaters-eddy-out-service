@@ -197,6 +197,44 @@ export default function DataPlanner() {
   const setScope3 = (key: string, val: boolean) =>
     setProfile((p) => ({ ...p, scope3: { ...p.scope3, [key]: val } }));
 
+  // When opened as a step inside an existing inventory (?project=ID), operate on
+  // that project instead of creating a new one, and prefill from it.
+  const paramProject = new URLSearchParams(search).get("project");
+  useEffect(() => {
+    if (!paramProject || !projects) return;
+    const proj = projects.find((pr) => pr.id === paramProject);
+    if (!proj) return;
+    setCreatedProjectId(paramProject);
+    const client = clients?.find((c) => c.id === proj.clientId);
+    setProfile((prev) => ({
+      ...prev,
+      country: prev.country || proj.country || prev.country,
+      name: prev.name || client?.name || proj.name,
+      industry: prev.industry || client?.industry || prev.industry,
+    }));
+  }, [paramProject, projects, clients]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Save the plan as the project's boundary, then move to the boundary step —
+  // the next stop in the flow. Navigation happens even if the save hiccups so
+  // the person is never stranded.
+  const persistAndGoToBoundary = async (pid: string) => {
+    try {
+      await apiRequest("POST", `/api/projects/${pid}/collection-plan`, {
+        hasGasHeating: profile.hasGasHeating,
+        hasVehicles: profile.hasVehicles,
+        hasRefrigeration: profile.hasRefrigeration,
+        hasElectricity: profile.hasElectricity,
+        hasDistrictHeat: profile.hasDistrictHeat,
+        scope3: profile.scope3,
+      });
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", pid] });
+      queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
+    } catch (err: any) {
+      toast({ title: "Couldn't save your plan to the boundary", description: err?.message ?? "You can set it on the next screen.", variant: "destructive" });
+    }
+    navigate(`/projects/${pid}/boundary`);
+  };
+
   const progressPct = Math.round((step / (STEPS.length - 1)) * 100);
 
   // ── Derived plan ────────────────────────────────────────────────────────────
@@ -333,7 +371,8 @@ export default function DataPlanner() {
       queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
       queryClient.invalidateQueries({ queryKey: ["/api/clients"] });
       setCreatedProjectId(project.id);
-      toast({ title: "Project created!", description: "Now let's start adding your data." });
+      toast({ title: "Project created!", description: "Saving your plan and setting the boundary…" });
+      await persistAndGoToBoundary(project.id);
     } catch (err: any) {
       toast({ title: "Couldn't create project", description: err.message, variant: "destructive" });
     } finally {
@@ -986,39 +1025,24 @@ export default function DataPlanner() {
           {plan.length > 0 && !readOnly && (
             <Card className="mt-4">
               <CardContent className="p-5 space-y-3">
-                <h3 className="font-semibold">Ready to start entering data?</h3>
+                <h3 className="font-semibold">Ready for the next step?</h3>
                 <p className="text-sm text-muted-foreground">
-                  Create a project and start entering your data using the Guided Setup — it'll walk you through each item above one at a time.
+                  We'll save this as your boundary — the list of what applies to you — then the walkthrough only asks for what's on it, one question at a time.
                 </p>
                 <div className="flex flex-wrap gap-2 pt-1">
                   {!createdProjectId ? (
                     <Button onClick={createProjectAndStart} disabled={savingProject} data-testid="button-planner-create-project">
                       {savingProject ? (
-                        <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Creating project…</>
+                        <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Saving your plan…</>
                       ) : (
-                        <>Create project &amp; start entering data <ArrowRight className="h-4 w-4 ml-1" /></>
+                        <>Save plan &amp; set the boundary <ArrowRight className="h-4 w-4 ml-1" /></>
                       )}
                     </Button>
                   ) : (
-                    <Button onClick={() => navigate(`/projects/${createdProjectId}`)} data-testid="button-planner-go-project">
-                      Open project <ArrowRight className="h-4 w-4 ml-1" />
+                    <Button onClick={() => persistAndGoToBoundary(createdProjectId)} data-testid="button-planner-go-project">
+                      Save plan &amp; continue to the boundary <ArrowRight className="h-4 w-4 ml-1" />
                     </Button>
                   )}
-                  <Button variant="outline" onClick={() => {
-                    localStorage.setItem("headwaters.planner_prefill", JSON.stringify({
-                      country: profile.country,
-                      name: profile.name,
-                      hasGasHeating: profile.hasGasHeating,
-                      hasVehicles: profile.hasVehicles,
-                      hasRefrigeration: profile.hasRefrigeration,
-                      hasElectricity: profile.hasElectricity,
-                      hasDistrictHeat: profile.hasDistrictHeat,
-                      scope3: profile.scope3,
-                    }));
-                    navigate("/guided");
-                  }} data-testid="button-planner-go-guided">
-                    Use Guided Setup wizard
-                  </Button>
                   <Button variant="ghost" onClick={() => setStep(3)} data-testid="button-planner-back-4">
                     <ArrowLeft className="h-4 w-4 mr-1" /> Edit selections
                   </Button>
