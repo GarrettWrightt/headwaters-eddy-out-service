@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useParams, useSearch } from "wouter";
-import { ArrowLeft, CheckCircle2, ListChecks, Loader2 } from "lucide-react";
+import { ArrowLeft, Check, CheckCircle2, ChevronDown, ChevronUp, ListChecks, Loader2, MinusCircle, X } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -29,22 +29,31 @@ const LIKELY: Record<string, { label: string; className: string }> = {
 };
 const label = (key: string) => scopeCategories[3].find((c) => c.key === key)?.label ?? key;
 
+type Choice = "yes" | "no" | "excluded";
+
 function CategoryCard({ row, projectId, editable, isNext }: { row: Row; projectId: string; editable: boolean; isNext: boolean }) {
   const { toast } = useToast();
   // Recover exactly what was saved (criteria, method, note) so reopening a card never
   // loses a non-default method or note, and never re-ticks a criterion by accident.
   const saved = parseScreeningReason(row.decision?.reason);
+  const savedChoice: Choice | null =
+    row.decision?.status === "applicable" ? "yes"
+    : row.decision?.status === "excluded" ? "excluded"
+    : row.decision?.status === "not_relevant" ? "no" : null;
+  const [choice, setChoice] = useState<Choice | null>(savedChoice);
   const [criteria, setCriteria] = useState<Criterion[]>(() => saved.criteria);
   const [method, setMethod] = useState<string>(() => (saved.method && row.methods.includes(saved.method) ? saved.method : row.methods[0]));
   const [note, setNote] = useState(() => saved.note);
-  const [exclude, setExclude] = useState(row.decision?.status === "excluded");
+  const [detailOpen, setDetailOpen] = useState(() => saved.criteria.length > 0);
   // Only the next unscreened category opens by itself; the rest stay one line until clicked.
   const [open, setOpen] = useState(isNext);
   useEffect(() => { setOpen(isNext); }, [row.decision?.updatedAt, isNext]);
 
   const save = useMutation({
     mutationFn: async () => {
-      const d = screeningDecision(criteria, method, note, exclude);
+      const relevant = choice === "yes" || choice === "excluded";
+      const excluded = choice === "excluded";
+      const d = screeningDecision(relevant ? criteria : [], relevant ? method : null, note, excluded, relevant);
       return (await apiRequest("PATCH", `/api/projects/${projectId}/boundary`, { target: `category:3:${row.key}`, status: d.status, reason: d.reason })).json();
     },
     onSuccess: () => {
@@ -55,7 +64,20 @@ function CategoryCard({ row, projectId, editable, isNext }: { row: Row; projectI
     onError: (e: Error) => toast({ title: "Could not save", description: e.message, variant: "destructive" }),
   });
   const toggle = (c: Criterion) => setCriteria((x) => (x.includes(c) ? x.filter((y) => y !== c) : [...x, c]));
-  const preview = screeningDecision(criteria, method, note, exclude);
+
+  const choiceBtn = (value: Choice, icon: JSX.Element, text: string) => (
+    <button
+      type="button"
+      onClick={() => setChoice(value)}
+      data-testid={`choice-${value}-${row.key}`}
+      aria-pressed={choice === value}
+      className={`flex flex-1 items-center justify-center gap-1.5 rounded-md border px-3 py-2 text-sm font-medium transition-colors ${
+        choice === value ? "border-primary bg-primary text-primary-foreground" : "bg-card hover:bg-muted"
+      }`}
+    >
+      {icon}{text}
+    </button>
+  );
 
   return (
     <Card className={row.decision ? "border-primary/30" : ""} data-testid={`card-screen-${row.key}`}>
@@ -72,42 +94,87 @@ function CategoryCard({ row, projectId, editable, isNext }: { row: Row; projectI
             </span>
           )}
         </div>
-        {(open || !row.decision) && <p className="text-sm">{row.question} <span className="text-muted-foreground">{row.hint}</span></p>}
-        {row.decision && !open && <p className="text-xs text-muted-foreground">{row.decision.reason}</p>}
-        {row.key === "cat3_fuel_energy" && <Link href={`/projects/${projectId}/category-3`} className="text-xs text-primary underline-offset-2 hover:underline">Calculate Category 3 automatically from your Scope 1 and 2 data</Link>}
 
-        {open && editable && (
-          <div className="space-y-3 rounded-md bg-muted/30 p-3">
-            <div>
-              <p className="text-xs font-medium mb-1.5">Which relevance criteria does it meet? Tick none if it is not relevant.</p>
-              <div className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
-                {(Object.keys(relevanceCriteria) as Criterion[]).map((c) => (
-                  <label key={c} className="flex items-start gap-2 text-sm cursor-pointer" title={relevanceCriteria[c].help}>
-                    <Checkbox checked={criteria.includes(c)} onCheckedChange={() => toggle(c)} className="mt-0.5" />
-                    <span>{relevanceCriteria[c].label}<span className="block text-xs text-muted-foreground">{relevanceCriteria[c].help}</span></span>
-                  </label>
-                ))}
-              </div>
+        {/* Collapsed-but-decided: show the plain decision line. */}
+        {row.decision && !open && <p className="text-xs text-muted-foreground">{row.decision.reason}</p>}
+
+        {open && (
+          <div className="space-y-3">
+            {/* Plain-language explanation + a concrete example — the detail people asked for. */}
+            <div className="rounded-md border bg-muted/20 p-3 text-sm space-y-1.5" data-testid={`screen-explain-${row.key}`}>
+              <p>{row.plain}</p>
+              <p className="text-xs text-muted-foreground"><span className="font-medium text-foreground">For example:</span> {row.example}</p>
+              {row.recordedT > 0 && <p className="text-xs text-primary">You've already recorded data here, so this category is in your inventory.</p>}
+              {row.hint && row.recordedT === 0 && <p className="text-xs text-muted-foreground">{row.hint}</p>}
             </div>
-            {criteria.length > 0 && (
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="space-y-1">
-                  <p className="text-xs font-medium">Planned method</p>
-                  <Select value={method} onValueChange={setMethod}>
-                    <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
-                    <SelectContent>{row.methods.map((m) => <SelectItem key={m} value={m}>{m}</SelectItem>)}</SelectContent>
-                  </Select>
-                  <p className="text-xs text-muted-foreground">Data: {row.data}</p>
+
+            {row.key === "cat3_fuel_energy" && <Link href={`/projects/${projectId}/category-3`} className="text-xs text-primary underline-offset-2 hover:underline">Calculate this automatically from your Scope 1 and 2 data →</Link>}
+
+            {editable ? (
+              <div className="space-y-3">
+                {/* The decision, as a plain question with three clear answers. */}
+                <p className="text-sm font-medium">{row.question}</p>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  {choiceBtn("yes", <Check className="h-4 w-4" />, "Yes — include it")}
+                  {choiceBtn("no", <X className="h-4 w-4" />, "No — not relevant")}
+                  {choiceBtn("excluded", <MinusCircle className="h-4 w-4" />, "Relevant, but leaving out")}
                 </div>
-                <label className="flex items-center gap-2 text-sm self-center"><Checkbox checked={exclude} onCheckedChange={(v) => setExclude(!!v)} /> Relevant, but excluded from this inventory</label>
+
+                {/* Yes: optional detail for the audit trail, tucked away by default. */}
+                {choice === "yes" && (
+                  <div className="rounded-md border">
+                    <button type="button" onClick={() => setDetailOpen((v) => !v)} className="flex w-full items-center justify-between px-3 py-2 text-left text-xs font-medium hover:bg-muted/50" data-testid={`toggle-detail-${row.key}`}>
+                      <span>Add detail for your records {criteria.length > 0 ? `(${criteria.length} reason${criteria.length === 1 ? "" : "s"})` : "(optional)"}</span>
+                      {detailOpen ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                    </button>
+                    {detailOpen && (
+                      <div className="space-y-3 border-t p-3">
+                        <div>
+                          <p className="text-xs font-medium mb-1.5">Why does it matter? (optional — pick any that are true)</p>
+                          <div className="grid gap-1.5 sm:grid-cols-2">
+                            {(Object.keys(relevanceCriteria) as Criterion[]).map((c) => (
+                              <label key={c} className="flex items-start gap-2 text-sm cursor-pointer">
+                                <Checkbox checked={criteria.includes(c)} onCheckedChange={() => toggle(c)} className="mt-0.5" />
+                                <span>{relevanceCriteria[c].label}<span className="block text-xs text-muted-foreground">{relevanceCriteria[c].help}</span></span>
+                              </label>
+                            ))}
+                          </div>
+                        </div>
+                        <div className="space-y-1">
+                          <p className="text-xs font-medium">How will you measure it?</p>
+                          <Select value={method} onValueChange={setMethod}>
+                            <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
+                            <SelectContent>{row.methods.map((m) => <SelectItem key={m} value={m}>{m}</SelectItem>)}</SelectContent>
+                          </Select>
+                          <p className="text-xs text-muted-foreground">Where to find it: {row.data}</p>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* A note, framed for whichever answer they gave. */}
+                {choice !== null && (
+                  <Input
+                    value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                    data-testid={`note-screen-${row.key}`}
+                    placeholder={
+                      choice === "no" ? "Why doesn't it apply? e.g. 'We sell services only' (optional)"
+                      : choice === "excluded" ? "Why leave it out, and when will you add it?"
+                      : "Any notes for your records (optional)"
+                    }
+                  />
+                )}
+
+                <div className="flex gap-2">
+                  <Button size="sm" onClick={() => save.mutate()} disabled={save.isPending || choice === null} data-testid={`button-save-screen-${row.key}`}>{save.isPending && <Loader2 className="h-3 w-3 mr-1 animate-spin" />}Save</Button>
+                  <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>{row.decision ? "Cancel" : "Later"}</Button>
+                </div>
               </div>
+            ) : (
+              <p className="text-xs text-muted-foreground">Read-only access: an editor can screen this category.</p>
             )}
-            <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder={criteria.length ? "Evidence or reasoning (optional)" : "Why it is not relevant, e.g. 'We sell services only' (optional)"} />
-            <p className="text-xs text-muted-foreground">Will record: <span className="text-foreground">{boundaryStatuses[preview.status]}</span>. {preview.reason}</p>
-            <div className="flex gap-2">
-              <Button size="sm" onClick={() => save.mutate()} disabled={save.isPending} data-testid={`button-save-screen-${row.key}`}>{save.isPending && <Loader2 className="h-3 w-3 mr-1 animate-spin" />}Save</Button>
-              <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>{row.decision ? "Cancel" : "Later"}</Button>
-            </div>
           </div>
         )}
       </CardContent>
@@ -150,8 +217,9 @@ export default function Scope3Screening() {
         {!topLevel && <Link href={`/projects/${id}`} className="text-sm text-muted-foreground inline-flex items-center gap-1 hover:text-foreground"><ArrowLeft className="h-4 w-4" /> {project?.name ?? "Project"}</Link>}
         <h1 className="text-2xl font-semibold flex items-center gap-2 mt-2"><ListChecks className="h-6 w-6 text-primary" /> Scope 3 screening</h1>
         <p className="text-muted-foreground mt-1 max-w-3xl">
-          Decide which of the 15 Scope 3 categories matter, using the GHG Protocol relevance criteria. Each answer is saved as a
-          boundary decision with its reason, so it appears in reports, disclosure readiness and the audit trail.
+          Scope 3 is everything outside your own walls — your suppliers, travel, waste, and the products you sell.
+          Go through the 15 categories and tell us which ones apply to your business. Each card explains what it means
+          with a real example, so you don't need to be an expert. Your answers flow into your reports and audit trail.
         </p>
       </div>
 
@@ -185,10 +253,16 @@ export default function Scope3Screening() {
           </Card>
           {data.locked && <p className="text-sm text-amber-700 dark:text-amber-400">This inventory is signed off and locked. Reopen it to change screening decisions.</p>}
           <div className="space-y-3">
-            {data.categories.map((row) => (
-              <CategoryCard key={row.key + (row.decision?.updatedAt ?? "")} row={row} projectId={id} editable={canWrite && !data.locked}
-                isNext={row.key === data.categories.find((c) => !c.decision)?.key} />
-            ))}
+            {/* Open the next unscreened card so the page guides you. When the plan has
+                already decided every category, open the first one anyway, so its plain
+                explanation and choices show instead of a wall of collapsed rows. */}
+            {(() => {
+              const firstOpenKey = data.categories.find((c) => !c.decision)?.key ?? data.categories[0]?.key;
+              return data.categories.map((row) => (
+                <CategoryCard key={row.key + (row.decision?.updatedAt ?? "")} row={row} projectId={id} editable={canWrite && !data.locked}
+                  isNext={row.key === firstOpenKey} />
+              ));
+            })()}
           </div>
         </>
       )}

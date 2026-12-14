@@ -894,18 +894,31 @@ export async function registerRoutes(
     if (project.lockedAt) return res.status(409).json({ message: LOCKED_MESSAGE });
     const prof = parsed.data;
     const s3 = prof.scope3 ?? {};
-    const anyS3 = Object.values(s3).some(Boolean);
-    const want: Array<{ target: string; applicable: boolean }> = [
-      { target: "category:1:stationary_combustion", applicable: !!prof.hasGasHeating },
-      { target: "category:1:mobile_combustion", applicable: !!prof.hasVehicles },
-      { target: "category:1:fugitive_emissions", applicable: !!prof.hasRefrigeration },
-      { target: "scope:1", applicable: !!(prof.hasGasHeating || prof.hasVehicles || prof.hasRefrigeration) },
-      { target: "category:2:purchased_electricity", applicable: !!prof.hasElectricity },
-      { target: "category:2:purchased_heat_steam", applicable: !!prof.hasDistrictHeat },
-      { target: "scope:2", applicable: !!(prof.hasElectricity || prof.hasDistrictHeat) },
-      ...Object.entries(s3).map(([k, v]) => ({ target: `category:3:${k}`, applicable: !!v })),
-      { target: "scope:3", applicable: anyS3 },
-    ];
+    // Map the plan's plain-language answers to the specific boundary categories
+    // each one turns on. Anything not named here is left off.
+    const chosen: Record<string, boolean> = {
+      "category:1:stationary_combustion": !!prof.hasGasHeating,
+      "category:1:mobile_combustion": !!prof.hasVehicles,
+      "category:1:fugitive_emissions": !!prof.hasRefrigeration,
+      "category:2:purchased_electricity": !!prof.hasElectricity,
+      "category:2:purchased_heat_steam": !!prof.hasDistrictHeat,
+      ...Object.fromEntries(Object.entries(s3).map(([k, v]) => [`category:3:${k}`, !!v])),
+    };
+    // Write an explicit decision for EVERY category in every scope: applicable
+    // if the plan chose it, not relevant if it didn't. Nothing is left to
+    // inherit "applicable" from its scope — not choosing a category means it's
+    // out of the boundary, not quietly in it.
+    const want: Array<{ target: string; applicable: boolean }> = [];
+    for (const sc of [1, 2, 3] as const) {
+      let anyInScope = false;
+      for (const c of scopeCategories[sc]) {
+        const target = `category:${sc}:${c.key}`;
+        const applicable = chosen[target] ?? false;
+        if (applicable) anyInScope = true;
+        want.push({ target, applicable });
+      }
+      want.push({ target: `scope:${sc}`, applicable: anyInScope });
+    }
     const existing = project.inventoryBoundary ?? {};
     const userId = (req.user as any)?.id;
     const now = new Date().toISOString();

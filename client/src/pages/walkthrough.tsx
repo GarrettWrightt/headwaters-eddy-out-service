@@ -343,6 +343,8 @@ function WalkthroughBody({ project }: { project: Project }) {
                             scope={scope}
                             projectCountry={project.country ?? undefined}
                             boundary={boundary}
+                            periodStart={project.reportingPeriodStart}
+                            periodEnd={project.reportingPeriodEnd}
                             onSaved={onScopeSaved}
                           />
                         </div>

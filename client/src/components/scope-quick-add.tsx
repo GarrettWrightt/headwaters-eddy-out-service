@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Loader2, Check, Plus, ArrowRight, ArrowLeft, HelpCircle, Pencil, ScanLine } from "lucide-react";
+import { Loader2, Check, Plus, ArrowRight, ArrowLeft, HelpCircle, Pencil, ScanLine, CalendarDays } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
@@ -14,6 +14,43 @@ import type { EmissionFactor } from "@shared/schema";
 
 interface BestMatch { factor: EmissionFactor | null; matchType?: string }
 
+type MonthCell = { key: string; label: string };
+
+// A short, friendly label for the reporting period, e.g. "Jan 1 – Dec 31, 2026".
+function formatPeriod(start?: string, end?: string): string | null {
+  if (!start || !end) return null;
+  const s = new Date(`${start}T00:00:00`);
+  const e = new Date(`${end}T00:00:00`);
+  if (isNaN(s.getTime()) || isNaN(e.getTime())) return null;
+  const day = (d: Date) => d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const sameYear = s.getFullYear() === e.getFullYear();
+  return sameYear ? `${day(s)} – ${day(e)}, ${e.getFullYear()}` : `${day(s)}, ${s.getFullYear()} – ${day(e)}, ${e.getFullYear()}`;
+}
+
+// Each month the reporting period covers, so people with monthly bills can enter
+// one figure per month. Falls back to a calendar year if the dates are missing.
+function monthsInPeriod(start?: string, end?: string): MonthCell[] {
+  let s = start ? new Date(`${start}T00:00:00`) : null;
+  let e = end ? new Date(`${end}T00:00:00`) : null;
+  if (!s || !e || isNaN(s.getTime()) || isNaN(e.getTime()) || e < s) {
+    const y = new Date().getFullYear();
+    s = new Date(y, 0, 1);
+    e = new Date(y, 11, 31);
+  }
+  const multiYear = s.getFullYear() !== e.getFullYear();
+  const cells: MonthCell[] = [];
+  const cur = new Date(s.getFullYear(), s.getMonth(), 1);
+  const last = new Date(e.getFullYear(), e.getMonth(), 1);
+  let guard = 0;
+  while (cur <= last && guard++ < 60) {
+    const key = `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, "0")}`;
+    const label = cur.toLocaleDateString(undefined, { month: "short" }) + (multiYear ? ` ’${String(cur.getFullYear()).slice(2)}` : "");
+    cells.push({ key, label });
+    cur.setMonth(cur.getMonth() + 1);
+  }
+  return cells;
+}
+
 /**
  * A guided, one-question-at-a-time entry for a single scope. Instead of a wall
  * of inputs, it walks the person through the scope's questions like a
@@ -25,15 +62,19 @@ interface BestMatch { factor: EmissionFactor | null; matchType?: string }
  * verification, data-quality and reduction-plan caches so the walkthrough
  * totals and the reduction ideas update in place.
  */
-export function ScopeQuickAdd({ projectId, scope, projectCountry, boundary, onSaved }: {
+export function ScopeQuickAdd({ projectId, scope, projectCountry, boundary, periodStart, periodEnd, onSaved }: {
   projectId: string;
   scope: number;
   projectCountry?: string;
   boundary?: InventoryBoundary;
+  periodStart?: string;
+  periodEnd?: string;
   onSaved?: (count: number) => void;
 }) {
   const { toast } = useToast();
   const country = projectCountry && projectCountry.trim() ? projectCountry : "US";
+  const periodLabel = formatPeriod(periodStart, periodEnd);
+  const monthCells = monthsInPeriod(periodStart, periodEnd);
   const step = SCOPE_STEPS.find((s) => s.scope === scope);
   // Right-size: only ask about sources the boundary hasn't ruled out, so people
   // see the fields that apply to them (the collection plan drives this).
@@ -41,6 +82,9 @@ export function ScopeQuickAdd({ projectId, scope, projectCountry, boundary, onSa
   const questions = baseQuestions.map((q) => questionForCountry(q, country));
 
   const [answers, setAnswers] = useState<Record<string, string>>({});
+  // Per-question "enter month by month?" toggle, and the value typed for each month.
+  const [monthly, setMonthly] = useState<Record<string, boolean>>({});
+  const [months, setMonths] = useState<Record<string, Record<string, string>>>({});
   const [matched, setMatched] = useState<Record<string, BestMatch>>({});
   const [idx, setIdx] = useState(0); // 0..questions.length-1 = a question; questions.length = review
   const [showHelp, setShowHelp] = useState(false);
@@ -73,6 +117,8 @@ export function ScopeQuickAdd({ projectId, scope, projectCountry, boundary, onSa
       }
     } catch { /* ignore malformed prefill */ }
     setAnswers(seed);
+    setMonthly({});
+    setMonths({});
     setPrefillNote(Object.keys(seed).length > 0);
     setJustSaved(0);
     setMatched({});
@@ -106,11 +152,26 @@ export function ScopeQuickAdd({ projectId, scope, projectCountry, boundary, onSa
     );
   }
 
+  // The effective amount for a question: the yearly figure, or the sum of the
+  // months when the person is entering month by month. Only positive numbers
+  // count, so a stray blank or minus is ignored.
+  const monthlySum = (key: string) =>
+    monthCells.reduce((s, m) => { const v = Number((months[key] ?? {})[m.key]); return s + (isFinite(v) && v > 0 ? v : 0); }, 0);
+  const qValue = (key: string) => {
+    if (monthly[key]) return monthlySum(key);
+    const v = Number(answers[key]);
+    return isFinite(v) && v > 0 ? v : 0;
+  };
+  const monthEntered = (key: string) => monthCells.filter((m) => Number((months[key] ?? {})[m.key]) > 0).length;
+
   const onReview = idx >= questions.length;
   const q = questions[Math.min(idx, questions.length - 1)];
-  const filled = questions.filter((qq) => Number(answers[qq.key]) > 0);
-  const hasValue = !onReview && Number(answers[q.key]) > 0;
+  const filled = questions.filter((qq) => qValue(qq.key) > 0);
+  const isMonthly = !onReview && !!monthly[q.key];
+  const hasValue = !onReview && qValue(q.key) > 0;
   const isLast = idx === questions.length - 1;
+  const setMonthValue = (key: string, monthKey: string, val: string) =>
+    setMonths((prev) => ({ ...prev, [key]: { ...(prev[key] ?? {}), [monthKey]: val } }));
 
   const factorNote = (key: string, fallbackFactor: number, fallbackUnit: string) => {
     const m = matched[key];
@@ -134,10 +195,17 @@ export function ScopeQuickAdd({ projectId, scope, projectCountry, boundary, onSa
     let created = 0;
     try {
       for (const qq of filled) {
+        // Monthly entries sum into one figure for the reporting period, with the
+        // month-by-month breakdown kept in the note so nothing is lost.
+        const breakdown = monthly[qq.key]
+          ? monthCells.filter((mo) => Number((months[qq.key] ?? {})[mo.key]) > 0)
+              .map((mo) => `${mo.label} ${Number((months[qq.key] ?? {})[mo.key]).toLocaleString()}`).join(", ")
+          : "";
         const payload: Record<string, unknown> = {
           projectId, scope, scopeCategory: qq.scopeCategory, description: qq.description,
-          activityData: Number(answers[qq.key]), activityUnit: qq.unit, dataQuality: "estimated",
-          notes: "Added in the walkthrough",
+          activityData: qValue(qq.key), activityUnit: qq.unit, dataQuality: "estimated",
+          notes: breakdown ? `Added in the walkthrough · monthly: ${breakdown} ${qq.unitLabel}` : "Added in the walkthrough",
+          periodStart, periodEnd,
         };
         const m = matched[qq.key];
         if (m?.factor) payload.emissionFactorId = m.factor.id;
@@ -166,6 +234,8 @@ export function ScopeQuickAdd({ projectId, scope, projectCountry, boundary, onSa
       } catch { /* ignore */ }
       trackEvent("emission_entry_created", { project_id: projectId, source: "walkthrough" });
       setAnswers({});
+      setMonthly({});
+      setMonths({});
       setPrefillNote(false);
       setJustSaved(created); // stay on the review step and show a confirmation
       onSaved?.(created);
@@ -178,7 +248,7 @@ export function ScopeQuickAdd({ projectId, scope, projectCountry, boundary, onSa
     }
   };
 
-  const addMore = () => { setAnswers({}); setJustSaved(0); setIdx(0); setPrefillNote(false); };
+  const addMore = () => { setAnswers({}); setMonthly({}); setMonths({}); setJustSaved(0); setIdx(0); setPrefillNote(false); };
 
   // Shown when values were seeded from a scanned bill, so people check them.
   const prefillBanner = prefillNote ? (
@@ -221,12 +291,14 @@ export function ScopeQuickAdd({ projectId, scope, projectCountry, boundary, onSa
           ) : (
             <ul className="space-y-1.5">
               {questions.map((qq) => {
-                const val = Number(answers[qq.key]);
+                const val = qValue(qq.key);
                 const kept = val > 0;
+                const byMonth = kept && monthly[qq.key];
                 return (
                   <li key={qq.key} className="flex items-center justify-between gap-3 text-sm" data-testid={`qa-review-${qq.key}`}>
                     <span className={kept ? "" : "text-muted-foreground line-through"}>
                       {qq.description}
+                      {byMonth && <span className="ml-1 text-xs text-muted-foreground">({monthEntered(qq.key)} months)</span>}
                     </span>
                     <span className="flex items-center gap-2 shrink-0">
                       <span className={kept ? "font-medium tabular-nums" : "text-muted-foreground text-xs"}>
@@ -265,32 +337,86 @@ export function ScopeQuickAdd({ projectId, scope, projectCountry, boundary, onSa
         </span>
         <div className="flex gap-1">
           {questions.map((qq, i) => (
-            <span key={qq.key} className={`h-1.5 w-5 rounded-full ${i === idx ? "bg-primary" : Number(answers[qq.key]) > 0 ? "bg-primary/40" : "bg-muted"}`} />
+            <span key={qq.key} className={`h-1.5 w-5 rounded-full ${i === idx ? "bg-primary" : qValue(qq.key) > 0 ? "bg-primary/40" : "bg-muted"}`} />
           ))}
         </div>
       </div>
 
       <div className="space-y-3" data-testid={`qa-question-${scope}`}>
         <p className="text-base font-medium leading-snug" data-testid="qa-prompt">{q.prompt}</p>
+        {periodLabel && (
+          <p className="flex items-center gap-1.5 text-xs text-muted-foreground" data-testid="qa-period">
+            <CalendarDays className="h-3.5 w-3.5 text-primary" />
+            Totals for your reporting period: <span className="font-medium text-foreground">{periodLabel}</span>
+          </p>
+        )}
         <p className="text-sm text-muted-foreground">{q.helper}</p>
 
-        <div className="flex items-center gap-2">
-          <Input
-            ref={inputRef}
-            id={`qa-${q.key}`}
-            type="number"
-            min="0"
-            step="any"
-            inputMode="decimal"
-            placeholder="0"
-            className="max-w-[12rem]"
-            value={answers[q.key] ?? ""}
-            onChange={(e) => setAnswers((p) => ({ ...p, [q.key]: e.target.value }))}
-            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); next(); } }}
-            data-testid={`input-qa-${q.key}`}
-          />
-          <span className="text-sm text-muted-foreground">{q.unitLabel}</span>
+        {/* Enter one figure for the whole period, or month by month for people
+            who have monthly bills. Both end up as the same period total. */}
+        <div className="inline-flex rounded-md border p-0.5 text-xs" data-testid={`qa-mode-${q.key}`}>
+          <button
+            type="button"
+            onClick={() => setMonthly((p) => ({ ...p, [q.key]: false }))}
+            className={`rounded px-2.5 py-1 font-medium transition-colors ${!isMonthly ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}
+            data-testid={`qa-mode-yearly-${q.key}`}
+          >
+            One total
+          </button>
+          <button
+            type="button"
+            onClick={() => setMonthly((p) => ({ ...p, [q.key]: true }))}
+            className={`rounded px-2.5 py-1 font-medium transition-colors ${isMonthly ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}
+            data-testid={`qa-mode-monthly-${q.key}`}
+          >
+            Month by month
+          </button>
         </div>
+
+        {!isMonthly ? (
+          <div className="flex items-center gap-2">
+            <Input
+              ref={inputRef}
+              id={`qa-${q.key}`}
+              type="number"
+              min="0"
+              step="any"
+              inputMode="decimal"
+              placeholder="0"
+              className="max-w-[12rem]"
+              value={answers[q.key] ?? ""}
+              onChange={(e) => setAnswers((p) => ({ ...p, [q.key]: e.target.value }))}
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); next(); } }}
+              data-testid={`input-qa-${q.key}`}
+            />
+            <span className="text-sm text-muted-foreground">{q.unitLabel} for the period</span>
+          </div>
+        ) : (
+          <div className="space-y-2" data-testid={`qa-months-${q.key}`}>
+            <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+              {monthCells.map((mo) => (
+                <label key={mo.key} className="space-y-0.5">
+                  <span className="block text-[11px] font-medium text-muted-foreground">{mo.label}</span>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="any"
+                    inputMode="decimal"
+                    placeholder="0"
+                    className="h-8 text-sm"
+                    value={(months[q.key] ?? {})[mo.key] ?? ""}
+                    onChange={(e) => setMonthValue(q.key, mo.key, e.target.value)}
+                    data-testid={`input-qa-month-${q.key}-${mo.key}`}
+                  />
+                </label>
+              ))}
+            </div>
+            <p className="text-sm" data-testid={`qa-months-total-${q.key}`}>
+              <span className="text-muted-foreground">Period total: </span>
+              <span className="font-medium tabular-nums">{qValue(q.key).toLocaleString()} {q.unitLabel}</span>
+            </p>
+          </div>
+        )}
 
         <div className="flex items-center gap-3 text-xs text-muted-foreground">
           <span>{factorNote(q.key, q.defaultFactor, q.unit)}</span>
