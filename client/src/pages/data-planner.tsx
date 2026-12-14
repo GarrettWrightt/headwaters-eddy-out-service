@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useSearch } from "wouter";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -117,6 +117,9 @@ export default function DataPlanner() {
   const [step, setStep] = useState(0);
   const [expandedCat, setExpandedCat] = useState<string | null>(null);
   const [savingProject, setSavingProject] = useState(false);
+  // Synchronous guard: the `savingProject` state only disables the button after
+  // a re-render, so a same-tick double-click would create duplicate projects.
+  const creatingRef = useRef(false);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [createdProjectId, setCreatedProjectId] = useState<string | null>(null);
   const [readOnly, setReadOnly] = useState(false);
@@ -343,6 +346,8 @@ export default function DataPlanner() {
       toast({ title: "Please enter your organisation name", variant: "destructive" });
       return;
     }
+    if (creatingRef.current) return; // a create is already in flight — ignore repeat clicks
+    creatingRef.current = true;
     setSavingProject(true);
     try {
       const year = new Date().getFullYear();
@@ -377,6 +382,7 @@ export default function DataPlanner() {
       toast({ title: "Couldn't create project", description: err.message, variant: "destructive" });
     } finally {
       setSavingProject(false);
+      creatingRef.current = false;
     }
   };
 

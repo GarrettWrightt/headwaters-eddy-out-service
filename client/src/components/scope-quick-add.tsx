@@ -48,6 +48,10 @@ export function ScopeQuickAdd({ projectId, scope, projectCountry, boundary, onSa
   const [justSaved, setJustSaved] = useState(0);
   const [prefillNote, setPrefillNote] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  // Set synchronously at the top of save() so a fast double/triple-click can't
+  // post the same entries twice: the `saving` state only disables the button
+  // after a re-render, which a same-tick second click beats.
+  const savingRef = useRef(false);
 
   const prefillKey = `headwaters.pdf_prefill.${projectId}`;
 
@@ -124,6 +128,8 @@ export function ScopeQuickAdd({ projectId, scope, projectCountry, boundary, onSa
 
   const save = async () => {
     if (!filled.length) return;
+    if (savingRef.current) return; // a save is already in flight — ignore repeat clicks
+    savingRef.current = true;
     setSaving(true);
     let created = 0;
     try {
@@ -168,6 +174,7 @@ export function ScopeQuickAdd({ projectId, scope, projectCountry, boundary, onSa
       toast({ title: "Couldn't save", description: err?.message ?? "Please try again.", variant: "destructive" });
     } finally {
       setSaving(false);
+      savingRef.current = false;
     }
   };
 
