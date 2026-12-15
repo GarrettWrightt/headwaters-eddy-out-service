@@ -48,6 +48,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useAuth } from "@/hooks/use-auth";
+import { useResumePoint } from "@/hooks/use-resume";
+import { History } from "lucide-react";
 
 const settingsItems = [
   { title: "Account", url: "/settings/account", icon: UserCircle },
@@ -62,6 +64,7 @@ const settingsItems = [
 export function AppSidebar() {
   const [location] = useLocation();
   const { user, logout } = useAuth();
+  const { point: resume, isHere: resumeIsHere } = useResumePoint();
   const { isMobile, setOpenMobile } = useSidebar();
   const isBusiness = user?.userType === "business";
   const roleLabel = user?.role === "admin" ? "Admin" : user?.role === "editor" ? "Editor" : "Viewer";
@@ -155,6 +158,23 @@ export function AppSidebar() {
       </SidebarHeader>
 
       <SidebarContent className="px-2">
+        {/* Continue: one tap back to the last inventory page you were on, from
+            anywhere in the app. Hidden when there is nothing to resume or you
+            are already there. */}
+        {resume && !resumeIsHere && (
+          <div className="px-1 pt-1 pb-2">
+            <Link href={resume.loc} onClick={handleNavClick} data-testid="link-sidebar-continue">
+              <div className="flex items-center gap-2.5 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 hover:bg-primary/10 transition-colors cursor-pointer">
+                <History className="h-4 w-4 text-primary shrink-0" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-primary leading-none">Continue</p>
+                  <p className="text-[12px] text-foreground/80 truncate mt-0.5">{resume.label}</p>
+                </div>
+              </div>
+            </Link>
+          </div>
+        )}
+
         {navGroups.map((group) => (
           <SidebarGroup key={group.label}>
             <SidebarGroupLabel className="text-[10px] uppercase tracking-widest font-semibold text-muted-foreground/70 px-3 mb-1">

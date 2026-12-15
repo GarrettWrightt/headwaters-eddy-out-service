@@ -9,6 +9,7 @@ import { AppSidebar } from "@/components/app-sidebar";
 import { ThemeProvider } from "@/components/theme-provider";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useAuth } from "@/hooks/use-auth";
+import { useRecordResume } from "@/hooks/use-resume";
 import { initAnalytics, trackPageView } from "@/lib/analytics";
 import NotFound from "@/pages/not-found";
 import Dashboard from "@/pages/dashboard";
@@ -183,6 +184,8 @@ function AppRoutes() {
 }
 
 function AuthenticatedApp() {
+  // Remember the last real work page so the app can offer a one-click return.
+  useRecordResume();
   const style = {
     "--sidebar-width": "16rem",
     "--sidebar-width-icon": "3rem",
