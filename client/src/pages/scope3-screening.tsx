@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useParams, useSearch } from "wouter";
-import { ArrowLeft, Check, CheckCircle2, ChevronDown, ChevronUp, ListChecks, Loader2, MinusCircle, X } from "lucide-react";
+import { ArrowLeft, Check, CheckCircle2, ChevronDown, ChevronUp, HelpCircle, ListChecks, Loader2, MinusCircle, Signpost, X } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -45,6 +45,7 @@ function CategoryCard({ row, projectId, editable, isNext }: { row: Row; projectI
   const [method, setMethod] = useState<string>(() => (saved.method && row.methods.includes(saved.method) ? saved.method : row.methods[0]));
   const [note, setNote] = useState(() => saved.note);
   const [detailOpen, setDetailOpen] = useState(() => saved.criteria.length > 0);
+  const [faqOpen, setFaqOpen] = useState(false);
   // Only the next unscreened category opens by itself; the rest stay one line until clicked.
   const [open, setOpen] = useState(isNext);
   useEffect(() => { setOpen(isNext); }, [row.decision?.updatedAt, isNext]);
@@ -107,6 +108,38 @@ function CategoryCard({ row, projectId, editable, isNext }: { row: Row; projectI
               {row.recordedT > 0 && <p className="text-xs text-primary">You've already recorded data here, so this category is in your inventory.</p>}
               {row.hint && row.recordedT === 0 && <p className="text-xs text-muted-foreground">{row.hint}</p>}
             </div>
+
+            {/* Decision helper for the tricky categories (transport): the first
+                "yes" tells you the bucket, including when it is really Scope 1. */}
+            {row.decisionHelper && row.decisionHelper.length > 0 && (
+              <div className="rounded-md border border-primary/20 bg-primary/5 p-3 text-sm space-y-1.5" data-testid={`screen-helper-${row.key}`}>
+                <p className="flex items-center gap-1.5 text-xs font-semibold"><Signpost className="h-3.5 w-3.5 text-primary" /> Which bucket does it go in? First yes wins.</p>
+                <ol className="list-decimal pl-5 space-y-1 text-xs text-muted-foreground">
+                  {row.decisionHelper.map((step, i) => <li key={i}>{step}</li>)}
+                </ol>
+              </div>
+            )}
+
+            {/* "Which section?" edge cases — the real questions people ask, tucked
+                behind a toggle so the card stays short. */}
+            {row.faq && row.faq.length > 0 && (
+              <div className="rounded-md border">
+                <button type="button" onClick={() => setFaqOpen((v) => !v)} className="flex w-full items-center justify-between px-3 py-2 text-left text-xs font-medium hover:bg-muted/50" data-testid={`faq-toggle-${row.key}`}>
+                  <span className="flex items-center gap-1.5"><HelpCircle className="h-3.5 w-3.5 text-primary" /> Which section does it go in? {row.faq.length} common cases</span>
+                  {faqOpen ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                </button>
+                {faqOpen && (
+                  <ul className="space-y-2 border-t p-3" data-testid={`faq-list-${row.key}`}>
+                    {row.faq.map((item, i) => (
+                      <li key={i} className="text-xs">
+                        <p className="font-medium text-foreground">{item.q}</p>
+                        <p className="text-muted-foreground">{item.a}</p>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
 
             {row.key === "cat3_fuel_energy" && <Link href={`/projects/${projectId}/category-3`} className="text-xs text-primary underline-offset-2 hover:underline">Calculate this automatically from your Scope 1 and 2 data →</Link>}
 
