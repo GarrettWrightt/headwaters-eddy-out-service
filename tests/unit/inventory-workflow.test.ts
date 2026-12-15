@@ -127,14 +127,19 @@ describe("buildSetupSteps derives the ordered setup path from saved data", () =>
   }
   const byKey = (s: ReturnType<typeof steps>, key: string) => s.find(x => x.key === key)!;
 
-  it("returns the five steps in order with project-scoped destinations", () => {
+  it("returns the six steps in order with project-scoped destinations", () => {
     const s = steps();
-    expect(s.map(x => x.key)).toEqual(["company", "boundary", "collect", "verify", "report"]);
+    expect(s.map(x => x.key)).toEqual(["company", "plan", "boundary", "collect", "verify", "report"]);
+    expect(byKey(s, "plan").href).toBe("/data-planner?project=p1");
     expect(byKey(s, "boundary").href).toBe("/projects/p1/boundary");
     expect(byKey(s, "collect").href).toBe("/projects/p1");
     expect(byKey(s, "verify").href).toBe("/data-validation?project=p1");
     expect(byKey(s, "report").href).toBe("/reports?project=p1");
-    expect(s.filter(x => x.required).map(x => x.key)).toEqual(["company", "boundary", "collect"]);
+    expect(s.filter(x => x.required).map(x => x.key)).toEqual(["company", "plan", "boundary", "collect"]);
+  });
+  it("marks plan done once the boundary has any decision", () => {
+    expect(byKey(steps({ boundary: {} }), "plan").status).toBe("todo");
+    expect(byKey(steps({ boundary: { "scope:1": { status: "applicable" } } }), "plan").status).toBe("done");
   });
   it("marks company done only once a location is set", () => {
     expect(byKey(steps({ project: { ...project, country: "" } as Project }), "company").status).toBe("todo");
@@ -184,18 +189,18 @@ describe("summarizeSetup counts done steps for progress", () => {
 
   it("reports nothing done for a brand-new inventory with no location", () => {
     const s = summarizeSetup(steps({ project: { ...project, country: "" } as Project }));
-    expect(s.total).toBe(5);
+    expect(s.total).toBe(6);
     expect(s.done).toBe(0);
     expect(s.pct).toBe(0);
   });
   it("counts the location step alone", () => {
     const s = summarizeSetup(steps());
     expect(s.done).toBe(1);
-    expect(s.pct).toBe(20);
+    expect(s.pct).toBe(17);
   });
   it("reaches full progress only once the inventory is locked", () => {
     const base = { project: { ...project, lockedAt: new Date() } as Project, records: [rec(1), rec(2), rec(3)], boundary: allApplicable };
-    expect(summarizeSetup(steps(base)).done).toBe(5);
+    expect(summarizeSetup(steps(base)).done).toBe(6);
     expect(summarizeSetup(steps(base)).pct).toBe(100);
   });
 });
@@ -207,7 +212,7 @@ describe("signoffReadiness surfaces what to settle before sign-off", () => {
 
   it("leaves out the report step (sign-off is the report step)", () => {
     const r = signoffReadiness(steps());
-    expect(r.items.map(i => i.key)).toEqual(["company", "boundary", "collect", "verify"]);
+    expect(r.items.map(i => i.key)).toEqual(["company", "plan", "boundary", "collect", "verify"]);
   });
   it("is not ready while the boundary and data are open", () => {
     const r = signoffReadiness(steps());

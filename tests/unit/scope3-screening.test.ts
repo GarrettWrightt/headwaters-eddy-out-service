@@ -32,6 +32,32 @@ describe("Scope 3 screening", () => {
     expect(screeningDecision(["risk"], null, "", true).status).toBe("excluded");
   });
 
+  it("records a plain yes (applies, no criteria ticked) as applicable", () => {
+    const yes = screeningDecision([], null, "", false, true);
+    expect(yes.status).toBe("applicable");
+    expect(yes.reason).toBe("Screened as relevant.");
+    const yesMethod = screeningDecision([], "Spend-based", "We buy flour and packaging.", false, true);
+    expect(yesMethod.status).toBe("applicable");
+    expect(yesMethod.reason).toBe("Screened as relevant. Planned method: Spend-based. We buy flour and packaging.");
+    // A plain yes can still be excluded.
+    expect(screeningDecision([], null, "Immaterial this year.", true, true).status).toBe("excluded");
+  });
+
+  it("round-trips a plain yes with method and note", () => {
+    const { reason } = screeningDecision([], "Spend-based", "We buy flour and packaging.", false, true);
+    expect(parseScreeningReason(reason)).toEqual({ criteria: [], method: "Spend-based", note: "We buy flour and packaging.", excluded: false });
+  });
+
+  it("round-trips an excluded answer that has no ticked criteria", () => {
+    const { reason } = screeningDecision([], null, "Leaving it out this year.", true, true);
+    expect(parseScreeningReason(reason)).toEqual({ criteria: [], method: null, note: "Leaving it out this year.", excluded: true });
+  });
+
+  it("still reads the legacy not-relevant wording", () => {
+    const legacy = "Screened: meets none of the GHG Protocol relevance criteria (size, influence, risk, stakeholders, outsourcing, sector guidance). We sell services only.";
+    expect(parseScreeningReason(legacy)).toEqual({ criteria: [], method: null, note: "We sell services only.", excluded: false });
+  });
+
   describe("parseScreeningReason (reopen a saved screening answer)", () => {
     const roundTrip = (criteria: Criterion[], method: string | null, note: string, excluded: boolean) => {
       const { reason } = screeningDecision(criteria, method, note, excluded);

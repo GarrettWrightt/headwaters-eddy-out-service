@@ -23,13 +23,25 @@ import {
   Mail,
   User,
   Globe,
-  Factory,
+  TrendingUp,
+  CheckCircle2,
+  Clock,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useState } from "react";
 import { ProjectTypeSelector, ProjectTypeBadge } from "@/components/project-type-selector";
+import { portfolioTotals, type PortfolioRow } from "@shared/portfolio";
 import type { Client, Project } from "@shared/schema";
+
+const tt = (n: number | null | undefined) =>
+  n === null || n === undefined ? "—" : n.toLocaleString(undefined, { maximumFractionDigits: n >= 100 ? 0 : 1 });
+
+const signoffBadge: Record<string, { label: string; variant: "default" | "secondary" | "outline" }> = {
+  approved: { label: "Signed off", variant: "default" },
+  submitted: { label: "In review", variant: "secondary" },
+  draft: { label: "Draft", variant: "outline" },
+};
 
 export default function ClientDetail() {
   const { canWrite } = useAuth();
@@ -47,7 +59,20 @@ export default function ClientDetail() {
     queryKey: ["/api/projects"],
   });
 
+  const { data: portfolio } = useQuery<{ rows: PortfolioRow[] }>({
+    queryKey: ["/api/portfolio"],
+  });
+
   const clientProjects = projects?.filter((p) => p.clientId === id) || [];
+  const clientRows = portfolio?.rows.filter((r) => r.clientId === id) ?? [];
+  const rowByProject = new Map(clientRows.map((r) => [r.projectId, r]));
+  const roll = portfolioTotals(clientRows);
+  const scope1 = clientRows.reduce((s, r) => s + r.scope1T, 0);
+  const scope2 = clientRows.reduce((s, r) => s + r.scope2MarketT, 0);
+  const scope3 = clientRows.reduce((s, r) => s + r.scope3T, 0);
+  const rollTotal = roll.totalMarketT;
+  const pct = (n: number) => (rollTotal > 0 ? Math.round((n / rollTotal) * 100) : 0);
+  const hasData = clientRows.some((r) => r.entryCount > 0);
 
   const createProjectMutation = useMutation({
     mutationFn: async (data: Record<string, unknown>) => {
@@ -151,6 +176,58 @@ export default function ClientDetail() {
         </Card>
       )}
 
+      {/* Rollup dashboard across this client's inventories */}
+      {hasData && (
+        <Card data-testid="client-rollup">
+          <CardHeader className="pb-2">
+            <div className="flex items-center gap-2">
+              <TrendingUp className="h-4 w-4 text-primary" />
+              <CardTitle className="text-base">Emissions across all inventories</CardTitle>
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <div>
+                <p className="text-xs text-muted-foreground">Total footprint</p>
+                <p className="text-3xl font-bold tabular-nums" data-testid="rollup-total">{tt(rollTotal)} <span className="text-base font-medium text-muted-foreground">tCO2e</span></p>
+                <p className="text-xs text-muted-foreground">market-based · {roll.inventories} {roll.inventories === 1 ? "inventory" : "inventories"}</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="h-4 w-4 text-primary" />
+                <div>
+                  <p className="text-xs text-muted-foreground">Signed off</p>
+                  <p className="text-xl font-semibold tabular-nums" data-testid="rollup-approved">{roll.approved}/{roll.inventories}</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <Clock className="h-4 w-4 text-muted-foreground" />
+                <div>
+                  <p className="text-xs text-muted-foreground">In review</p>
+                  <p className="text-xl font-semibold tabular-nums" data-testid="rollup-awaiting">{roll.awaitingApproval}</p>
+                </div>
+              </div>
+              <div>
+                <p className="text-xs text-muted-foreground">Data quality</p>
+                <p className="text-xl font-semibold tabular-nums" data-testid="rollup-quality">{roll.qualityScore != null ? `${roll.qualityScore.toFixed(1)}/5` : "—"}</p>
+                <p className="text-xs text-muted-foreground">weighted by emissions</p>
+              </div>
+            </div>
+
+            <div>
+              <div className="mb-1 flex items-center justify-between text-xs text-muted-foreground">
+                <span>Scope split</span>
+                <span>S1 {tt(scope1)} · S2 {tt(scope2)} · S3 {tt(scope3)} t</span>
+              </div>
+              <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-muted" data-testid="rollup-scope-bar">
+                <div className="h-full bg-orange-500" style={{ width: `${pct(scope1)}%` }} title={`Scope 1: ${pct(scope1)}%`} />
+                <div className="h-full bg-sky-500" style={{ width: `${pct(scope2)}%` }} title={`Scope 2: ${pct(scope2)}%`} />
+                <div className="h-full bg-emerald-500" style={{ width: `${pct(scope3)}%` }} title={`Scope 3: ${pct(scope3)}%`} />
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       <div className="flex items-center justify-between flex-wrap gap-4">
         <h2 className="text-lg font-semibold">Projects</h2>
         {canWrite && <Dialog open={projectDialogOpen} onOpenChange={setProjectDialogOpen}>
@@ -235,9 +312,22 @@ export default function ClientDetail() {
                     )}
                   </div>
                 </div>
-                <Badge variant={project.status === "active" ? "default" : "secondary"}>
-                  {project.status}
-                </Badge>
+                <div className="flex items-center gap-4">
+                  {(() => {
+                    const r = rowByProject.get(project.id);
+                    if (!r || r.entryCount === 0) return <span className="text-xs text-muted-foreground">No data yet</span>;
+                    const sb = signoffBadge[r.signoff] ?? signoffBadge.draft;
+                    return (
+                      <>
+                        <div className="text-right" data-testid={`project-footprint-${project.id}`}>
+                          <p className="text-sm font-semibold tabular-nums">{tt(r.totalMarketT)} t</p>
+                          <p className="text-[11px] text-muted-foreground">tCO2e</p>
+                        </div>
+                        <Badge variant={sb.variant}>{sb.label}</Badge>
+                      </>
+                    );
+                  })()}
+                </div>
               </CardContent>
             </Card>
           ))}

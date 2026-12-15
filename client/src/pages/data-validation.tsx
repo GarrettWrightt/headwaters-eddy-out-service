@@ -15,6 +15,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { Project, EmissionEntry, EmissionFactor } from "@shared/schema";
+import { scopeCategories } from "@shared/schema";
 import type { ProjectVerificationReport } from "@shared/verification";
 import type { FactorRequestState } from "@shared/applied-factor";
 import { buildValidationFindings, type FindingGroup, type ValidationFinding } from "@/lib/validation-findings";
@@ -47,6 +48,19 @@ function writeConfirmedSet(projectId: string, set: Set<string>) {
 function isDirectEntry(e: EmissionEntry): boolean {
   if (e.factorSnapshot) return e.factorSnapshot.kind === "direct";
   return (e.calculationMethod || "").startsWith("Direct entry");
+}
+
+// Show real emissions figures so people see their actual data, not just a name.
+const asTonnes = (kg: number | null | undefined) => {
+  const t = (kg ?? 0) / 1000;
+  return `${t.toLocaleString(undefined, { maximumFractionDigits: t >= 100 ? 0 : t >= 1 ? 1 : 2 })} t`;
+};
+const asQuantity = (n: number | null | undefined) =>
+  n == null ? "—" : Number(n).toLocaleString(undefined, { maximumFractionDigits: 2 });
+function categoryLabel(scope: number, key: string | null | undefined): string {
+  if (!key) return "";
+  const list = (scopeCategories as unknown as Record<number, readonly { key: string; label: string }[]>)[scope] ?? [];
+  return list.find((c) => c.key === key)?.label ?? key;
 }
 
 /**
@@ -132,7 +146,7 @@ export default function DataValidation() {
   const search = useSearch();
   const [selectedProject, setSelectedProject] = useState(() => new URLSearchParams(window.location.search).get("project") || "all");
   const [inspectedEntryId, setInspectedEntryId] = useState<string | null>(null);
-  const [showAllEntries, setShowAllEntries] = useState(false);
+  const [showAllEntries, setShowAllEntries] = useState(true);
   const [showConfirmed, setShowConfirmed] = useState(false);
   const [, setConfirmTick] = useState(0); // bumps to re-render after a confirm toggle
   const projectsQuery = useQuery<Project[]>({ queryKey: ["/api/projects"] });
@@ -166,6 +180,12 @@ export default function DataValidation() {
   };
   const openFindings = findings.filter(f => !isConfirmed(f));
   const confirmedFindings = findings.filter(f => isConfirmed(f));
+  // Fold each open finding onto the entry it concerns, so the data table can show
+  // the status inline instead of making people cross-reference two lists.
+  const flaggedEntry = new Map<string, ValidationFinding>();
+  for (const f of openFindings) if (f.group === "error" || f.group === "review") for (const eid of f.entryIds) if (!flaggedEntry.has(eid)) flaggedEntry.set(eid, f);
+  const dataTotalKg = visibleEntries.reduce((s, e) => s + (e.totalCo2e ?? 0), 0);
+  const flaggedCount = visibleEntries.filter(e => flaggedEntry.has(e.id)).length;
   const counts = (group: FindingGroup) => openFindings.filter(f => f.group === group).length;
   const errorCount = counts("error");
   const reviewCount = counts("review");
@@ -248,7 +268,7 @@ export default function DataValidation() {
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div>
         <h1 className="font-serif text-3xl font-medium tracking-tight" data-testid="text-validation-title">Data check</h1>
-        <p className="mt-1.5 max-w-2xl text-sm text-muted-foreground">We double-check every entry's math, completeness, and evidence, then show what needs your attention. Automated checks support your review; they are not a human sign-off or formal assurance.</p>
+        <p className="mt-1.5 max-w-2xl text-sm text-muted-foreground">We re-run the math on every entry and flag anything worth a second look. What needs attention is at the top; all your data, with its figures and a pass/flag status, is listed below. These automated checks support your review — they are not a formal sign-off.</p>
       </div>
       <Button variant="outline" size="sm" onClick={refresh} disabled={loading} data-testid="refresh-validation"><RefreshCw className="mr-2 h-4 w-4" />Refresh</Button>
     </div>
@@ -312,20 +332,55 @@ export default function DataValidation() {
           </div>
         </details>}
 
-        {/* Full entry list for audit / deep review, closed by default. */}
-        <div className="rounded-lg border border-card-border" data-testid="validation-entry-list">
-          <button type="button" className="flex w-full items-center justify-between px-4 py-3 text-left text-sm font-medium" aria-expanded={showAllEntries} onClick={() => setShowAllEntries(v => !v)}>
-            Browse every entry and its calculation <span className="text-muted-foreground">({visibleEntries.length})</span>
-            <ChevronRight className={`h-4 w-4 shrink-0 transition-transform ${showAllEntries ? "rotate-90" : ""}`} />
-          </button>
-          {showAllEntries && <div className="space-y-2 border-t border-card-border p-3">
-            <p className="px-1 text-xs text-muted-foreground">Every entry, including those with no flags. The saved factor is shown as recorded; no replacement is applied here.</p>
-            {visibleEntries.map(entry => <div key={entry.id} className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-md border border-card-border bg-card p-3">
-              <div className="min-w-0 flex-1 break-words"><p className="text-sm font-medium">{entry.description || "Unnamed entry"}</p><p className="text-xs text-muted-foreground">{projects.find(p => p.id === entry.projectId)?.name} · Scope {entry.scope} · {entry.dataQuality || "quality not recorded"}</p></div>
-              <Button variant="outline" size="sm" onClick={() => setInspectedEntryId(entry.id)} data-testid={`inspect-factor-${entry.id}`}>View calculation</Button>
-            </div>)}
-          </div>}
-        </div>
+        {/* All the data, shown in full with each entry's figures and its check
+            status folded in, so there is one place to see everything. */}
+        {visibleEntries.length > 0 && (
+          <div className="rounded-lg border border-card-border" data-testid="validation-entry-list">
+            <button type="button" className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left" aria-expanded={showAllEntries} onClick={() => setShowAllEntries(v => !v)}>
+              <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                <span className="font-serif text-lg font-medium">All your data</span>
+                <span className="text-sm text-muted-foreground">{visibleEntries.length} {visibleEntries.length === 1 ? "entry" : "entries"} · {asTonnes(dataTotalKg)} total{flaggedCount > 0 ? ` · ${flaggedCount} flagged` : " · all passing"}</span>
+              </span>
+              <ChevronRight className={`h-4 w-4 shrink-0 transition-transform ${showAllEntries ? "rotate-90" : ""}`} />
+            </button>
+            {showAllEntries && <div className="border-t border-card-border">
+              {/* Column headers for wide screens; each row stays readable on phones. */}
+              <div className="hidden grid-cols-[minmax(0,1fr)_auto_auto_auto] gap-3 px-4 py-2 text-xs font-medium text-muted-foreground sm:grid">
+                <span>Activity</span><span className="text-right">Amount</span><span className="text-right">Emissions</span><span className="text-right">Status</span>
+              </div>
+              <div className="divide-y divide-card-border">
+                {visibleEntries.map(entry => {
+                  const flag = flaggedEntry.get(entry.id);
+                  const cat = categoryLabel(entry.scope, entry.scopeCategory);
+                  return (
+                    <div key={entry.id} className="grid grid-cols-1 gap-2 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_auto_auto_auto] sm:items-center sm:gap-3" data-testid={`data-row-${entry.id}`}>
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium">{entry.description || "Unnamed entry"}</p>
+                        <p className="truncate text-xs text-muted-foreground">
+                          {selectedProject === "all" && `${projects.find(p => p.id === entry.projectId)?.name ?? ""} · `}Scope {entry.scope}{cat ? ` · ${cat}` : ""} · {entry.dataQuality || "quality not recorded"}
+                        </p>
+                      </div>
+                      <div className="text-sm tabular-nums sm:text-right">
+                        <span className="text-muted-foreground sm:hidden">Amount: </span>{asQuantity(entry.activityData)} {entry.activityUnit || ""}
+                      </div>
+                      <div className="text-sm font-medium tabular-nums sm:text-right">
+                        <span className="font-normal text-muted-foreground sm:hidden">Emissions: </span>{asTonnes(entry.totalCo2e)}
+                      </div>
+                      <div className="flex items-center gap-2 sm:justify-end">
+                        {flag
+                          ? <button type="button" onClick={() => setInspectedEntryId(entry.id)} data-testid={`data-row-flag-${entry.id}`} className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium ${flag.group === "error" ? "border-red-300 text-red-700 dark:border-red-900 dark:text-red-400" : "border-amber-300 text-amber-700 dark:border-amber-900 dark:text-amber-400"}`}>
+                              {flag.group === "error" ? <ShieldAlert className="h-3 w-3" /> : <AlertTriangle className="h-3 w-3" />}{flag.group === "error" ? "Fix" : "Check"}
+                            </button>
+                          : <span className="inline-flex items-center gap-1 rounded-full border border-green-300 px-2 py-0.5 text-xs font-medium text-green-700 dark:border-green-900 dark:text-green-400"><CheckCircle2 className="h-3 w-3" />Passed</span>}
+                        <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setInspectedEntryId(entry.id)} data-testid={`inspect-factor-${entry.id}`}>View</Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>}
+          </div>
+        )}
       </>}
 
     <Dialog open={!!inspectedEntry} onOpenChange={open => { if (!open) setInspectedEntryId(null); }}>

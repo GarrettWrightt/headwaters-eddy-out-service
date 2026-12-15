@@ -16,7 +16,12 @@ export const workflowLinks = (id: string) => {
   const project = encodeURIComponent(id);
   return {
     project: projectHref(id),
+    dashboard: `/projects/${project}/dashboard`,
+    walkthrough: `/projects/${project}/walkthrough`,
+    disclosures: `/projects/${project}/disclosures`,
+    compare: `/projects/${project}/compare`,
     boundary: `/projects/${project}/boundary`,
+    plan: `/data-planner?project=${project}`,
     screening: `/projects/${project}/scope3-screening`,
     guided: `/guided?project=${project}`,
     csv: `/import?project=${project}&mode=csv`,
@@ -29,7 +34,7 @@ export const workflowLinks = (id: string) => {
 
 export type SetupStepStatus = "done" | "attention" | "todo" | "loading";
 export interface SetupStep {
-  key: "company" | "boundary" | "collect" | "verify" | "report";
+  key: "company" | "plan" | "boundary" | "collect" | "verify" | "report";
   title: string;
   short: string;
   href: string;
@@ -65,6 +70,7 @@ export function buildSetupSteps({
   const applicableScopes = [1, 2, 3].filter(scopeInScope);
   const scopeHasEntry = (s: number) => records.some(e => e.scope === s);
   const companyDone = !!project.country?.trim();
+  const planStarted = Object.keys(boundary).length > 0;
   const boundaryDone = scopesDecided === 3;
   const hasEntries = records.length > 0;
   const collectDone = entriesKnown && hasEntries && applicableScopes.every(scopeHasEntry);
@@ -76,7 +82,12 @@ export function buildSetupSteps({
       detail: companyDone ? `Location: ${project.country}` : "Add your location so factors match",
     },
     {
-      key: "boundary", title: "Plan & boundary", short: "Boundary", href: links.boundary, required: true,
+      key: "plan", title: "Plan data collection", short: "Plan data", href: links.plan, required: true,
+      status: planStarted ? "done" : "todo",
+      detail: planStarted ? "Plan saved — edit on the boundary" : "List what applies to you, so you only collect that",
+    },
+    {
+      key: "boundary", title: "Set boundary", short: "Boundary", href: links.boundary, required: true,
       status: boundaryDone ? "done" : scopesDecided > 0 ? "attention" : "todo",
       detail: boundaryDone ? "All three scopes decided" : scopesDecided > 0 ? `${scopesDecided} of 3 scopes decided` : "Decide which scopes and categories apply",
     },
@@ -129,6 +140,44 @@ export function signoffReadiness(steps: SetupStep[]): { items: ReadinessItem[]; 
   }));
   const openCount = items.filter(i => i.status === "attention" || i.status === "todo").length;
   return { items, openCount, ready: openCount === 0 };
+}
+export interface NextStep {
+  title: string;
+  cta: string;
+  href: string;
+  hint: string;
+  tone: "do" | "review" | "done";
+}
+/**
+ * The single next thing to do for one inventory, so the project page, its
+ * dashboard and the report all point at the same action. It reads the ordered
+ * setup steps and picks the first one that is not finished, routing data entry
+ * to the guided walkthrough. A locked inventory points to the report; one with
+ * only the report step left points to sign-off.
+ */
+export function nextStep(project: Project, steps: SetupStep[]): NextStep {
+  const links = workflowLinks(project.id);
+  if (project.lockedAt) {
+    return { title: "Signed off", cta: "View the report", href: links.reports, hint: "This inventory is locked. Export or share the report.", tone: "done" };
+  }
+  const open = steps.find(s => s.status === "todo" || s.status === "attention");
+  if (!open || open.key === "report") {
+    return { title: "Review and sign off", cta: "Review & sign off", href: links.project, hint: "Your data is in. Review it, then lock the inventory and export.", tone: "review" };
+  }
+  switch (open.key) {
+    case "company":
+      return { title: "Finish the company setup", cta: "Set up the company", href: open.href, hint: open.detail, tone: "do" };
+    case "plan":
+      return { title: "Plan your data collection", cta: "Plan data collection", href: links.plan, hint: open.detail, tone: "do" };
+    case "boundary":
+      return { title: "Set your boundary", cta: "Set the boundary", href: links.boundary, hint: open.detail, tone: "do" };
+    case "collect":
+      return { title: "Add your data", cta: "Open the walkthrough", href: links.walkthrough, hint: open.detail, tone: "do" };
+    case "verify":
+      return { title: "Clear the data check", cta: "Run the data check", href: open.href, hint: open.detail, tone: "review" };
+    default:
+      return { title: open.title, cta: open.short, href: open.href, hint: open.detail, tone: "do" };
+  }
 }
 export function findingHref(finding: ValidationFinding) {
   const entry = finding.entryIds[0];

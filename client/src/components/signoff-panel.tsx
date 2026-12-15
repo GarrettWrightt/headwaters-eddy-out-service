@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { AlertCircle, AlertTriangle, Check, Circle, History, Loader2, Lock, Send, ShieldCheck, Unlock } from "lucide-react";
@@ -12,6 +12,29 @@ import { signoffReadiness, type ReadinessItem, type SetupStepStatus } from "@/li
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { Project } from "@shared/schema";
 import type { RecalculationAssessment } from "@shared/recalculation";
+import { boundaryTargets, boundaryStatuses, type InventoryBoundary } from "@shared/inventory-boundary";
+
+/**
+ * A concise preparer's note drafted from the recorded boundary: which scopes and
+ * categories management marked in, and which it excluded and why. Returns "" when
+ * no boundary decisions exist, so the field stays empty rather than guessing.
+ */
+function boundaryDraftNote(boundary?: InventoryBoundary | null): string {
+  if (!boundary) return "";
+  const decided = boundaryTargets.filter((t) => boundary[t.key]);
+  if (!decided.length) return "";
+  const covered = decided.filter((t) => boundary[t.key]!.status === "applicable").map((t) => t.label);
+  const left = decided
+    .filter((t) => boundary[t.key]!.status === "not_relevant" || boundary[t.key]!.status === "excluded")
+    .map((t) => {
+      const d = boundary[t.key]!;
+      return `${t.label} (${boundaryStatuses[d.status]}${d.reason ? `: ${d.reason}` : ""})`;
+    });
+  const parts: string[] = [];
+  if (covered.length) parts.push(`Scope covered: ${covered.join(", ")}.`);
+  if (left.length) parts.push(`Excluded or not relevant: ${left.join("; ")}.`);
+  return parts.join(" ");
+}
 
 const READINESS_ICON = { done: Check, attention: AlertCircle, todo: Circle, loading: Loader2 } as const;
 const READINESS_CLASS: Record<SetupStepStatus, string> = {
@@ -64,7 +87,8 @@ const when = (d: Date | string | null) => (d ? new Date(d).toLocaleString(undefi
 export function SignoffPanel({ project }: { project: Project }) {
   const { toast } = useToast();
   const { user, isAdmin, canWrite } = useAuth();
-  const [note, setNote] = useState("");
+  const boundaryDraft = useMemo(() => boundaryDraftNote(project.inventoryBoundary as InventoryBoundary | null), [project.inventoryBoundary]);
+  const [note, setNote] = useState(() => boundaryDraft);
   const [reopening, setReopening] = useState(false);
   const [reason, setReason] = useState("");
   const state = project.lockedAt ? "approved" : project.submittedAt ? "submitted" : "draft";
@@ -128,7 +152,14 @@ export function SignoffPanel({ project }: { project: Project }) {
         <div className="space-y-3">
           <ReadinessChecklist {...readiness} />
           <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-            <Textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder="Optional note for the approver (scope covered, known gaps)" rows={2} className="sm:max-w-xl" />
+            <div className="space-y-1 sm:max-w-xl sm:flex-1">
+              <Textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder="Optional note for the approver (scope covered, known gaps)" rows={3} data-testid="input-signoff-note" />
+              {boundaryDraft && (
+                <p className="flex items-center gap-1 text-xs text-muted-foreground" data-testid="signoff-note-prefilled">
+                  <ShieldCheck className="h-3 w-3 shrink-0" /> Drafted from your reporting boundary. Edit or clear it before you submit.
+                </p>
+              )}
+            </div>
             <Button size="sm" className="gap-1" disabled={act.isPending} onClick={() => act.mutate({ action: "submit", body: { note } })} data-testid="button-submit-signoff"><Send className="h-4 w-4" /> Submit for sign-off</Button>
           </div>
         </div>
